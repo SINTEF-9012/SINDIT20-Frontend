@@ -40,6 +40,7 @@ type States = {
 	} & {
 		addVisualizableNode(n: AbstractAsset): void;
 		updateNode(id: string, n: AbstractAsset): void;
+		addPropertyToAbstractAssetNode(id: string, propertyUri: string): Promise<void>;
 		updateNodePosition(
 			id: string,
 			p: { x: number; y: number; fx?: number | null; fy?: number | null }
@@ -80,7 +81,14 @@ function relationship(id: string, source: string, target: string): Relationship 
 	} as unknown as Relationship;
 }
 
-type Datum = { id: string; x?: number; y?: number; fx?: number | null; fy?: number | null };
+type Datum = {
+	id: string;
+	x?: number;
+	y?: number;
+	fx?: number | null;
+	fy?: number | null;
+	originalNode?: unknown;
+};
 const datum = (el: Element) => (el as unknown as { __data__: Datum }).__data__;
 
 let container: HTMLElement;
@@ -125,9 +133,15 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function mountCanvas() {
+/** Mounts the page; `cached` nodes are in the store before it mounts (as after a visit). */
+async function mountCanvas(...cached: string[]) {
 	({ container } = render(CanvasPageHarness, {
-		props: { onStates: (s: States) => (states = s) }
+		props: {
+			onStates: (s: States) => {
+				states = s;
+				for (const id of cached) s.nodesState.addVisualizableNode(asset(id));
+			}
+		}
 	}));
 	await tick();
 }
@@ -266,6 +280,34 @@ describe('canvas page redraws when the graph changes (FE-02)', () => {
 		}
 	});
 
+	it('keeps a pin made while a refresh is loading', async () => {
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		pin('a', 321, 654); // the graph stays interactive while the request is pending
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(backend.getAllRelationships).toHaveBeenCalled());
+		await sleep(300);
+
+		expect(storedNode('a')).toMatchObject({ position: { x: 321, y: 654 }, fx: 321, fy: 654 });
+		expect(nodeDatum('a')).toMatchObject({ fx: 321, fy: 654 });
+	});
+
+	it('redraws a node whose properties the store adds to', async () => {
+		const before = drawnNode('a');
+
+		// The property is not on the canvas, so no link appears: only the node's data changes
+		await states.nodesState.addPropertyToAbstractAssetNode('a', 'http://p1');
+
+		await waitFor(() => expect(drawnNode('a')).not.toBe(before));
+		expect(nodeDatum('a')).toMatchObject({
+			originalNode: { assetProperties: [{ uri: 'http://p1' }] }
+		});
+	});
+
 	it('clears an explicit link whose nodes are gone', async () => {
 		await states.linksState.createLink('feeds', 2, 'right', 'a', 'b');
 		await waitFor(() => expect(drawnLinkIds()).toHaveLength(1));
@@ -303,6 +345,24 @@ describe('canvas page teardown', () => {
 
 		expect(String(svg.__zoom)).toBe('translate(0,0) scale(1)');
 	});
+
+	it('stops a fit-to-view zoom that is under way when the page goes', async () => {
+		await mountCanvas();
+		await sleep(600);
+		const svg = container.querySelector('svg.d3-force-graph') as unknown as { __zoom: object };
+		states.nodesState.addVisualizableNode(asset('a'));
+		states.nodesState.addVisualizableNode(asset('b'));
+		await waitFor(() => expect(String(svg.__zoom)).not.toBe('translate(0,0) scale(1)'), {
+			timeout: 2000,
+			interval: 10
+		});
+
+		cleanup(); // the 1.2 s zoom transition has just started
+		const atUnmount = String(svg.__zoom);
+		await sleep(500);
+
+		expect(String(svg.__zoom)).toBe(atUnmount);
+	});
 });
 
 describe('canvas page with a fixed layout (grid)', () => {
@@ -312,6 +372,25 @@ describe('canvas page with a fixed layout (grid)', () => {
 	});
 
 	const allFixed = () => drawnNodes().every((el) => datum(el).fx != null && datum(el).fy != null);
+
+	it('lays out nodes that are in the store when the page mounts', async () => {
+		cleanup();
+		await mountCanvas('a', 'b', 'c');
+
+		await sleep(200);
+		expect(drawnNodeIds()).toEqual(['a', 'b', 'c']);
+		expect(allFixed()).toBe(true);
+	});
+
+	it('keeps a node moved after a fast first load (layout applied once)', async () => {
+		await addNodes('a', 'b', 'c'); // drawn well before 500 ms after mounting
+		await waitFor(() => expect(allFixed()).toBe(true));
+		pin('a', 777, 888);
+
+		await sleep(700);
+
+		expect(nodeDatum('a')).toMatchObject({ x: 777, y: 888, fx: 777, fy: 888 });
+	});
 
 	it('lays out nodes that arrive after the layout was first applied', async () => {
 		await sleep(600); // the page applies the saved layout 500 ms after mounting

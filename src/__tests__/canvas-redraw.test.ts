@@ -253,6 +253,25 @@ describe('graphSnapshot with store updates', () => {
 		expect(redrawKind(drawn, graphSnapshot([moved], []))).toBe('none');
 	});
 
+	it('serialises only the node that moved, not the whole graph', () => {
+		const many = Array.from({ length: 50 }, (_, i) => ({
+			id: `n${i}`,
+			properties: [{ value: i }],
+			position: { x: i, y: i }
+		}));
+		const drawn = graphSnapshot(many, []);
+		const afterMove = [...many];
+		afterMove[7] = { ...many[7], position: { x: 70, y: 70 } };
+		const stringify = vi.spyOn(JSON, 'stringify');
+
+		const next = graphSnapshot(afterMove, []);
+
+		// the moved node's data, and the (empty) link list
+		expect(stringify).toHaveBeenCalledTimes(2);
+		stringify.mockRestore();
+		expect(redrawKind(drawn, next)).toBe('none');
+	});
+
 	it('does not redraw when a position is changed in place', () => {
 		const a = { id: 'a', nodeName: 'Pump', position: { x: 1, y: 2 } };
 		const drawn = graphSnapshot([a], []);

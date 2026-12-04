@@ -311,12 +311,11 @@ export class Nodes {
 			this.toastState.add('Node not found', `Node "${id}" not found`, 'error');
 			return;
 		}
-		if (!asset.assetProperties) {
-			asset.assetProperties = [{ uri: property_uri }];
-		} else {
-			asset.assetProperties.push({ uri: property_uri });
-		}
-		this.updateAbstractAssetNode(id, asset);
+		// A new object, not the stored one changed in place: the canvas compares node objects
+		this.updateAbstractAssetNode(id, {
+			...asset,
+			assetProperties: [...(asset.assetProperties ?? []), { uri: property_uri }]
+		});
 	}
 
 	// Create a new AbstractAsset node (frontend and backend)

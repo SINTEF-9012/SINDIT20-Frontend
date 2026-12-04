@@ -18,10 +18,12 @@ export interface RedrawLink {
 	targetNodeId: string;
 }
 
-/** What a drawn graph shows; equal snapshots draw the same graph. */
+/**
+ * What a drawn graph shows; equal snapshots draw the same graph. `nodes` maps each node
+ * id to its serialised data, `links` is the sorted list of serialised links.
+ */
 export interface GraphSnapshot {
-	nodeIds: string;
-	nodes: string;
+	nodes: ReadonlyMap<string, string>;
 	links: string;
 }
 
@@ -33,10 +35,12 @@ export type RedrawKind = 'none' | 'nodes' | 'content';
 
 const LAYOUT_FIELDS = new Set(['position', 'fx', 'fy']);
 
-// Store updates replace a node object when its data changes (position writes copy it
-// too), so a node's serialised data is kept per object: a position update serialises
-// only the node that moved. `ensureNodePositions` changes `position` in place, which
-// is not part of the data.
+// A node's data is serialised once per node object. Store writes replace a node object
+// whenever its data changes (`updateNode`, a reload; `updateNodePosition` copies it
+// too), so a position update serialises only the node that moved, and comparing two
+// snapshots compares cached strings. Changing a stored node's data in place would be
+// missed; only `position` is changed in place (`ensureNodePositions`), and it is not
+// part of the data.
 const nodeDataCache = new WeakMap<object, string>();
 
 function nodeData(node: RedrawNode): string {
@@ -55,10 +59,21 @@ export function graphSnapshot(
 	links: readonly RedrawLink[]
 ): GraphSnapshot {
 	return {
-		nodeIds: JSON.stringify(nodes.map((n) => n.id).sort()),
-		nodes: JSON.stringify(nodes.map(nodeData).sort()),
+		nodes: new Map(nodes.map((n) => [n.id, nodeData(n)])),
 		links: JSON.stringify(links.map((l) => JSON.stringify(l)).sort())
 	};
+}
+
+/** What to redraw to go from the drawn graph (`null`: nothing drawn yet) to `next`. */
+export function redrawKind(drawn: GraphSnapshot | null, next: GraphSnapshot): RedrawKind {
+	if (drawn === null || drawn.nodes.size !== next.nodes.size) return 'nodes';
+	let dataChanged = false;
+	for (const [id, data] of next.nodes) {
+		const drawnData = drawn.nodes.get(id);
+		if (drawnData === undefined) return 'nodes';
+		if (drawnData !== data) dataChanged = true;
+	}
+	return dataChanged || drawn.links !== next.links ? 'content' : 'none';
 }
 
 /** The links whose two ends are among `nodes` (D3's link force fails on a missing end). */
@@ -68,13 +83,6 @@ export function drawableLinks<L extends RedrawLink>(
 ): L[] {
 	const ids = new Set(nodes.map((n) => n.id));
 	return links.filter((l) => ids.has(l.sourceNodeId) && ids.has(l.targetNodeId));
-}
-
-/** What to redraw to go from the drawn graph (`null`: nothing drawn yet) to `next`. */
-export function redrawKind(drawn: GraphSnapshot | null, next: GraphSnapshot): RedrawKind {
-	if (drawn === null || drawn.nodeIds !== next.nodeIds) return 'nodes';
-	if (drawn.nodes !== next.nodes || drawn.links !== next.links) return 'content';
-	return 'none';
 }
 
 export interface RedrawScheduler {

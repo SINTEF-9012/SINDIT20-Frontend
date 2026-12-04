@@ -387,12 +387,6 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		if (isRefreshing) return;
 		isRefreshing = true;
 		try {
-			// Remember where the drawn nodes are (and which the user pinned), to put them
-			// back into the emptied and refilled store
-			const drawnBefore = simulation
-				? simulation.nodes().map(({ id, x, y, fx, fy, isPinned }) => ({ id, x, y, fx, fy, isPinned }))
-				: [];
-
 			// Clear all existing state data before loading new data
 			nodesState.deleteAllNodes();
 			propertiesState.deleteAllProperties();
@@ -401,7 +395,10 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 			const nodes = await getNodesBackendQuery();
 			await addNodesToStates(nodes, nodesState, propertiesState, connectionsState);
-			nodesState.visualizableNodes.update((loaded) => withDrawnPositions(loaded, drawnBefore));
+			// Nothing is redrawn while the refresh runs, so the simulation still holds the drawn
+			// nodes, with any move or pin made meanwhile: put those into the refilled store
+			const drawn = simulation ? simulation.nodes() : [];
+			nodesState.visualizableNodes.update((loaded) => withDrawnPositions(loaded, drawn));
 
 			// Fetch relationships after nodes are loaded
 			try {
@@ -1935,14 +1932,13 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		// Assign updateGraph to the module-level variable so it can be called from applyLayout
 		updateGraphFunction = updateGraph;
 
-		// Initial fit view to ensure all nodes are visible
-		setTimeout(fitGraphToView, 300);
-
-		// Apply saved layout if it's not force
-		if (layoutType !== 'force') {
-			setTimeout(() => {
-				applyLayout();
-			}, 500);
+		// Apply a saved fixed layout to the nodes drawn now (it also fits the view); nodes that
+		// arrive later get it from the redraw for the new set of nodes (redrawForDataChange)
+		if (layoutType !== 'force' && nodes.length > 0) {
+			applyLayout();
+		} else {
+			// Initial fit view to ensure all nodes are visible
+			setTimeout(fitGraphToView, 300);
 		}
 
 		// Redraw when the nodes or links change (see redrawScheduler); positions, pins and,
@@ -1983,6 +1979,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		canvasDestroyed = true;
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
+		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
 		const canvas = canvasRef;
 		if (!canvas) return;
 

@@ -54,6 +54,18 @@ describe('Nodes State', () => {
 		}
 	});
 
+	it('should add a property by replacing the node, not changing it in place', () => {
+		const node = nodesState.addAbstractAssetNode('node1', 'Test Node', 'Test Description', []);
+		const before = nodesState.getAbstractAssetNode(node.id)!;
+
+		nodesState.addPropertyToAbstractAssetNode(node.id, 'property1');
+
+		const after = nodesState.getAbstractAssetNode(node.id)!;
+		expect(after).not.toBe(before);
+		expect(after.assetProperties).toEqual([{ uri: 'property1' }]);
+		expect(before.assetProperties).toEqual([]);
+	});
+
 	it('should update the node description', () => {
 		const newDescription = 'New Description';
 		const node = nodesState.addAbstractAssetNode('node1', 'Test Node', 'Test Description', []);
