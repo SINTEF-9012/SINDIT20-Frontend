@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Node from '$lib/components/node.svelte';
 	import type { Node as NodeType, VisualizableNode } from '$lib/types';
 	import type { Link as LinkType } from '$lib/types';
@@ -253,9 +253,23 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	// Function to update graph - declared here so it's accessible to layout switcher
 	let updateGraphFunction = () => {};
 
+	// A layout chosen while data was loading, applied once it has loaded
+	let layoutDeferred = false;
+	function applyDeferredLayout() {
+		if (!layoutDeferred) return;
+		layoutDeferred = false;
+		tick().then(() => applyLayout()); // after the stores' changes have reached the page
+	}
+
 	// Function to apply different layout algorithms
 	function applyLayout() {
 		if (canvasDestroyed) return;
+		if (isRefreshing || isLoadingCanvasData) {
+			// The drawn nodes are what a refresh restores positions and pins from: switch the
+			// layout once the loaded data is in the stores
+			layoutDeferred = true;
+			return;
+		}
 		if (layoutType === 'force') {
 			// For force layout, just refresh the graph to get natural layout
 			if (updateGraphFunction) {
@@ -427,6 +441,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			console.error('Error refreshing workspace data:', error);
 		} finally {
 			isRefreshing = false;
+			applyDeferredLayout();
 		}
 	}
 
@@ -645,6 +660,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			console.error('Error loading canvas data:', error);
 		} finally {
 			isLoadingCanvasData = false;
+			applyDeferredLayout();
 		}
 	}
 
@@ -900,6 +916,14 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 					originalNode: node
 				};
 			});
+			// Nodes the user pinned (fx/fy kept in the store) stay fixed
+			for (const d of nodes) {
+				const { fx, fy } = d.originalNode as { fx?: number | null; fy?: number | null };
+				if (fx != null && fy != null) {
+					d.fx = fx;
+					d.fy = fy;
+				}
+			}
 			// A redraw for a data change keeps the nodes already on screen where they are (and pinned)
 			if (keepPositions) keepDrawnPositions(nodes, previousNodes);
 			redrawScheduler.markDrawn(graphSnapshot($visualizableNodes, linksToDraw));

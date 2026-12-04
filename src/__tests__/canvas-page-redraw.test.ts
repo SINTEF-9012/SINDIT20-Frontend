@@ -392,6 +392,31 @@ describe('canvas page with a fixed layout (grid)', () => {
 		expect(nodeDatum('a')).toMatchObject({ x: 777, y: 888, fx: 777, fy: 888 });
 	});
 
+	it('keeps a pin when the layout is switched to force while a refresh loads', async () => {
+		await addNodes('a', 'b', 'c');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		pin('a', 777, 888);
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		const select = container.querySelector<HTMLSelectElement>('#layout-select')!;
+		select.value = 'force';
+		select.dispatchEvent(new Event('change'));
+		await sleep(100);
+		expect(nodeDatum('a')).toMatchObject({ fx: 777, fy: 888 }); // not switched while loading
+
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(backend.getAllRelationships).toHaveBeenCalled());
+		await sleep(300);
+
+		expect(storedNode('a')).toMatchObject({ position: { x: 777, y: 888 }, fx: 777, fy: 888 });
+		expect(nodeDatum('a')).toMatchObject({ fx: 777, fy: 888 }); // still pinned under force
+		expect(nodeDatum('b').fx ?? null).toBeNull(); // the grid no longer fixes the others
+	});
+
 	it('lays out nodes that arrive after the layout was first applied', async () => {
 		await sleep(600); // the page applies the saved layout 500 ms after mounting
 
