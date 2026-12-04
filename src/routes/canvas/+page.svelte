@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Node from '$lib/components/node.svelte';
 	import type { Node as NodeType, VisualizableNode } from '$lib/types';
 	import type { Link as LinkType } from '$lib/types';
@@ -20,6 +20,15 @@ import { getNodeIdFromBackendUri, addNodesToStates } from '$lib/utils';
 import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
+	import {
+		createRedrawScheduler,
+		drawableLinks,
+		graphSnapshot,
+		keepDrawnPositions,
+		storedPin,
+		withDrawnPositions,
+		type RedrawKind
+	} from '$lib/utils/canvas-redraw';
 	import * as d3 from 'd3';
 
 	// Define types for D3 visualization
@@ -74,6 +83,18 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	// Make implicit links reactive to visualizable nodes changes and relationships
 	$: implicitLinks = $visualizableNodes.length > 0 ? nodesState.generateImplicitLinks($relationships) : [];
 	$: allLinks = [...$explicitLinks, ...implicitLinks];
+
+	// Redraw the D3 graph when its nodes or links change (compared by id and data, not count),
+	// including when it becomes empty; not while a load or refresh is still filling the stores.
+	let redrawForDataChange: (kind: Exclude<RedrawKind, 'none'>) => void = () => {};
+	const redrawScheduler = createRedrawScheduler({
+		delayMs: 100,
+		redraw: (kind) => redrawForDataChange(kind)
+	});
+	$: redrawScheduler.update(
+		graphSnapshot($visualizableNodes, drawableLinks(allLinks, $visualizableNodes)),
+		isRefreshing || isLoadingCanvasData
+	);
 
 	let isCreateNodeMode: boolean;
 	let isCreateLinkMode: boolean;
@@ -233,8 +254,40 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	// Function to update graph - declared here so it's accessible to layout switcher
 	let updateGraphFunction = () => {};
 
+	// A layout chosen while data was loading, applied once it has loaded
+	let layoutDeferred = false;
+	function applyDeferredLayout() {
+		if (!layoutDeferred) return;
+		layoutDeferred = false;
+		// After the stores' changes have reached the page: if they bring a new set of nodes,
+		// the redraw that is now due applies a fixed layout itself
+		tick().then(() => {
+			if (layoutType !== 'force' && redrawScheduler.pending() !== 'none') {
+				// The redraw that is due applies it; if that redraw is cancelled (the stores
+				// return to the drawn graph), apply it here once the redraw would have run
+				layoutAwaitingRedraw = true;
+				setTimeout(() => {
+					if (layoutAwaitingRedraw) {
+						layoutAwaitingRedraw = false;
+						applyLayout();
+					}
+				}, 150);
+				return;
+			}
+			applyLayout();
+		});
+	}
+	let layoutAwaitingRedraw = false;
+
 	// Function to apply different layout algorithms
 	function applyLayout() {
+		if (canvasDestroyed) return;
+		if (isRefreshing || isLoadingCanvasData) {
+			// The drawn nodes are what a refresh restores positions and pins from: switch the
+			// layout once the loaded data is in the stores
+			layoutDeferred = true;
+			return;
+		}
 		if (layoutType === 'force') {
 			// For force layout, just refresh the graph to get natural layout
 			if (updateGraphFunction) {
@@ -366,9 +419,6 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		if (isRefreshing) return;
 		isRefreshing = true;
 		try {
-			// Remember current layout
-			const currentLayout = layoutType;
-
 			// Clear all existing state data before loading new data
 			nodesState.deleteAllNodes();
 			propertiesState.deleteAllProperties();
@@ -377,6 +427,10 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 			const nodes = await getNodesBackendQuery();
 			await addNodesToStates(nodes, nodesState, propertiesState, connectionsState);
+			// Nothing is redrawn while the refresh runs, so the simulation still holds the drawn
+			// nodes, with any move or pin made meanwhile: put those into the refilled store
+			const drawn = simulation ? simulation.nodes() : [];
+			nodesState.visualizableNodes.update((loaded) => withDrawnPositions(loaded, drawn));
 
 			// Fetch relationships after nodes are loaded
 			try {
@@ -399,18 +453,13 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			// does not trigger loadCanvasData() in parallel with this refresh
 			canvasDataLoadedForWorkspace.set($selectedWorkspace);
 
-			// Reapply the layout after data refresh if not force layout
-			if (currentLayout !== 'force') {
-				// Wait for the graph to update, then reapply the layout
-				setTimeout(() => {
-					layoutType = currentLayout;
-					applyLayout();
-				}, 500);
-			}
+			// A fixed layout is applied again by the redraw when the set of nodes changed
+			// (redrawForDataChange); otherwise the nodes stay where they are
 		} catch (error) {
 			console.error('Error refreshing workspace data:', error);
 		} finally {
 			isRefreshing = false;
+			applyDeferredLayout();
 		}
 	}
 
@@ -629,6 +678,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			console.error('Error loading canvas data:', error);
 		} finally {
 			isLoadingCanvasData = false;
+			applyDeferredLayout();
 		}
 	}
 
@@ -841,9 +891,15 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			.alphaMin(0.001) // Lower minimum alpha for better stabilization
 			.alphaTarget(0) // No target energy - allow simulation to come to rest
 			.stop(); // Start paused - we'll start it manually			// Function to update the graph based on changes to nodes and links
-		function updateGraph() {
+		function updateGraph(keepPositions = false) {
 			// First ensure all nodes have valid positions
 			nodesState.ensureNodePositions();
+			const previousNodes = nodes;
+			// Only links whose two ends are drawn (an explicit link can outlive its nodes)
+			const linksToDraw = drawableLinks(allLinks, $visualizableNodes);
+
+			// A node under the pointer may be about to go: hide its tooltip
+			tooltip.interrupt().style('opacity', 0);
 
 			// Remove all existing nodes and links
 			g.selectAll('.link').remove();
@@ -870,7 +926,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 					position: node.position,
 					x: node.position.x,
 					y: node.position.y,
-					isPinned: !!node.fx || !!node.fy, // Track if node was previously pinned
+					isPinned: storedPin(node) !== null, // Track if node was previously pinned
 					description: node.nodeType === 'AbstractAsset' ? node.description :
 						node.nodeType === 'StreamingProperty' ? node.description :
 						node.nodeType === 'SINDITKG' ? `Knowledge Graph - ${node.uri}` : 'No description',
@@ -878,16 +934,27 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 					originalNode: node
 				};
 			});
+			// Nodes the user pinned (fx/fy kept in the store) stay fixed
+			for (const d of nodes) {
+				const pin = storedPin(d.originalNode);
+				if (pin) {
+					d.fx = pin.fx;
+					d.fy = pin.fy;
+				}
+			}
+			// A redraw for a data change keeps the nodes already on screen where they are (and pinned)
+			if (keepPositions) keepDrawnPositions(nodes, previousNodes);
+			redrawScheduler.markDrawn(graphSnapshot($visualizableNodes, linksToDraw));
 
 			// Compute curvature so parallel links between the same two nodes don't overlap
 			const pairCount = new Map<string, number>();
-			allLinks.forEach(link => {
+			linksToDraw.forEach(link => {
 				const key = [link.sourceNodeId, link.targetNodeId].sort().join('--');
 				pairCount.set(key, (pairCount.get(key) || 0) + 1);
 			});
 			const pairAssigned = new Map<string, number>();
 			const BASE_CURVE = 50;
-			links = allLinks.map(link => {
+			links = linksToDraw.map(link => {
 				const key = [link.sourceNodeId, link.targetNodeId].sort().join('--');
 				const n = pairCount.get(key) || 1;
 				const idx = pairAssigned.get(key) || 0;
@@ -1648,14 +1715,23 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		}
 
 		// Define drag behavior functions
+		// d3 also reports a click as a drag without movement: only a moved node gets a new pin
+		let dragMoved = false;
 		function dragStarted(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
 			if (!event.active) simulation.alphaTarget(0.3).restart();
+			dragMoved = false;
 
-			// If shift is held during drag start, prepare to pin the node
-			d.isPinned = event.sourceEvent.shiftKey;
+			// If shift is held during drag start, prepare to pin the node; a pinned node stays
+			// pinned (dragEnded stores it at its new place)
+			d.isPinned = d.isPinned || event.sourceEvent.shiftKey;
 		}
 
-		function dragged(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
+		function dragged(
+			this: SVGGElement,
+			event: d3.D3DragEvent<SVGGElement, D3Node, any>,
+			d: D3Node
+		) {
+			dragMoved = true;
 			// Update node position directly
 			d.x = event.x;
 			d.y = event.y;
@@ -1670,8 +1746,9 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 		// If shift is held or node was already pinned, show the pin indicator
 		if (event.sourceEvent.shiftKey || d.isPinned) {
-			// Add visual indicator that node will be pinned
-			const nodeElement = d3.select(event.sourceEvent.target.closest('.node'));
+			// Add visual indicator that node will be pinned (on the dragged node's group, not
+			// whatever the pointer is over)
+			const nodeElement = d3.select(this);
 
 			if (nodeElement.select('.pin-indicator').empty()) {
 				nodeElement.append('text')
@@ -1684,11 +1761,17 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		}
 	}
 
-	function dragEnded(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
+	function dragEnded(
+		this: SVGGElement,
+		event: d3.D3DragEvent<SVGGElement, D3Node, any>,
+		d: D3Node
+	) {
 		if (!event.active) simulation.alphaTarget(0);
 
-		// If shift was held during drag or node was already pinned, pin the node
-		if (event.sourceEvent.shiftKey || d.isPinned) {
+		if (d.isPinned && !dragMoved && !event.sourceEvent.shiftKey) {
+			// A click on a pinned node: its pin stays where it is stored
+		} else if (event.sourceEvent.shiftKey || d.isPinned) {
+			// Shift held, or a pinned node dragged: pin the node where it is
 			d.fx = d.x;
 			d.fy = d.y;
 			d.isPinned = true;
@@ -1706,7 +1789,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		}
 
 		// Additional visual update (in case the simulation doesn't trigger another tick)
-		d3.select(event.sourceEvent.target.closest('.node'))
+		d3.select(this)
 			.attr('transform', `translate(${d.x || 0}, ${d.y || 0})`);
 	}
 
@@ -1789,7 +1872,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 		// Function to fit all nodes in view - assign to the outer variable
 		fitGraphToView = () => {
-			if (!svg.node() || !g.node()) return;
+			if (canvasDestroyed || !svg.node() || !g.node()) return;
 
 			const containerWidth = svg.node()?.clientWidth || 1000;
 			const containerHeight = svg.node()?.clientHeight || 800;
@@ -1804,6 +1887,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 			// Let the UI update before proceeding
 			setTimeout(() => {
+				if (canvasDestroyed) return;
 				// Get the bounds of all nodes
 				const nodeElements = g.selectAll('.node');
 				if (nodeElements.size() === 0) {
@@ -1865,6 +1949,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 							.translate(-centerX, -centerY)
 					)
 					.on("end", function() {
+						if (canvasDestroyed) return;
 						// Update the zoom level display
 						zoomLevel = scale;
 
@@ -1881,7 +1966,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 							// Force stabilization after a short timeout if not stabilized naturally
 							setTimeout(() => {
-								if (!isStable) {
+								if (!isStable && !canvasDestroyed) {
 									isStable = true;
 									simulation.stop();
 
@@ -1905,86 +1990,56 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		// Assign updateGraph to the module-level variable so it can be called from applyLayout
 		updateGraphFunction = updateGraph;
 
-		// Initial fit view to ensure all nodes are visible
-		setTimeout(fitGraphToView, 300);
-
-		// Apply saved layout if it's not force
-		if (layoutType !== 'force') {
-			setTimeout(() => {
-				applyLayout();
-			}, 500);
+		// Apply a saved fixed layout to the nodes drawn now (it also fits the view); nodes that
+		// arrive later get it from the redraw for the new set of nodes (redrawForDataChange)
+		if (layoutType !== 'force' && nodes.length > 0) {
+			applyLayout();
+		} else {
+			// Initial fit view to ensure all nodes are visible
+			setTimeout(fitGraphToView, 300);
 		}
 
-		// Set up reactive update when nodes or links change with debounce
-		let updateTimer: ReturnType<typeof setTimeout> | null = null;
-		let lastNodeCount = 0;
-		let lastLinkCount = 0;
-		let nodeUpdateNeeded = true; // Start with true to ensure initial visualization
+		// Redraw when the nodes or links change (see redrawScheduler); positions, pins and,
+		// unless the set of nodes changed, the zoom stay as they are
+		redrawForDataChange = (kind) => {
+			if (canvasDestroyed) return;
+			isStable = false; // Reset stability to ensure proper layout
+			stableFrameCount = 0;
+			positionStabilityCount = 0;
+			lastPositions.clear(); // Reset position tracking
 
-		unsubscribeNodes = visualizableNodes.subscribe((nodes) => {
-			// Force update if we have nodes but none were visualized yet
-			if (nodes.length > 0) {
-				// Always update when node count changes or when first visualizing
-				if (nodes.length !== lastNodeCount || nodeUpdateNeeded) {
-					lastNodeCount = nodes.length;
-					nodeUpdateNeeded = false;
+			updateGraph(true);
 
-					// Clear any pending updates
-					if (updateTimer) clearTimeout(updateTimer);
-
-					// Debounce updates to prevent multiple rapid re-renders
-					updateTimer = setTimeout(() => {
-						isStable = false; // Reset stability to ensure proper layout
-						stableFrameCount = 0;
-						positionStabilityCount = 0;
-						lastPositions.clear(); // Reset position tracking
-
-						updateGraph();
-						// Start the simulation explicitly
-						simulation.alpha(0.6).restart();
-
-						// Wait for graph to update before fitting to view
-						setTimeout(() => {
-							fitGraphToView();
-						}, 300);
-
-						updateTimer = null;
-					}, 100);
-				}
+			if (layoutType !== 'force' && (kind === 'nodes' || layoutAwaitingRedraw)) {
+				// A fixed layout places the new set of nodes, or applies a layout chosen while
+				// loading (and fits the view)
+				layoutAwaitingRedraw = false;
+				applyLayout();
+				return;
 			}
-		});
+			simulation.alpha(kind === 'nodes' ? 0.6 : 0.3).restart();
 
-		unsubscribeLinks = explicitLinks.subscribe((links) => {
-			// Only update if link count changed
-			if (links.length !== lastLinkCount) {
-				lastLinkCount = links.length;
-
-				// Clear any pending updates
-				if (updateTimer) clearTimeout(updateTimer);
-
-				// Debounce updates to prevent multiple rapid re-renders
-				updateTimer = setTimeout(() => {
-					isStable = false; // Reset stability to ensure proper layout
-
-					updateGraph();
-					// Start the simulation explicitly
-					simulation.alpha(0.3).restart();
-
-					// Wait for graph to update before fitting to view
-					setTimeout(fitGraphToView, 300);
-
-					updateTimer = null;
-				}, 100);
+			// Wait for graph to update before fitting new nodes into view
+			if (kind === 'nodes') {
+				if (pendingFit) clearTimeout(pendingFit);
+				pendingFit = setTimeout(() => {
+					pendingFit = null;
+					fitGraphToView();
+				}, 300);
 			}
-		});
+		};
 	}
 
 	// Store for cleanup variables
-	let unsubscribeNodes: () => void;
-	let unsubscribeLinks: () => void;
+	let canvasDestroyed = false;
+	let pendingFit: ReturnType<typeof setTimeout> | null = null;
 	let simulation: d3.Simulation<D3Node, undefined>;
 
 	onDestroy(() => {
+		canvasDestroyed = true;
+		redrawScheduler.dispose();
+		if (pendingFit) clearTimeout(pendingFit);
+		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
 		const canvas = canvasRef;
 		if (!canvas) return;
 
@@ -1995,9 +2050,6 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		canvas.removeEventListener('dblclick', handleCanvasDoubleClick);
 		canvas.removeEventListener('wheel', handleMouseWheel);
 
-		// Clean up D3 subscriptions
-		if (unsubscribeNodes) unsubscribeNodes();
-		if (unsubscribeLinks) unsubscribeLinks();
 		if (simulation) simulation.stop();
 	});
 </script>

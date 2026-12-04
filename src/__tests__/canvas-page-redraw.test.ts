@@ -1,0 +1,593 @@
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { render, waitFor, cleanup } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import { get } from 'svelte/store';
+import type { StoredNode } from '$lib/utils/canvas-redraw';
+import type { AbstractAsset, Relationship } from '$lib/types';
+import { kgRefreshTrigger, selectedWorkspace } from '$lib/stores';
+
+// Page-level check of FE-02: the canvas page's D3 graph follows the node and link stores.
+// Child components the graph doesn't need are replaced; the backend is mocked.
+
+vi.mock('../routes/canvas/RightPanel.svelte', async () => import('./harness/Empty.svelte'));
+vi.mock('../routes/canvas/ToolboxSidebar.svelte', async () => import('./harness/Empty.svelte'));
+vi.mock('svelte-jsoneditor', async () => ({
+	JSONEditor: (await import('./harness/Empty.svelte')).default
+}));
+
+const backend = vi.hoisted(() => ({
+	getAllNodes: vi.fn(),
+	getAllRelationships: vi.fn()
+}));
+vi.mock('$apis/sindit-backend/kg', () => backend);
+
+// Loading backend nodes into the states is not under test: add them as they are.
+vi.mock('$lib/utils', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/utils')>()),
+	addNodesToStates: vi.fn(
+		async (nodes: AbstractAsset[], nodesState: { addVisualizableNode(n: AbstractAsset): void }) => {
+			for (const node of nodes) nodesState.addVisualizableNode({ ...node });
+		}
+	)
+}));
+
+import CanvasPageHarness from './harness/CanvasPageHarness.svelte';
+
+type States = {
+	nodesState: {
+		visualizableNodes: import('svelte/store').Writable<unknown[]>;
+		deleteAllNodes(): void;
+	} & {
+		addVisualizableNode(n: AbstractAsset): void;
+		updateNode(id: string, n: AbstractAsset): void;
+		addPropertyToAbstractAssetNode(id: string, propertyUri: string): Promise<void>;
+		deleteNode(id: string): void;
+		updateNodePosition(
+			id: string,
+			p: { x: number; y: number; fx?: number | null; fy?: number | null }
+		): void;
+	};
+	linksState: {
+		setRelationships(r: Relationship[]): void;
+		createLink(
+			description: string,
+			weight: number,
+			direction: 'left' | 'right' | 'none',
+			sourceNodeId: string,
+			targetNodeId: string
+		): Promise<void>;
+	};
+};
+
+function asset(id: string): AbstractAsset {
+	return {
+		id,
+		uri: `http://${id}`,
+		nodeName: `Asset ${id}`,
+		description: '',
+		nodeType: 'AbstractAsset',
+		assetProperties: []
+	} as unknown as AbstractAsset;
+}
+
+function relationship(id: string, source: string, target: string): Relationship {
+	return {
+		id,
+		uri: `http://${id}`,
+		label: id,
+		nodeType: 'ConnectedToRelationship',
+		relationshipType: 'connectedTo',
+		relationshipSource: { uri: `http://${source}` },
+		relationshipTarget: { uri: `http://${target}` }
+	} as unknown as Relationship;
+}
+
+type Datum = {
+	id: string;
+	x?: number;
+	y?: number;
+	fx?: number | null;
+	fy?: number | null;
+	originalNode?: unknown;
+};
+const datum = (el: Element) => (el as unknown as { __data__: Datum }).__data__;
+
+let container: HTMLElement;
+let states: States;
+
+const drawnNodes = () => Array.from(container.querySelectorAll('svg.d3-force-graph g.node'));
+const drawnNodeIds = () =>
+	drawnNodes()
+		.map((el) => datum(el).id)
+		.sort();
+const drawnLinkIds = () =>
+	Array.from(container.querySelectorAll('svg.d3-force-graph g.link'), (el) => datum(el).id).sort();
+const drawnNode = (id: string) => drawnNodes().find((el) => datum(el).id === id)!;
+const nodeDatum = (id: string) => datum(drawnNode(id));
+const nodeLabel = (id: string) => drawnNode(id).querySelector('.node-label')?.textContent;
+
+// jsdom has no SVG lengths; d3-zoom reads the SVG's width and height when it zooms to fit
+const svgLength = { get: () => ({ baseVal: { value: 800 } }), configurable: true };
+
+// ...nor SVG geometry; d3-drag maps the pointer into the graph's coordinates with it
+// (identity here: the drag moves a node by the pointer's offset)
+const svgGeometry = {
+	createSVGPoint: () => ({
+		x: 0,
+		y: 0,
+		matrixTransform(this: { x: number; y: number }) {
+			return { x: this.x, y: this.y };
+		}
+	}),
+	getScreenCTM: () => ({ inverse: () => ({}) })
+};
+
+beforeAll(() => {
+	Object.defineProperty(SVGSVGElement.prototype, 'width', svgLength);
+	Object.defineProperty(SVGSVGElement.prototype, 'height', svgLength);
+	Object.defineProperty(SVGSVGElement.prototype, 'createSVGPoint', {
+		value: svgGeometry.createSVGPoint,
+		configurable: true
+	});
+	Object.defineProperty(SVGElement.prototype, 'getScreenCTM', {
+		value: svgGeometry.getScreenCTM,
+		configurable: true
+	});
+});
+
+afterAll(() => {
+	delete (SVGSVGElement.prototype as { width?: unknown }).width;
+	delete (SVGSVGElement.prototype as { height?: unknown }).height;
+	delete (SVGSVGElement.prototype as { createSVGPoint?: unknown }).createSVGPoint;
+	delete (SVGElement.prototype as { getScreenCTM?: unknown }).getScreenCTM;
+});
+
+beforeEach(() => {
+	// jsdom has no 2D canvas; the page only uses it for its background
+	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+	localStorage.clear();
+	selectedWorkspace.set('');
+	kgRefreshTrigger.set(0);
+	backend.getAllNodes.mockReset();
+	backend.getAllRelationships.mockReset();
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
+
+/** Mounts the page; `cached` nodes are in the store before it mounts (as after a visit). */
+async function mountCanvas(...cached: string[]) {
+	({ container } = render(CanvasPageHarness, {
+		props: {
+			onStates: (s: States) => {
+				states = s;
+				for (const id of cached) s.nodesState.addVisualizableNode(asset(id));
+			}
+		}
+	}));
+	await tick();
+}
+
+async function addNodes(...ids: string[]) {
+	for (const id of ids) states.nodesState.addVisualizableNode(asset(id));
+	await waitFor(() => expect(drawnNodeIds()).toEqual([...ids].sort()));
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Refresh as the right panel does after a change; the backend answers with `nodes`/`rels`. */
+async function refreshWith(nodes: AbstractAsset[], rels: Relationship[]) {
+	backend.getAllNodes.mockResolvedValue(nodes);
+	backend.getAllRelationships.mockResolvedValue(rels);
+	kgRefreshTrigger.update((n) => n + 1);
+}
+
+const storedNode = (id: string) =>
+	(get(states.nodesState.visualizableNodes) as StoredNode[]).find((n) => n.id === id);
+
+/**
+ * Drags a drawn node by (dx, dy) with the mouse, holding Shift if `shift`; the pointer's
+ * moves happen over node `over` (default: the dragged node). (0, 0) is a click.
+ */
+function drag(id: string, dx: number, dy: number, shift = false, over = id) {
+	const view = document.defaultView!;
+	const mouse = (type: string, x: number, y: number) => {
+		const init = { bubbles: true, button: 0, clientX: x, clientY: y, shiftKey: shift };
+		const e = new MouseEvent(type, init);
+		// d3-drag listens for the rest of the gesture on `event.view`, which jsdom won't take
+		// in the constructor from this realm
+		Object.defineProperty(e, 'view', { value: view });
+		return e;
+	};
+	// The pointer's events bubble from the node under it to the window
+	drawnNode(id).dispatchEvent(mouse('mousedown', 0, 0));
+	if (dx !== 0 || dy !== 0) drawnNode(over).dispatchEvent(mouse('mousemove', dx, dy));
+	drawnNode(over).dispatchEvent(mouse('mouseup', dx, dy));
+}
+
+function chooseLayout(layout: string) {
+	const select = container.querySelector<HTMLSelectElement>('#layout-select')!;
+	select.value = layout;
+	select.dispatchEvent(new Event('change'));
+}
+
+function pin(id: string, x: number, y: number) {
+	const d = nodeDatum(id) as Datum & { isPinned?: boolean };
+	d.fx = d.x = x;
+	d.fy = d.y = y;
+	d.isPinned = true;
+}
+
+describe('canvas page redraws when the graph changes (FE-02)', () => {
+	beforeEach(async () => {
+		await mountCanvas();
+		await addNodes('a', 'b', 'c');
+	});
+
+	it('draws relationships that arrive after the nodes', async () => {
+		expect(drawnLinkIds()).toEqual([]);
+
+		states.linksState.setRelationships([relationship('r1', 'a', 'b')]);
+
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+	});
+
+	it('draws a relationship that replaces another one (same count)', async () => {
+		states.linksState.setRelationships([relationship('r1', 'a', 'b')]);
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+
+		states.linksState.setRelationships([relationship('r2', 'b', 'c')]);
+
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r2']));
+	});
+
+	it('keeps drawn and pinned positions when links change', async () => {
+		const a = nodeDatum('a');
+		a.fx = a.x = 123;
+		a.fy = a.y = 45;
+
+		states.linksState.setRelationships([relationship('r1', 'a', 'b')]);
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+
+		expect(nodeDatum('a')).toMatchObject({ x: 123, y: 45, fx: 123, fy: 45 });
+	});
+
+	it('shows no nodes once the graph is emptied', async () => {
+		states.linksState.setRelationships([relationship('r1', 'a', 'b')]);
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+
+		states.nodesState.deleteAllNodes();
+		states.linksState.setRelationships([]);
+
+		await waitFor(() => {
+			expect(drawnNodeIds()).toEqual([]);
+			expect(drawnLinkIds()).toEqual([]);
+		});
+	});
+
+	it('shows a renamed node under its new name, where it was', async () => {
+		const a = nodeDatum('a');
+		a.fx = a.x = 123;
+		a.fy = a.y = 45;
+
+		states.nodesState.updateNode('a', { ...asset('a'), nodeName: 'Pump' });
+
+		await waitFor(() => expect(nodeLabel('a')).toBe('Pump'));
+		expect(nodeDatum('a')).toMatchObject({ x: 123, y: 45, fx: 123, fy: 45 });
+	});
+
+	it('does not redraw for position and pin updates written back to the store', async () => {
+		const before = drawnNodes();
+
+		// What the simulation's tick, a drag and a pin write back to the store
+		for (let i = 0; i < 5; i++) {
+			states.nodesState.updateNodePosition('a', { x: 10 * i, y: 20 * i });
+			await new Promise((r) => setTimeout(r, 50));
+		}
+		states.nodesState.updateNodePosition('b', { x: 5, y: 6, fx: 5, fy: 6 });
+		await new Promise((r) => setTimeout(r, 400));
+
+		expect(drawnNodes()).toEqual(before);
+		expect(before.every((el) => el.isConnected)).toBe(true);
+	});
+
+	it('redraws after a refresh with the new data and the old positions', async () => {
+		const a = nodeDatum('a');
+		a.fx = a.x = 123;
+		a.fy = a.y = 45;
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([relationship('r1', 'a', 'c')]);
+
+		kgRefreshTrigger.set(1);
+		await new Promise((r) => setTimeout(r, 300));
+		// The stores are empty while the refresh loads; the graph stays on screen
+		expect(drawnNodeIds()).toEqual(['a', 'b', 'c']);
+
+		finishNodes([asset('a'), { ...asset('b'), nodeName: 'Pump' }, asset('c')]);
+
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+		expect(drawnNodeIds()).toEqual(['a', 'b', 'c']);
+		expect(nodeLabel('b')).toBe('Pump');
+		expect(nodeDatum('a')).toMatchObject({ x: 123, y: 45, fx: 123, fy: 45 });
+	});
+
+	it('keeps positions and pins in the store after a refresh that changes nothing', async () => {
+		pin('a', 123, 45);
+		const before = drawnNodes();
+
+		await refreshWith([asset('a'), asset('b'), asset('c')], []);
+		await waitFor(() => expect(backend.getAllRelationships).toHaveBeenCalled());
+		await sleep(300);
+
+		expect(drawnNodes()).toEqual(before); // nothing to redraw
+		expect(storedNode('a')).toMatchObject({ position: { x: 123, y: 45 }, fx: 123, fy: 45 });
+		for (const id of ['b', 'c']) {
+			expect(storedNode(id)?.position).toBeDefined();
+			expect(storedNode(id)?.fx ?? null).toBeNull(); // not pinned
+		}
+	});
+
+	it('keeps a pin made while a refresh is loading', async () => {
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		pin('a', 321, 654); // the graph stays interactive while the request is pending
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(backend.getAllRelationships).toHaveBeenCalled());
+		await sleep(300);
+
+		expect(storedNode('a')).toMatchObject({ position: { x: 321, y: 654 }, fx: 321, fy: 654 });
+		expect(nodeDatum('a')).toMatchObject({ fx: 321, fy: 654 });
+	});
+
+	it('redraws a node whose properties the store adds to', async () => {
+		const before = drawnNode('a');
+
+		// The property is not on the canvas, so no link appears: only the node's data changes
+		await states.nodesState.addPropertyToAbstractAssetNode('a', 'http://p1');
+
+		await waitFor(() => expect(drawnNode('a')).not.toBe(before));
+		expect(nodeDatum('a')).toMatchObject({
+			originalNode: { assetProperties: [{ uri: 'http://p1' }] }
+		});
+	});
+
+	it('keeps a node pinned at (0, 0) pinned, with its marker', async () => {
+		states.nodesState.updateNodePosition('a', { x: 0, y: 0, fx: 0, fy: 0 });
+
+		chooseLayout('force'); // redraws from the store
+		await sleep(50);
+
+		expect(nodeDatum('a')).toMatchObject({ fx: 0, fy: 0, isPinned: true });
+		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
+	});
+
+	it('keeps a pin when the pinned node is clicked in a fixed layout', async () => {
+		const start = { x: nodeDatum('a').x!, y: nodeDatum('a').y! };
+		drag('a', 10, 10, true); // pin a in the force layout
+		const pinned = { fx: start.x + 10, fy: start.y + 10 };
+		expect(storedNode('a')).toMatchObject(pinned);
+
+		chooseLayout('grid');
+		await sleep(50);
+		drag('a', 0, 0); // a click (to open its panel): d3 reports a drag without movement
+		expect(storedNode('a')).toMatchObject(pinned);
+
+		chooseLayout('force');
+		await sleep(50);
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
+	});
+
+	it('marks only the dragged node as pinned, whatever the pointer passes over', async () => {
+		drag('a', 10, 10, true); // pin a
+		drag('a', 30, 30, false, 'b'); // drag a further; the pointer is over b meanwhile
+
+		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
+		expect(drawnNode('b').querySelector('.pin-indicator')).toBeNull();
+	});
+
+	it('clears an explicit link whose nodes are gone', async () => {
+		await states.linksState.createLink('feeds', 2, 'right', 'a', 'b');
+		await waitFor(() => expect(drawnLinkIds()).toHaveLength(1));
+
+		states.nodesState.deleteAllNodes(); // the explicit link stays in its store
+
+		await waitFor(() => {
+			expect(drawnNodeIds()).toEqual([]);
+			expect(drawnLinkIds()).toEqual([]);
+		});
+	});
+
+	it('hides the tooltip when the graph is redrawn', async () => {
+		const tooltip = container.querySelector<HTMLElement>('.graph-tooltip')!;
+		tooltip.style.opacity = '0.95'; // as while a node is hovered
+
+		states.nodesState.deleteAllNodes();
+
+		await waitFor(() => expect(drawnNodeIds()).toEqual([]));
+		expect(tooltip.style.opacity).toBe('0');
+	});
+});
+
+describe('canvas page teardown', () => {
+	it('does not zoom to fit after the page is gone', async () => {
+		await mountCanvas();
+		await sleep(600); // past the fit the page schedules on mount
+		const svg = container.querySelector('svg.d3-force-graph') as unknown as { __zoom: object };
+
+		states.nodesState.addVisualizableNode(asset('a'));
+		states.nodesState.addVisualizableNode(asset('b'));
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['a', 'b'])); // fit due 300 ms later
+		cleanup();
+		await sleep(1800);
+
+		expect(String(svg.__zoom)).toBe('translate(0,0) scale(1)');
+	});
+
+	it('stops a fit-to-view zoom that is under way when the page goes', async () => {
+		await mountCanvas();
+		await sleep(600);
+		const svg = container.querySelector('svg.d3-force-graph') as unknown as { __zoom: object };
+		states.nodesState.addVisualizableNode(asset('a'));
+		states.nodesState.addVisualizableNode(asset('b'));
+		await waitFor(() => expect(String(svg.__zoom)).not.toBe('translate(0,0) scale(1)'), {
+			timeout: 2000,
+			interval: 10
+		});
+
+		cleanup(); // the 1.2 s zoom transition has just started
+		const atUnmount = String(svg.__zoom);
+		await sleep(500);
+
+		expect(String(svg.__zoom)).toBe(atUnmount);
+	});
+});
+
+describe('canvas page with a fixed layout (grid)', () => {
+	beforeEach(async () => {
+		localStorage.setItem('canvasLayoutType', 'grid');
+		await mountCanvas();
+	});
+
+	const allFixed = () => drawnNodes().every((el) => datum(el).fx != null && datum(el).fy != null);
+
+	it('lays out nodes that are in the store when the page mounts', async () => {
+		cleanup();
+		await mountCanvas('a', 'b', 'c');
+
+		await sleep(200);
+		expect(drawnNodeIds()).toEqual(['a', 'b', 'c']);
+		expect(allFixed()).toBe(true);
+	});
+
+	it('keeps a node moved after a fast first load (layout applied once)', async () => {
+		await addNodes('a', 'b', 'c'); // drawn well before 500 ms after mounting
+		await waitFor(() => expect(allFixed()).toBe(true));
+		pin('a', 777, 888);
+
+		await sleep(700);
+
+		expect(nodeDatum('a')).toMatchObject({ x: 777, y: 888, fx: 777, fy: 888 });
+	});
+
+	it('keeps a pin when the layout is switched to force while a refresh loads', async () => {
+		await addNodes('a', 'b', 'c');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		pin('a', 777, 888);
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		chooseLayout('force');
+		await sleep(100);
+		expect(nodeDatum('a')).toMatchObject({ fx: 777, fy: 888 }); // not switched while loading
+
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(backend.getAllRelationships).toHaveBeenCalled());
+		await sleep(300);
+
+		expect(storedNode('a')).toMatchObject({ position: { x: 777, y: 888 }, fx: 777, fy: 888 });
+		expect(nodeDatum('a')).toMatchObject({ fx: 777, fy: 888 }); // still pinned under force
+		expect(nodeDatum('b').fx ?? null).toBeNull(); // the grid no longer fixes the others
+	});
+
+	it('keeps a pin through an ordinary drag and stores its new place', async () => {
+		await addNodes('a', 'b', 'c');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		const start = { x: nodeDatum('a').x!, y: nodeDatum('a').y! };
+
+		drag('a', 10, 10, true); // Shift-drag pins
+		expect(storedNode('a')).toMatchObject({ fx: start.x + 10, fy: start.y + 10 });
+		drag('a', 20, 20); // an ordinary drag moves the pin
+		const moved = { fx: start.x + 30, fy: start.y + 30 };
+		expect(storedNode('a')).toMatchObject(moved);
+
+		chooseLayout('force'); // redraws from the store
+		await sleep(50);
+
+		expect(nodeDatum('a')).toMatchObject({ ...moved, isPinned: true });
+		expect(storedNode('b')?.fx ?? null).toBeNull(); // grid places are not stored as pins
+	});
+
+	it('applies a layout chosen during a refresh once, to the loaded nodes', async () => {
+		await addNodes('a', 'b');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		chooseLayout('circular');
+		const timers = vi.spyOn(globalThis, 'setTimeout');
+
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['a', 'b', 'c']));
+		await sleep(100);
+
+		expect(allFixed()).toBe(true);
+		// applyLayout schedules one fit-to-view (300 ms) each time it runs
+		expect(timers.mock.calls.filter(([, ms]) => ms === 300)).toHaveLength(1);
+	});
+
+	it('applies a layout chosen during a refresh when the redraw it waited for is cancelled', async () => {
+		await addNodes('a', 'b');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		const gridPlace = nodeDatum('a').fx;
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		chooseLayout('circular');
+
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(storedNode('c')).toBeDefined());
+		await sleep(20); // the refresh has ended; the redraw for {a, b, c} is due
+		states.nodesState.deleteNode('c'); // back to the drawn {a, b}: that redraw is cancelled
+		await sleep(400);
+
+		expect(drawnNodeIds()).toEqual(['a', 'b']);
+		expect(allFixed()).toBe(true);
+		expect(nodeDatum('a').fx).not.toBe(gridPlace); // circular now, not the grid
+	});
+
+	it('lays out nodes that arrive after the layout was first applied', async () => {
+		await sleep(600); // the page applies the saved layout 500 ms after mounting
+
+		await addNodes('a', 'b', 'c');
+
+		await waitFor(() => expect(allFixed()).toBe(true));
+	});
+
+	it('keeps a moved node and the zoom after a refresh that only adds a relationship', async () => {
+		await sleep(600); // past the layout the page applies 500 ms after mounting
+		await addNodes('a', 'b', 'c');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		const svg = container.querySelector('svg.d3-force-graph') as unknown as { __zoom: object };
+		// Let the fit-to-view zoom finish: the transform has moved and stays put for 300 ms
+		let seen = '';
+		for (let waited = 0; waited < 4000; waited += 300) {
+			await sleep(300);
+			const now = String(svg.__zoom);
+			if (now === seen && now !== 'translate(0,0) scale(1)') break;
+			seen = now;
+		}
+		pin('a', 777, 888);
+		const zoomBefore = String(svg.__zoom);
+
+		await refreshWith([asset('a'), asset('b'), asset('c')], [relationship('r1', 'a', 'b')]);
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+		await sleep(700); // past the 500 ms after which a refresh used to apply the layout again
+
+		expect(nodeDatum('a')).toMatchObject({ x: 777, y: 888, fx: 777, fy: 888 });
+		expect(String(svg.__zoom)).toBe(zoomBefore);
+	});
+});
