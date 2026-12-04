@@ -5,6 +5,7 @@
 
 import { json } from '@sveltejs/kit';
 import { env as envPublic } from '$env/dynamic/public';
+import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
@@ -22,38 +23,11 @@ async function getToken(username: string, password: string) {
     return access_token;
 }
 
-async function proxyToBackend({ endpoint, extraQuery = '', method, token, body }: { endpoint: string, extraQuery?: string, method: string, token: string, body?: any }) {
-    // Encode only parameter values in the query string, support multiple params, leave # as part of the value if present
-    let url = API_BASE_URL;
-    if (endpoint) {
-        const [endpointPath, endpointQuery] = endpoint.split('?', 2);
-        // Remove leading slash to avoid double slashes
-        const endpointClean = endpointPath.startsWith('/') ? endpointPath.slice(1) : endpointPath;
-        url += `/${endpointClean}`;
-        if (endpointQuery) {
-            // Support multiple params, encode only values, preserve keys and '='
-            const encodedQuery = endpointQuery
-                .split('&')
-                .map(pair => {
-                    const eqIdx = pair.indexOf('=');
-                    if (eqIdx === -1) {
-                        // No value, just encode key
-                        return encodeURIComponent(pair);
-                    }
-                    const key = pair.slice(0, eqIdx);
-                    const value = pair.slice(eqIdx + 1);
-                    return `${key}=${encodeURIComponent(value)}`;
-                })
-                .join('&');
-            url += `?${encodedQuery}`;
-        }
-    }
-    // Extra query parameters arrive already encoded (URLSearchParams.toString()), so they
-    // are appended as-is. Re-encoding them turned e.g. '+' into '%252B' and corrupted
-    // values such as vault secrets.
-    if (extraQuery) {
-        url += (url.includes('?') ? '&' : '?') + extraQuery;
-    }
+async function proxyToBackend({ target, method, token, body }: { target: ProxyTarget, method: string, token: string, body?: any }) {
+    // The path is checked by resolveProxyTarget; the query goes on as the page encoded it,
+    // so values (e.g. node URIs with '?' or '&') reach the backend unchanged.
+    let url = `${API_BASE_URL}/${target.path}`;
+    if (target.query) url += `?${target.query}`;
     const options: RequestInit = {
         method,
         headers: {
@@ -68,23 +42,16 @@ async function proxyToBackend({ endpoint, extraQuery = '', method, token, body }
 }
 
 async function handleProxy({ request, cookies, url, method }: { request: Request, cookies: any, url: URL, method: string }) {
-    const endpoint = url.searchParams.get('endpoint');
-    if (!endpoint) return json({ error: 'No endpoint specified' }, { status: 400 });
+    // Only known backend paths and methods are forwarded (see $lib/server/proxy-endpoint).
+    // The check uses the incoming method: SvelteKit also runs GET for HEAD requests.
+    const target = resolveProxyTarget(url, request.method);
+    if ('error' in target) return json({ error: target.error }, { status: target.status });
 
-    // Forward all other query parameters (except 'endpoint') to the backend
-    const otherParams = new URLSearchParams();
-    for (const [key, value] of url.searchParams.entries()) {
-        if (key !== 'endpoint') {
-            otherParams.append(key, value);
-        }
-    }
-    // Passed separately so they are encoded exactly once (see proxyToBackend)
-    const extraQuery = otherParams.toString();
-
-    // Health check endpoint doesn't require authentication
-    if (endpoint.startsWith('health/')) {
+    // Health checks don't require authentication (only these two paths: the resolver
+    // rejects anything else under health/)
+    if (target.path === 'health/live' || target.path === 'health/ready') {
         try {
-            const backendRes = await proxyToBackend({ endpoint, extraQuery, method, token: '', body: undefined });
+            const backendRes = await proxyToBackend({ target, method, token: '', body: undefined });
             // Health endpoint returns 204 No Content when healthy
             return new Response(null, { status: backendRes.status });
         } catch (error) {
@@ -92,9 +59,9 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
         }
     }
 
-    if (endpoint === 'openapi.json') {
+    if (target.path === 'openapi.json') {
         try {
-            const backendRes = await proxyToBackend({ endpoint, extraQuery, method, token: '', body: undefined });
+            const backendRes = await proxyToBackend({ target, method, token: '', body: undefined });
             const data = await backendRes.json();
             return json(data, { status: backendRes.status });
         } catch (error) {
@@ -117,14 +84,14 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
         }
     }
 
-    let backendRes = await proxyToBackend({ endpoint, extraQuery, method, token, body });
+    let backendRes = await proxyToBackend({ target, method, token, body });
 
     if (backendRes.status === 401) {
         // Token expired, renew
         try {
             token = await getToken(username, password);
             cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-            backendRes = await proxyToBackend({ endpoint, extraQuery, method, token, body });
+            backendRes = await proxyToBackend({ target, method, token, body });
         } catch {
             return json({ error: 'Session expired, please log in again.' }, { status: 401 });
         }
