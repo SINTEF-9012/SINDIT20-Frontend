@@ -88,6 +88,8 @@ export function drawableLinks<L extends RedrawLink>(
 export interface RedrawScheduler {
 	/** Report the graph the stores describe now, and whether data is still loading. */
 	update(snapshot: GraphSnapshot, loading: boolean): void;
+	/** The redraw that is due (`none` while loading or when the graph is as drawn). */
+	pending(): RedrawKind;
 	/** Record what was just drawn (called by every redraw, whatever started it). */
 	markDrawn(snapshot: GraphSnapshot): void;
 	/** Stop: cancel a pending redraw and ignore later updates. */
@@ -134,6 +136,7 @@ export function createRedrawScheduler(options: {
 			if (pendingKind() === 'none') cancel();
 			else if (timer === null) timer = setTimeout(fire, options.delayMs);
 		},
+		pending: pendingKind,
 		markDrawn(snapshot) {
 			drawn = snapshot;
 			if (pendingKind() === 'none') cancel();
@@ -170,6 +173,12 @@ export function keepDrawnPositions(next: PositionedNode[], previous: readonly Po
 		node.fy = old.fy;
 		node.isPinned = old.isPinned;
 	}
+}
+
+/** The pin the user set on a stored node (`fx` and `fy` both numbers, zero included). */
+export function storedPin(node: object): { fx: number; fy: number } | null {
+	const { fx, fy } = node as { fx?: unknown; fy?: unknown };
+	return typeof fx === 'number' && typeof fy === 'number' ? { fx, fy } : null;
 }
 
 export interface StoredNode {

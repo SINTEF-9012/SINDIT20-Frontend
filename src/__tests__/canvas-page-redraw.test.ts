@@ -108,14 +108,37 @@ const nodeLabel = (id: string) => drawnNode(id).querySelector('.node-label')?.te
 // jsdom has no SVG lengths; d3-zoom reads the SVG's width and height when it zooms to fit
 const svgLength = { get: () => ({ baseVal: { value: 800 } }), configurable: true };
 
+// ...nor SVG geometry; d3-drag maps the pointer into the graph's coordinates with it
+// (identity here: the drag moves a node by the pointer's offset)
+const svgGeometry = {
+	createSVGPoint: () => ({
+		x: 0,
+		y: 0,
+		matrixTransform(this: { x: number; y: number }) {
+			return { x: this.x, y: this.y };
+		}
+	}),
+	getScreenCTM: () => ({ inverse: () => ({}) })
+};
+
 beforeAll(() => {
 	Object.defineProperty(SVGSVGElement.prototype, 'width', svgLength);
 	Object.defineProperty(SVGSVGElement.prototype, 'height', svgLength);
+	Object.defineProperty(SVGSVGElement.prototype, 'createSVGPoint', {
+		value: svgGeometry.createSVGPoint,
+		configurable: true
+	});
+	Object.defineProperty(SVGElement.prototype, 'getScreenCTM', {
+		value: svgGeometry.getScreenCTM,
+		configurable: true
+	});
 });
 
 afterAll(() => {
 	delete (SVGSVGElement.prototype as { width?: unknown }).width;
 	delete (SVGSVGElement.prototype as { height?: unknown }).height;
+	delete (SVGSVGElement.prototype as { createSVGPoint?: unknown }).createSVGPoint;
+	delete (SVGElement.prototype as { getScreenCTM?: unknown }).getScreenCTM;
 });
 
 beforeEach(() => {
@@ -162,6 +185,30 @@ async function refreshWith(nodes: AbstractAsset[], rels: Relationship[]) {
 
 const storedNode = (id: string) =>
 	(get(states.nodesState.visualizableNodes) as StoredNode[]).find((n) => n.id === id);
+
+/** Drags a drawn node by (dx, dy) with the mouse, holding Shift if `shift`. */
+function drag(id: string, dx: number, dy: number, shift = false) {
+	const view = document.defaultView!;
+	const mouse = (type: string, x: number, y: number) => {
+		const init = { bubbles: true, button: 0, clientX: x, clientY: y, shiftKey: shift };
+		const e = new MouseEvent(type, init);
+		// d3-drag listens for the rest of the gesture on `event.view`, which jsdom won't take
+		// in the constructor from this realm
+		Object.defineProperty(e, 'view', { value: view });
+		return e;
+	};
+	// The pointer stays over the node, so its events bubble from there to the window
+	const node = drawnNode(id);
+	node.dispatchEvent(mouse('mousedown', 0, 0));
+	node.dispatchEvent(mouse('mousemove', dx, dy));
+	node.dispatchEvent(mouse('mouseup', dx, dy));
+}
+
+function chooseLayout(layout: string) {
+	const select = container.querySelector<HTMLSelectElement>('#layout-select')!;
+	select.value = layout;
+	select.dispatchEvent(new Event('change'));
+}
 
 function pin(id: string, x: number, y: number) {
 	const d = nodeDatum(id) as Datum & { isPinned?: boolean };
@@ -308,6 +355,16 @@ describe('canvas page redraws when the graph changes (FE-02)', () => {
 		});
 	});
 
+	it('keeps a node pinned at (0, 0) pinned, with its marker', async () => {
+		states.nodesState.updateNodePosition('a', { x: 0, y: 0, fx: 0, fy: 0 });
+
+		chooseLayout('force'); // redraws from the store
+		await sleep(50);
+
+		expect(nodeDatum('a')).toMatchObject({ fx: 0, fy: 0, isPinned: true });
+		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
+	});
+
 	it('clears an explicit link whose nodes are gone', async () => {
 		await states.linksState.createLink('feeds', 2, 'right', 'a', 'b');
 		await waitFor(() => expect(drawnLinkIds()).toHaveLength(1));
@@ -402,9 +459,7 @@ describe('canvas page with a fixed layout (grid)', () => {
 
 		kgRefreshTrigger.update((n) => n + 1);
 		await sleep(150);
-		const select = container.querySelector<HTMLSelectElement>('#layout-select')!;
-		select.value = 'force';
-		select.dispatchEvent(new Event('change'));
+		chooseLayout('force');
 		await sleep(100);
 		expect(nodeDatum('a')).toMatchObject({ fx: 777, fy: 888 }); // not switched while loading
 
@@ -415,6 +470,44 @@ describe('canvas page with a fixed layout (grid)', () => {
 		expect(storedNode('a')).toMatchObject({ position: { x: 777, y: 888 }, fx: 777, fy: 888 });
 		expect(nodeDatum('a')).toMatchObject({ fx: 777, fy: 888 }); // still pinned under force
 		expect(nodeDatum('b').fx ?? null).toBeNull(); // the grid no longer fixes the others
+	});
+
+	it('keeps a pin through an ordinary drag and stores its new place', async () => {
+		await addNodes('a', 'b', 'c');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		const start = { x: nodeDatum('a').x!, y: nodeDatum('a').y! };
+
+		drag('a', 10, 10, true); // Shift-drag pins
+		expect(storedNode('a')).toMatchObject({ fx: start.x + 10, fy: start.y + 10 });
+		drag('a', 20, 20); // an ordinary drag moves the pin
+		const moved = { fx: start.x + 30, fy: start.y + 30 };
+		expect(storedNode('a')).toMatchObject(moved);
+
+		chooseLayout('force'); // redraws from the store
+		await sleep(50);
+
+		expect(nodeDatum('a')).toMatchObject({ ...moved, isPinned: true });
+		expect(storedNode('b')?.fx ?? null).toBeNull(); // grid places are not stored as pins
+	});
+
+	it('applies a layout chosen during a refresh once, to the loaded nodes', async () => {
+		await addNodes('a', 'b');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		chooseLayout('circular');
+		const timers = vi.spyOn(globalThis, 'setTimeout');
+
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['a', 'b', 'c']));
+		await sleep(100);
+
+		expect(allFixed()).toBe(true);
+		// applyLayout schedules one fit-to-view (300 ms) each time it runs
+		expect(timers.mock.calls.filter(([, ms]) => ms === 300)).toHaveLength(1);
 	});
 
 	it('lays out nodes that arrive after the layout was first applied', async () => {

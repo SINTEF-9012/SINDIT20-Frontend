@@ -5,6 +5,7 @@ import {
 	graphSnapshot,
 	keepDrawnPositions,
 	redrawKind,
+	storedPin,
 	withDrawnPositions,
 	type PositionedNode,
 	type RedrawLink
@@ -207,6 +208,16 @@ describe('createRedrawScheduler', () => {
 		expect(redraw).toHaveBeenCalledWith('nodes');
 	});
 
+	it('tells which redraw is due', () => {
+		expect(scheduler.pending()).toBe('none');
+		storesNow(['a', 'b', 'c'], [], true);
+		expect(scheduler.pending()).toBe('none'); // loading
+		storesNow(['a', 'b', 'c'], []);
+		expect(scheduler.pending()).toBe('nodes');
+		vi.advanceTimersByTime(100);
+		expect(scheduler.pending()).toBe('none');
+	});
+
 	it('does nothing after dispose', () => {
 		storesNow(['a', 'b', 'c'], []);
 		scheduler.dispose();
@@ -316,5 +327,18 @@ describe('withDrawnPositions', () => {
 	it('ignores drawn nodes without a position', () => {
 		const reloaded = [{ id: 'a', position: { x: 1, y: 2 } }];
 		expect(withDrawnPositions(reloaded, [{ id: 'a', x: NaN, y: 3 }])).toEqual(reloaded);
+	});
+});
+
+describe('storedPin', () => {
+	it('reads a pin with both coordinates, zero included', () => {
+		expect(storedPin({ id: 'a', fx: 0, fy: 0 })).toEqual({ fx: 0, fy: 0 });
+		expect(storedPin({ id: 'a', fx: 12, fy: -3 })).toEqual({ fx: 12, fy: -3 });
+	});
+
+	it('finds no pin when a coordinate is missing or null', () => {
+		expect(storedPin({ id: 'a' })).toBeNull();
+		expect(storedPin({ id: 'a', fx: null, fy: null })).toBeNull();
+		expect(storedPin({ id: 'a', fx: 5 })).toBeNull();
 	});
 });

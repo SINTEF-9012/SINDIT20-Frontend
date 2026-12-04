@@ -25,6 +25,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		drawableLinks,
 		graphSnapshot,
 		keepDrawnPositions,
+		storedPin,
 		withDrawnPositions,
 		type RedrawKind
 	} from '$lib/utils/canvas-redraw';
@@ -258,7 +259,12 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	function applyDeferredLayout() {
 		if (!layoutDeferred) return;
 		layoutDeferred = false;
-		tick().then(() => applyLayout()); // after the stores' changes have reached the page
+		// After the stores' changes have reached the page: if they bring a new set of nodes,
+		// the redraw that is now due applies a fixed layout itself
+		tick().then(() => {
+			if (layoutType !== 'force' && redrawScheduler.pending() === 'nodes') return;
+			applyLayout();
+		});
 	}
 
 	// Function to apply different layout algorithms
@@ -908,7 +914,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 					position: node.position,
 					x: node.position.x,
 					y: node.position.y,
-					isPinned: !!node.fx || !!node.fy, // Track if node was previously pinned
+					isPinned: storedPin(node) !== null, // Track if node was previously pinned
 					description: node.nodeType === 'AbstractAsset' ? node.description :
 						node.nodeType === 'StreamingProperty' ? node.description :
 						node.nodeType === 'SINDITKG' ? `Knowledge Graph - ${node.uri}` : 'No description',
@@ -918,10 +924,10 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			});
 			// Nodes the user pinned (fx/fy kept in the store) stay fixed
 			for (const d of nodes) {
-				const { fx, fy } = d.originalNode as { fx?: number | null; fy?: number | null };
-				if (fx != null && fy != null) {
-					d.fx = fx;
-					d.fy = fy;
+				const pin = storedPin(d.originalNode);
+				if (pin) {
+					d.fx = pin.fx;
+					d.fy = pin.fy;
 				}
 			}
 			// A redraw for a data change keeps the nodes already on screen where they are (and pinned)
@@ -1700,8 +1706,9 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		function dragStarted(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
 			if (!event.active) simulation.alphaTarget(0.3).restart();
 
-			// If shift is held during drag start, prepare to pin the node
-			d.isPinned = event.sourceEvent.shiftKey;
+			// If shift is held during drag start, prepare to pin the node; a pinned node stays
+			// pinned (dragEnded stores it at its new place)
+			d.isPinned = d.isPinned || event.sourceEvent.shiftKey;
 		}
 
 		function dragged(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
