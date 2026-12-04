@@ -41,6 +41,7 @@ type States = {
 		addVisualizableNode(n: AbstractAsset): void;
 		updateNode(id: string, n: AbstractAsset): void;
 		addPropertyToAbstractAssetNode(id: string, propertyUri: string): Promise<void>;
+		deleteNode(id: string): void;
 		updateNodePosition(
 			id: string,
 			p: { x: number; y: number; fx?: number | null; fy?: number | null }
@@ -186,8 +187,11 @@ async function refreshWith(nodes: AbstractAsset[], rels: Relationship[]) {
 const storedNode = (id: string) =>
 	(get(states.nodesState.visualizableNodes) as StoredNode[]).find((n) => n.id === id);
 
-/** Drags a drawn node by (dx, dy) with the mouse, holding Shift if `shift`. */
-function drag(id: string, dx: number, dy: number, shift = false) {
+/**
+ * Drags a drawn node by (dx, dy) with the mouse, holding Shift if `shift`; the pointer's
+ * moves happen over node `over` (default: the dragged node). (0, 0) is a click.
+ */
+function drag(id: string, dx: number, dy: number, shift = false, over = id) {
 	const view = document.defaultView!;
 	const mouse = (type: string, x: number, y: number) => {
 		const init = { bubbles: true, button: 0, clientX: x, clientY: y, shiftKey: shift };
@@ -197,11 +201,10 @@ function drag(id: string, dx: number, dy: number, shift = false) {
 		Object.defineProperty(e, 'view', { value: view });
 		return e;
 	};
-	// The pointer stays over the node, so its events bubble from there to the window
-	const node = drawnNode(id);
-	node.dispatchEvent(mouse('mousedown', 0, 0));
-	node.dispatchEvent(mouse('mousemove', dx, dy));
-	node.dispatchEvent(mouse('mouseup', dx, dy));
+	// The pointer's events bubble from the node under it to the window
+	drawnNode(id).dispatchEvent(mouse('mousedown', 0, 0));
+	if (dx !== 0 || dy !== 0) drawnNode(over).dispatchEvent(mouse('mousemove', dx, dy));
+	drawnNode(over).dispatchEvent(mouse('mouseup', dx, dy));
 }
 
 function chooseLayout(layout: string) {
@@ -365,6 +368,30 @@ describe('canvas page redraws when the graph changes (FE-02)', () => {
 		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
 	});
 
+	it('keeps a pin when the pinned node is clicked in a fixed layout', async () => {
+		const start = { x: nodeDatum('a').x!, y: nodeDatum('a').y! };
+		drag('a', 10, 10, true); // pin a in the force layout
+		const pinned = { fx: start.x + 10, fy: start.y + 10 };
+		expect(storedNode('a')).toMatchObject(pinned);
+
+		chooseLayout('grid');
+		await sleep(50);
+		drag('a', 0, 0); // a click (to open its panel): d3 reports a drag without movement
+		expect(storedNode('a')).toMatchObject(pinned);
+
+		chooseLayout('force');
+		await sleep(50);
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
+	});
+
+	it('marks only the dragged node as pinned, whatever the pointer passes over', async () => {
+		drag('a', 10, 10, true); // pin a
+		drag('a', 30, 30, false, 'b'); // drag a further; the pointer is over b meanwhile
+
+		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
+		expect(drawnNode('b').querySelector('.pin-indicator')).toBeNull();
+	});
+
 	it('clears an explicit link whose nodes are gone', async () => {
 		await states.linksState.createLink('feeds', 2, 'right', 'a', 'b');
 		await waitFor(() => expect(drawnLinkIds()).toHaveLength(1));
@@ -508,6 +535,28 @@ describe('canvas page with a fixed layout (grid)', () => {
 		expect(allFixed()).toBe(true);
 		// applyLayout schedules one fit-to-view (300 ms) each time it runs
 		expect(timers.mock.calls.filter(([, ms]) => ms === 300)).toHaveLength(1);
+	});
+
+	it('applies a layout chosen during a refresh when the redraw it waited for is cancelled', async () => {
+		await addNodes('a', 'b');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		const gridPlace = nodeDatum('a').fx;
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		chooseLayout('circular');
+
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(storedNode('c')).toBeDefined());
+		await sleep(20); // the refresh has ended; the redraw for {a, b, c} is due
+		states.nodesState.deleteNode('c'); // back to the drawn {a, b}: that redraw is cancelled
+		await sleep(400);
+
+		expect(drawnNodeIds()).toEqual(['a', 'b']);
+		expect(allFixed()).toBe(true);
+		expect(nodeDatum('a').fx).not.toBe(gridPlace); // circular now, not the grid
 	});
 
 	it('lays out nodes that arrive after the layout was first applied', async () => {

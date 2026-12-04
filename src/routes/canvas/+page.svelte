@@ -262,10 +262,22 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		// After the stores' changes have reached the page: if they bring a new set of nodes,
 		// the redraw that is now due applies a fixed layout itself
 		tick().then(() => {
-			if (layoutType !== 'force' && redrawScheduler.pending() === 'nodes') return;
+			if (layoutType !== 'force' && redrawScheduler.pending() !== 'none') {
+				// The redraw that is due applies it; if that redraw is cancelled (the stores
+				// return to the drawn graph), apply it here once the redraw would have run
+				layoutAwaitingRedraw = true;
+				setTimeout(() => {
+					if (layoutAwaitingRedraw) {
+						layoutAwaitingRedraw = false;
+						applyLayout();
+					}
+				}, 150);
+				return;
+			}
 			applyLayout();
 		});
 	}
+	let layoutAwaitingRedraw = false;
 
 	// Function to apply different layout algorithms
 	function applyLayout() {
@@ -1703,15 +1715,23 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		}
 
 		// Define drag behavior functions
+		// d3 also reports a click as a drag without movement: only a moved node gets a new pin
+		let dragMoved = false;
 		function dragStarted(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
 			if (!event.active) simulation.alphaTarget(0.3).restart();
+			dragMoved = false;
 
 			// If shift is held during drag start, prepare to pin the node; a pinned node stays
 			// pinned (dragEnded stores it at its new place)
 			d.isPinned = d.isPinned || event.sourceEvent.shiftKey;
 		}
 
-		function dragged(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
+		function dragged(
+			this: SVGGElement,
+			event: d3.D3DragEvent<SVGGElement, D3Node, any>,
+			d: D3Node
+		) {
+			dragMoved = true;
 			// Update node position directly
 			d.x = event.x;
 			d.y = event.y;
@@ -1726,8 +1746,9 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 		// If shift is held or node was already pinned, show the pin indicator
 		if (event.sourceEvent.shiftKey || d.isPinned) {
-			// Add visual indicator that node will be pinned
-			const nodeElement = d3.select(event.sourceEvent.target.closest('.node'));
+			// Add visual indicator that node will be pinned (on the dragged node's group, not
+			// whatever the pointer is over)
+			const nodeElement = d3.select(this);
 
 			if (nodeElement.select('.pin-indicator').empty()) {
 				nodeElement.append('text')
@@ -1740,11 +1761,17 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		}
 	}
 
-	function dragEnded(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
+	function dragEnded(
+		this: SVGGElement,
+		event: d3.D3DragEvent<SVGGElement, D3Node, any>,
+		d: D3Node
+	) {
 		if (!event.active) simulation.alphaTarget(0);
 
-		// If shift was held during drag or node was already pinned, pin the node
-		if (event.sourceEvent.shiftKey || d.isPinned) {
+		if (d.isPinned && !dragMoved && !event.sourceEvent.shiftKey) {
+			// A click on a pinned node: its pin stays where it is stored
+		} else if (event.sourceEvent.shiftKey || d.isPinned) {
+			// Shift held, or a pinned node dragged: pin the node where it is
 			d.fx = d.x;
 			d.fy = d.y;
 			d.isPinned = true;
@@ -1762,7 +1789,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		}
 
 		// Additional visual update (in case the simulation doesn't trigger another tick)
-		d3.select(event.sourceEvent.target.closest('.node'))
+		d3.select(this)
 			.attr('transform', `translate(${d.x || 0}, ${d.y || 0})`);
 	}
 
@@ -1983,8 +2010,10 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 			updateGraph(true);
 
-			if (kind === 'nodes' && layoutType !== 'force') {
-				// A fixed layout places the new set of nodes (and fits the view)
+			if (layoutType !== 'force' && (kind === 'nodes' || layoutAwaitingRedraw)) {
+				// A fixed layout places the new set of nodes, or applies a layout chosen while
+				// loading (and fits the view)
+				layoutAwaitingRedraw = false;
 				applyLayout();
 				return;
 			}
