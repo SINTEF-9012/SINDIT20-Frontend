@@ -9,6 +9,7 @@
 	import { updateNode } from '$apis/sindit-backend/kg';
 	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
+	import { putIfChanged } from '$lib/utils/edit-form';
 
 	export let parent: SvelteComponent;
 
@@ -30,6 +31,9 @@
 		configuration: ''
 	};
 
+	// The form as prefilled, to send only the optional fields the user changed
+	let initialForm = { ...form };
+
 	let configJsonError = '';
 	let vaultPaths: string[] = [];
 
@@ -46,6 +50,7 @@
 			form.passwordPath = conn.passwordPath ?? '';
 			form.tokenPath = conn.tokenPath ?? '';
 			form.configuration = conn.configuration ? JSON.stringify(conn.configuration, null, 2) : '';
+			initialForm = { ...form };
 		}
 
 		try {
@@ -98,23 +103,26 @@
 
 	async function handleUpdate() {
 		if (!isFormValid || !connection) return;
-		let parsedConfig: Record<string, unknown> | undefined;
 		if (form.configuration.trim()) {
-			try { parsedConfig = JSON.parse(form.configuration); } catch { return; }
+			try { JSON.parse(form.configuration); } catch { return; }
 		}
-		const updatedNode = {
+		const updatedNode: Record<string, unknown> = {
 			uri: connection.id,
 			label: form.label.trim(),
-			connectionDescription: form.description.trim(),
 			host: form.host.trim(),
 			port: parseInt(form.port, 10),
 			type: form.connectionType,
-			isConnected: connection.isConnected,
-			username: form.username.trim() || undefined,
-			passwordPath: form.passwordPath.trim() || undefined,
-			tokenPath: form.tokenPath.trim() || undefined,
-			configuration: parsedConfig
+			isConnected: connection.isConnected
 		};
+		// Optional fields only when changed; a cleared one is sent as null, which the backend's
+		// update needs to remove it (a missing key is left as stored)
+		const put = (key: string, field: keyof typeof form, toValue?: (text: string) => unknown) =>
+			putIfChanged(updatedNode, key, String(form[field]), String(initialForm[field]), toValue);
+		put('connectionDescription', 'description');
+		put('username', 'username');
+		put('passwordPath', 'passwordPath');
+		put('tokenPath', 'tokenPath');
+		put('configuration', 'configuration', (t) => JSON.parse(t));
 		try {
 			await updateNode(updatedNode, true);
 			toastState.add('Connection Updated', `"${form.label}" has been updated.`, 'info');

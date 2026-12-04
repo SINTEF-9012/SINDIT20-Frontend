@@ -1,0 +1,59 @@
+// Values in edit forms. A form edits text; the backend stores numbers, booleans and records
+// too, and its update (POST /kg/node) changes only the keys it is sent: a key with null is
+// cleared, a missing key is left as it is.
+
+function isLiteral(value: unknown): value is { '@value': unknown } {
+	return typeof value === 'object' && value !== null && '@value' in value;
+}
+
+/** The text a form field shows for a stored value: '' for none, records and lists as JSON. */
+export function toFormText(value: unknown): string {
+	if (value == null) return '';
+	if (typeof value === 'string') return value;
+	// A JSON-LD literal carries its value under "@value"
+	if (isLiteral(value)) return toFormText(value['@value']);
+	if (typeof value === 'object') return JSON.stringify(value);
+	return String(value);
+}
+
+/**
+ * The value to send for the edited text of a field whose stored value was `original`: a
+ * number, boolean, record or list again when it was one, otherwise the text. Text that is not
+ * a number or boolean is sent as text; text that is not valid JSON for a record or list throws.
+ */
+export function fromFormText(text: string, original: unknown, field = 'The value'): unknown {
+	if (isLiteral(original)) return fromFormText(text, original['@value'], field);
+	if (typeof original === 'number') {
+		const n = Number(text);
+		return text.trim() !== '' && Number.isFinite(n) ? n : text;
+	}
+	if (typeof original === 'boolean') {
+		const lower = text.trim().toLowerCase();
+		return lower === 'true' ? true : lower === 'false' ? false : text;
+	}
+	if (typeof original === 'object' && original !== null) {
+		try {
+			return JSON.parse(text);
+		} catch {
+			throw new Error(`${field} must be valid JSON, as the stored value is a record or list.`);
+		}
+	}
+	return text;
+}
+
+/**
+ * Puts a field into an update payload only if the user changed it: null when it was cleared,
+ * else `toValue` of the trimmed text. An unchanged field is left out, so the stored value
+ * keeps its type.
+ */
+export function putIfChanged(
+	payload: Record<string, unknown>,
+	key: string,
+	text: string,
+	initialText: string,
+	toValue: (text: string) => unknown = (t) => t
+): void {
+	const trimmed = text.trim();
+	if (trimmed === initialText.trim()) return;
+	payload[key] = trimmed === '' ? null : toValue(trimmed);
+}

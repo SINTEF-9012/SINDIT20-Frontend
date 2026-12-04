@@ -25,6 +25,8 @@
 	} from '$apis/sindit-backend/kg';
 	import { getBackendUri, getApiBaseUri, getNodeIdFromBackendUri } from '$lib/utils/uri';
 	import { isVisualizablePropertyType } from '$lib/utils/validators';
+	import { toVisualizableNode } from '$lib/utils/node-processor';
+	import { toFormText, fromFormText, putIfChanged } from '$lib/utils/edit-form';
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
@@ -224,7 +226,8 @@
 	};
 
 	function onConnectionChange() {
-		if (!propertyConnectionId) return;
+		// The type of an existing node can't be changed (the update keeps the stored class)
+		if (isEditMode || !propertyConnectionId) return;
 		const conn = allConnections.find((c) => c.id === propertyConnectionId);
 		if (!conn) return;
 		const mapped = CONNECTION_TYPE_TO_NODE_TYPE[conn.connectionType];
@@ -245,17 +248,33 @@
 		}
 	}
 
-	/** Coerce any backend value to a plain string suitable for an <input> */
-	function toInputString(v: unknown): string {
-		if (v == null) return '';
-		if (typeof v === 'string') return v;
-		if (typeof v === 'object') {
-			// RDF literal objects may carry the actual value in a "@value" key
-			const lit = v as Record<string, unknown>;
-			if ('@value' in lit) return String(lit['@value']);
-			if ('value' in lit) return String(lit['value']);
-		}
-		return String(v);
+	// The text of the edit form's fields as prefilled, to send only the fields the user changed
+	let initialForm: ReturnType<typeof formFields> = formFields();
+
+	function formFields() {
+		return {
+			kgLabel,
+			assetLabel,
+			assetDescription,
+			assetType,
+			propertyName,
+			propertyDescription,
+			propertyValue,
+			propertyValueTimestamp,
+			propertySemanticID,
+			propertyDataTypeUri,
+			propertyUnitUri,
+			propertyConnectionId,
+			dbQuery,
+			streamingTopic,
+			streamingPath,
+			tsIdentifiersJson,
+			tsRetrievalMethod,
+			tsTagsJson,
+			s3Bucket,
+			s3Key,
+			s3UrlMode
+		};
 	}
 
 	function prefillFormFromNode(node: any) {
@@ -290,8 +309,8 @@
 			} else {
 				collectionLinkedPropertyIds = [];
 			}
-			propertyValue = toInputString(node.propertyValue);
-			propertyValueTimestamp = toInputString(node.propertyValueTimestamp);
+			propertyValue = toFormText(node.propertyValue);
+			propertyValueTimestamp = toFormText(node.propertyValueTimestamp);
 			propertySemanticID = node.propertySemanticID?.uri ?? node.propertySemanticID ?? '';
 			propertyDataTypeUri = node.propertyDataType?.uri ?? '';
 			propertyUnitUri = node.propertyUnit?.uri ?? '';
@@ -320,6 +339,7 @@
 			s3Key = node.key ?? '';
 			s3UrlMode = node.urlMode ?? '';
 		}
+		initialForm = formFields();
 	}
 
 	function prefillRelationshipFromData(rel: any) {
@@ -336,7 +356,7 @@
 		}
 		relDescription = rel.relationshipDescription ?? '';
 		relSemanticID = (rel.relationshipSemanticID as any)?.uri ?? rel.relationshipSemanticID ?? '';
-		relValue = rel.relationshipValue != null ? String(rel.relationshipValue) : '';
+		relValue = toFormText(rel.relationshipValue);
 		relUnit = (rel.relationshipUnit as any)?.uri ?? rel.relationshipUnit ?? '';
 		relSourceId = rel.relationshipSource?.uri
 			? getNodeIdFromBackendUri(rel.relationshipSource.uri)
@@ -367,6 +387,8 @@
 	}
 
 	$: isPropertyType = selectedNodeType !== 'AbstractAsset';
+	// Type and URI of an existing node are fixed: the update can apply neither
+	$: isEditMode = $rightPanelState.mode === 'update';
 	$: requiresConnection =
 		selectedNodeType === 'StreamingProperty' || selectedNodeType === 'TimeseriesProperty';
 
@@ -684,63 +706,67 @@
 		try {
 			const originalNode = $rightPanelState.data;
 			const nodeId = originalNode.id;
-			let updatedNode: any;
+			// Only the fields the user changed: the backend's update clears a key sent as null
+			// and leaves a missing one as stored, so untouched values keep their type
+			const updatedNode: Record<string, unknown> = { uri: originalNode.uri ?? originalNode.id };
+			const form = formFields();
+			const put = (
+				key: string,
+				field: keyof typeof form,
+				toValue?: (text: string) => unknown
+			) => putIfChanged(updatedNode, key, form[field], initialForm[field], toValue);
+			const uriRef = (uri: string) => ({ uri });
 
 			if (selectedNodeType === 'SINDITKG') {
-				updatedNode = {
-					uri: originalNode.uri ?? originalNode.id,
-					label: kgLabel.trim(),
-					assets: kgLinkedAssetIds.length > 0
-						? kgLinkedAssetIds.map((id) => ({ uri: getBackendUri(id) }))
-						: null
-				};
+				put('label', 'kgLabel');
+				updatedNode.assets = kgLinkedAssetIds.length > 0
+					? kgLinkedAssetIds.map((id) => ({ uri: getBackendUri(id) }))
+					: null;
 			} else if (selectedNodeType === 'AbstractAsset') {
-				// Build only backend-accepted fields (extra="forbid" on model)
-				updatedNode = {
-					uri: originalNode.uri ?? originalNode.id,
-					label: assetLabel.trim(),
-					assetDescription: assetDescription.trim() || undefined,
-					assetType: assetType.trim() || undefined,
-					assetProperties: assetLinkedPropertyIds.map((id) => ({ uri: getBackendUri(id) }))
-				};
+				// Only backend-accepted fields (extra="forbid" on model)
+				put('label', 'assetLabel');
+				put('assetDescription', 'assetDescription');
+				put('assetType', 'assetType');
+				updatedNode.assetProperties = assetLinkedPropertyIds.map((id) => ({ uri: getBackendUri(id) }));
 			} else {
-				// Build a clean object — do NOT spread originalNode to avoid
-				// sending frontend-only fields (position, description, etc.)
-				updatedNode = {
-					uri: originalNode.uri ?? originalNode.id,
-					nodeType: selectedNodeType,
-					label: propertyName.trim(),
-					propertyName: propertyName.trim(),
-					propertyDescription: propertyDescription.trim() || undefined,
-					propertyValue: propertyValue.trim() || undefined,
-					propertyValueTimestamp: propertyValueTimestamp.trim() || undefined,
-					propertySemanticID: propertySemanticID.trim() ? { uri: propertySemanticID.trim() } : undefined,
-					propertyDataType: propertyDataTypeUri.trim() ? { uri: propertyDataTypeUri.trim() } : undefined,
-					propertyUnit: propertyUnitUri.trim() ? { uri: propertyUnitUri.trim() } : undefined,
-					propertyConnection: propertyConnectionId ? { uri: getBackendUri(propertyConnectionId) } : undefined
-				};
-				if (selectedNodeType === 'AbstractAssetProperty') {
-					updatedNode.propertyValue = propertyValue.trim() || '';
-				} else if (selectedNodeType === 'DatabaseProperty') {
-					updatedNode.query = dbQuery.trim() || undefined;
+				// Not the original node's fields: it holds frontend-only ones (position, description, ...)
+				if (form.propertyName.trim() !== initialForm.propertyName.trim()) {
+					updatedNode.label = propertyName.trim();
+					updatedNode.propertyName = propertyName.trim();
+				}
+				put('propertyDescription', 'propertyDescription');
+				put('propertyValue', 'propertyValue', (t) =>
+					fromFormText(t, originalNode.propertyValue, 'Property Value')
+				);
+				put('propertyValueTimestamp', 'propertyValueTimestamp', (t) =>
+					fromFormText(t, originalNode.propertyValueTimestamp, 'Value Timestamp')
+				);
+				put('propertySemanticID', 'propertySemanticID', uriRef);
+				put('propertyDataType', 'propertyDataTypeUri', uriRef);
+				put('propertyUnit', 'propertyUnitUri', uriRef);
+				if (selectedNodeType !== 'PropertyCollection') {
+					put('propertyConnection', 'propertyConnectionId', (id) => uriRef(getBackendUri(id)));
+				}
+				if (selectedNodeType === 'DatabaseProperty') {
+					put('query', 'dbQuery');
 				} else if (selectedNodeType === 'StreamingProperty') {
-					updatedNode.streamingTopic = streamingTopic.trim();
-					updatedNode.streamingPath = streamingPath.trim();
+					put('streamingTopic', 'streamingTopic');
+					put('streamingPath', 'streamingPath');
 				} else if (selectedNodeType === 'TimeseriesProperty') {
-					const tsIdentifiers = parseJsonField(tsIdentifiersJson, 'tsIdentifiersError');
-					const tsTags = parseJsonField(tsTagsJson, 'tsTagsError');
+					parseJsonField(tsIdentifiersJson, 'tsIdentifiersError');
+					parseJsonField(tsTagsJson, 'tsTagsError');
 					if (tsIdentifiersError || tsTagsError) {
 						toastState.add('Validation Error', 'Fix JSON fields before submitting.', 'error');
 						return;
 					}
-					updatedNode.query = dbQuery.trim() || undefined;
-					updatedNode.timeseriesIdentifiers = tsIdentifiers;
-					updatedNode.timeseriesRetrievalMethod = tsRetrievalMethod.trim() || undefined;
-					updatedNode.timeseriesTags = tsTags;
+					put('query', 'dbQuery');
+					put('timeseriesIdentifiers', 'tsIdentifiersJson', (t) => JSON.parse(t));
+					put('timeseriesRetrievalMethod', 'tsRetrievalMethod');
+					put('timeseriesTags', 'tsTagsJson', (t) => JSON.parse(t));
 				} else if (selectedNodeType === 'S3ObjectProperty') {
-					updatedNode.bucket = s3Bucket.trim();
-					updatedNode.key = s3Key.trim();
-					updatedNode.urlMode = s3UrlMode || undefined;
+					put('bucket', 's3Bucket');
+					put('key', 's3Key');
+					put('urlMode', 's3UrlMode');
 				} else if (selectedNodeType === 'PropertyCollection') {
 					updatedNode.collectionProperties = collectionLinkedPropertyIds.length > 0
 						? collectionLinkedPropertyIds.map((id) => ({ uri: getBackendUri(id) }))
@@ -749,13 +775,13 @@
 			}
 
 			await updateNode(updatedNode, true);
-			nodesState.updateNode(nodeId, updatedNode);
 
 			const displayName =
 				selectedNodeType === 'SINDITKG' ? kgLabel.trim()
 				: selectedNodeType === 'AbstractAsset' ? assetLabel.trim() : propertyName.trim();
 			toastState.add('Node Updated', `"${displayName}" has been updated.`, 'info');
-			// Sync the data inspector by fetching the freshly-updated node from the backend
+			// Sync the data inspector and the canvas node with the freshly-updated node from the
+			// backend; the canvas node is built as the loader builds it, keeping its place and pin
 			try {
 				const backendNode = await getNode(nodeId);
 				if (backendNode) {
@@ -763,8 +789,20 @@
 					backendNodesData.update((nodes) =>
 						nodes.map((n: any) => (n.uri === nodeUri ? backendNode : n))
 					);
+					const fresh = toVisualizableNode(backendNode);
+					const stored = nodesState.getNodeById(nodeId) as
+						| { position?: { x: number; y: number }; fx?: number | null; fy?: number | null }
+						| undefined;
+					if (fresh && stored) {
+						nodesState.updateNode(nodeId, {
+							...fresh,
+							position: stored.position,
+							...(stored.fx !== undefined && { fx: stored.fx }),
+							...(stored.fy !== undefined && { fy: stored.fy })
+						} as VisualizableNode);
+					}
 				}
-			} catch (_) { /* non-fatal */ }
+			} catch (_) { /* non-fatal: the refresh below reloads the node */ }
 			kgRefreshTrigger.update((n) => n + 1);
 			closePanel();
 		} catch (err) {
@@ -785,6 +823,10 @@
 			const originalRel = $rightPanelState.data;
 			const sourceUri = getBackendUri(relSourceId);
 			const targetUri = getBackendUri(relTargetId);
+			// In the stored value's type; before the delete, so invalid input changes nothing
+			const relationshipValue = relValue.trim()
+				? fromFormText(relValue.trim(), originalRel.relationshipValue, 'Value')
+				: undefined;
 			// Delete old relationship first, then recreate with a new UUID to avoid
 			// any URI collision in the triple store (same URI with different class)
 			await deleteRelationship(originalRel.id);
@@ -795,7 +837,7 @@
 				relationshipType: effectiveRelType,
 				relationshipDescription: relDescription.trim() || undefined,
 				relationshipSemanticID: relSemanticID.trim() ? { uri: relSemanticID.trim() } : undefined,
-				relationshipValue: relValue.trim() || undefined,
+				relationshipValue,
 				relationshipUnit: relUnit.trim() ? { uri: relUnit.trim() } : undefined,
 				relationshipSource: { uri: sourceUri },
 				relationshipTarget: { uri: targetUri }
@@ -996,6 +1038,8 @@
 							id="rp-node-type"
 							bind:value={selectedNodeType}
 							on:change={onNodeTypeChange}
+							disabled={isEditMode}
+							title={isEditMode ? 'The type of an existing node cannot be changed' : undefined}
 							class="field-select"
 						>
 							{#each NODE_TYPE_OPTIONS as opt}
@@ -1014,6 +1058,8 @@
 							type="text"
 							bind:value={formUri}
 							on:input={onUriInput}
+							disabled={isEditMode}
+							title={isEditMode ? 'The URI of an existing node cannot be changed' : undefined}
 							placeholder="http://sindit.sintef.no/2.0#my-node"
 							class="field-input"
 						/>
@@ -1722,6 +1768,12 @@
 
 	:global(.dark) .field-select:focus {
 		border-color: #60a5fa;
+	}
+
+	.field-input:disabled,
+	.field-select:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
 	}
 
 	.panel-actions {
