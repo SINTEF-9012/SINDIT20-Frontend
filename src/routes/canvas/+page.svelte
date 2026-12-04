@@ -22,8 +22,10 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
 	import {
 		createRedrawScheduler,
+		drawableLinks,
 		graphSnapshot,
 		keepDrawnPositions,
+		withDrawnPositions,
 		type RedrawKind
 	} from '$lib/utils/canvas-redraw';
 	import * as d3 from 'd3';
@@ -89,7 +91,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		redraw: (kind) => redrawForDataChange(kind)
 	});
 	$: redrawScheduler.update(
-		graphSnapshot($visualizableNodes, allLinks),
+		graphSnapshot($visualizableNodes, drawableLinks(allLinks, $visualizableNodes)),
 		isRefreshing || isLoadingCanvasData
 	);
 
@@ -253,6 +255,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 	// Function to apply different layout algorithms
 	function applyLayout() {
+		if (canvasDestroyed) return;
 		if (layoutType === 'force') {
 			// For force layout, just refresh the graph to get natural layout
 			if (updateGraphFunction) {
@@ -384,8 +387,11 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		if (isRefreshing) return;
 		isRefreshing = true;
 		try {
-			// Remember current layout
-			const currentLayout = layoutType;
+			// Remember where the drawn nodes are (and which the user pinned), to put them
+			// back into the emptied and refilled store
+			const drawnBefore = simulation
+				? simulation.nodes().map(({ id, x, y, fx, fy, isPinned }) => ({ id, x, y, fx, fy, isPinned }))
+				: [];
 
 			// Clear all existing state data before loading new data
 			nodesState.deleteAllNodes();
@@ -395,6 +401,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 			const nodes = await getNodesBackendQuery();
 			await addNodesToStates(nodes, nodesState, propertiesState, connectionsState);
+			nodesState.visualizableNodes.update((loaded) => withDrawnPositions(loaded, drawnBefore));
 
 			// Fetch relationships after nodes are loaded
 			try {
@@ -417,14 +424,8 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			// does not trigger loadCanvasData() in parallel with this refresh
 			canvasDataLoadedForWorkspace.set($selectedWorkspace);
 
-			// Reapply the layout after data refresh if not force layout
-			if (currentLayout !== 'force') {
-				// Wait for the graph to update, then reapply the layout
-				setTimeout(() => {
-					layoutType = currentLayout;
-					applyLayout();
-				}, 500);
-			}
+			// A fixed layout is applied again by the redraw when the set of nodes changed
+			// (redrawForDataChange); otherwise the nodes stay where they are
 		} catch (error) {
 			console.error('Error refreshing workspace data:', error);
 		} finally {
@@ -863,6 +864,11 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			// First ensure all nodes have valid positions
 			nodesState.ensureNodePositions();
 			const previousNodes = nodes;
+			// Only links whose two ends are drawn (an explicit link can outlive its nodes)
+			const linksToDraw = drawableLinks(allLinks, $visualizableNodes);
+
+			// A node under the pointer may be about to go: hide its tooltip
+			tooltip.interrupt().style('opacity', 0);
 
 			// Remove all existing nodes and links
 			g.selectAll('.link').remove();
@@ -899,17 +905,17 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			});
 			// A redraw for a data change keeps the nodes already on screen where they are (and pinned)
 			if (keepPositions) keepDrawnPositions(nodes, previousNodes);
-			redrawScheduler.markDrawn(graphSnapshot($visualizableNodes, allLinks));
+			redrawScheduler.markDrawn(graphSnapshot($visualizableNodes, linksToDraw));
 
 			// Compute curvature so parallel links between the same two nodes don't overlap
 			const pairCount = new Map<string, number>();
-			allLinks.forEach(link => {
+			linksToDraw.forEach(link => {
 				const key = [link.sourceNodeId, link.targetNodeId].sort().join('--');
 				pairCount.set(key, (pairCount.get(key) || 0) + 1);
 			});
 			const pairAssigned = new Map<string, number>();
 			const BASE_CURVE = 50;
-			links = allLinks.map(link => {
+			links = linksToDraw.map(link => {
 				const key = [link.sourceNodeId, link.targetNodeId].sort().join('--');
 				const n = pairCount.get(key) || 1;
 				const idx = pairAssigned.get(key) || 0;
@@ -1811,7 +1817,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 		// Function to fit all nodes in view - assign to the outer variable
 		fitGraphToView = () => {
-			if (!svg.node() || !g.node()) return;
+			if (canvasDestroyed || !svg.node() || !g.node()) return;
 
 			const containerWidth = svg.node()?.clientWidth || 1000;
 			const containerHeight = svg.node()?.clientHeight || 800;
@@ -1826,6 +1832,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 			// Let the UI update before proceeding
 			setTimeout(() => {
+				if (canvasDestroyed) return;
 				// Get the bounds of all nodes
 				const nodeElements = g.selectAll('.node');
 				if (nodeElements.size() === 0) {
@@ -1887,6 +1894,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 							.translate(-centerX, -centerY)
 					)
 					.on("end", function() {
+						if (canvasDestroyed) return;
 						// Update the zoom level display
 						zoomLevel = scale;
 
@@ -1903,7 +1911,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 
 							// Force stabilization after a short timeout if not stabilized naturally
 							setTimeout(() => {
-								if (!isStable) {
+								if (!isStable && !canvasDestroyed) {
 									isStable = true;
 									simulation.stop();
 
@@ -1940,24 +1948,41 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		// Redraw when the nodes or links change (see redrawScheduler); positions, pins and,
 		// unless the set of nodes changed, the zoom stay as they are
 		redrawForDataChange = (kind) => {
+			if (canvasDestroyed) return;
 			isStable = false; // Reset stability to ensure proper layout
 			stableFrameCount = 0;
 			positionStabilityCount = 0;
 			lastPositions.clear(); // Reset position tracking
 
 			updateGraph(true);
+
+			if (kind === 'nodes' && layoutType !== 'force') {
+				// A fixed layout places the new set of nodes (and fits the view)
+				applyLayout();
+				return;
+			}
 			simulation.alpha(kind === 'nodes' ? 0.6 : 0.3).restart();
 
 			// Wait for graph to update before fitting new nodes into view
-			if (kind === 'nodes') setTimeout(fitGraphToView, 300);
+			if (kind === 'nodes') {
+				if (pendingFit) clearTimeout(pendingFit);
+				pendingFit = setTimeout(() => {
+					pendingFit = null;
+					fitGraphToView();
+				}, 300);
+			}
 		};
 	}
 
 	// Store for cleanup variables
+	let canvasDestroyed = false;
+	let pendingFit: ReturnType<typeof setTimeout> | null = null;
 	let simulation: d3.Simulation<D3Node, undefined>;
 
 	onDestroy(() => {
+		canvasDestroyed = true;
 		redrawScheduler.dispose();
+		if (pendingFit) clearTimeout(pendingFit);
 		const canvas = canvasRef;
 		if (!canvas) return;
 

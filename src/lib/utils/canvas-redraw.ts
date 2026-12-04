@@ -33,10 +33,21 @@ export type RedrawKind = 'none' | 'nodes' | 'content';
 
 const LAYOUT_FIELDS = new Set(['position', 'fx', 'fy']);
 
+// Store updates replace a node object when its data changes (position writes copy it
+// too), so a node's serialised data is kept per object: a position update serialises
+// only the node that moved. `ensureNodePositions` changes `position` in place, which
+// is not part of the data.
+const nodeDataCache = new WeakMap<object, string>();
+
 function nodeData(node: RedrawNode): string {
-	return JSON.stringify(node, function (this: unknown, key: string, value: unknown) {
-		return this === node && LAYOUT_FIELDS.has(key) ? undefined : value;
-	});
+	let data = nodeDataCache.get(node);
+	if (data === undefined) {
+		data = JSON.stringify(node, function (this: unknown, key: string, value: unknown) {
+			return this === node && LAYOUT_FIELDS.has(key) ? undefined : value;
+		});
+		nodeDataCache.set(node, data);
+	}
+	return data;
 }
 
 export function graphSnapshot(
@@ -48,6 +59,15 @@ export function graphSnapshot(
 		nodes: JSON.stringify(nodes.map(nodeData).sort()),
 		links: JSON.stringify(links.map((l) => JSON.stringify(l)).sort())
 	};
+}
+
+/** The links whose two ends are among `nodes` (D3's link force fails on a missing end). */
+export function drawableLinks<L extends RedrawLink>(
+	links: readonly L[],
+	nodes: readonly RedrawNode[]
+): L[] {
+	const ids = new Set(nodes.map((n) => n.id));
+	return links.filter((l) => ids.has(l.sourceNodeId) && ids.has(l.targetNodeId));
 }
 
 /** What to redraw to go from the drawn graph (`null`: nothing drawn yet) to `next`. */
@@ -142,4 +162,33 @@ export function keepDrawnPositions(next: PositionedNode[], previous: readonly Po
 		node.fy = old.fy;
 		node.isPinned = old.isPinned;
 	}
+}
+
+export interface StoredNode {
+	id: string;
+	position?: { x: number; y: number };
+	fx?: number | null;
+	fy?: number | null;
+}
+
+/**
+ * The store's nodes after a reload, with the drawn position of every node that was on
+ * screen and the pin (`fx`/`fy`) of every node the user pinned. Nodes that were not
+ * drawn, and nodes without a drawn position, are returned unchanged.
+ */
+export function withDrawnPositions<N extends StoredNode>(
+	nodes: readonly N[],
+	drawn: readonly PositionedNode[]
+): N[] {
+	const byId = new Map(drawn.map((n) => [n.id, n]));
+	return nodes.map((node) => {
+		const d = byId.get(node.id);
+		if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return node;
+		const kept: N = { ...node, position: { x: d.x as number, y: d.y as number } };
+		if (d.isPinned && d.fx != null && d.fy != null) {
+			kept.fx = d.fx;
+			kept.fy = d.fy;
+		}
+		return kept;
+	});
 }

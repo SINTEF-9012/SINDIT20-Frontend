@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
 	createRedrawScheduler,
+	drawableLinks,
 	graphSnapshot,
 	keepDrawnPositions,
 	redrawKind,
+	withDrawnPositions,
 	type PositionedNode,
 	type RedrawLink
 } from '$lib/utils/canvas-redraw';
@@ -240,5 +242,60 @@ describe('keepDrawnPositions', () => {
 		const next: PositionedNode[] = [{ id: 'a', x: 5, y: 6 }];
 		keepDrawnPositions(next, [{ id: 'a', x: NaN, y: undefined }]);
 		expect(next).toEqual([{ id: 'a', x: 5, y: 6 }]);
+	});
+});
+
+describe('graphSnapshot with store updates', () => {
+	it('does not redraw when a position update copies the node, as the store does', () => {
+		const a = { id: 'a', nodeName: 'Pump', properties: [{ value: 1 }], position: { x: 1, y: 2 } };
+		const drawn = graphSnapshot([a], []);
+		const moved = { ...a, position: { x: 5, y: 6 }, fx: 5, fy: 6 };
+		expect(redrawKind(drawn, graphSnapshot([moved], []))).toBe('none');
+	});
+
+	it('does not redraw when a position is changed in place', () => {
+		const a = { id: 'a', nodeName: 'Pump', position: { x: 1, y: 2 } };
+		const drawn = graphSnapshot([a], []);
+		a.position = { x: 9, y: 9 };
+		expect(redrawKind(drawn, graphSnapshot([a], []))).toBe('none');
+	});
+});
+
+describe('drawableLinks', () => {
+	it('keeps only links whose two ends are nodes', () => {
+		const links = [link('l1', 'a', 'b'), link('l2', 'a', 'gone'), link('l3', 'gone', 'b')];
+		expect(drawableLinks(links, nodes('a', 'b')).map((l) => l.id)).toEqual(['l1']);
+		expect(drawableLinks(links, [])).toEqual([]);
+	});
+});
+
+describe('withDrawnPositions', () => {
+	it('puts drawn positions, and the pins the user set, back into reloaded store nodes', () => {
+		const reloaded = [
+			{ id: 'pinned', nodeName: 'P', position: { x: 1, y: 1 } },
+			{ id: 'laidOut', position: { x: 2, y: 2 } },
+			{ id: 'new', position: { x: 3, y: 3 } }
+		];
+		const drawn: PositionedNode[] = [
+			{ id: 'pinned', x: 10, y: 20, fx: 10, fy: 20, isPinned: true },
+			// fixed by a layout, not pinned by the user
+			{ id: 'laidOut', x: 30, y: 40, fx: 30, fy: 40, isPinned: false },
+			{ id: 'gone', x: 50, y: 60 }
+		];
+
+		const result = withDrawnPositions(reloaded, drawn);
+
+		expect(result).toEqual([
+			{ id: 'pinned', nodeName: 'P', position: { x: 10, y: 20 }, fx: 10, fy: 20 },
+			{ id: 'laidOut', position: { x: 30, y: 40 } },
+			{ id: 'new', position: { x: 3, y: 3 } }
+		]);
+		expect(result[2]).toBe(reloaded[2]);
+		expect(reloaded[0].position).toEqual({ x: 1, y: 1 }); // input not changed
+	});
+
+	it('ignores drawn nodes without a position', () => {
+		const reloaded = [{ id: 'a', position: { x: 1, y: 2 } }];
+		expect(withDrawnPositions(reloaded, [{ id: 'a', x: NaN, y: 3 }])).toEqual(reloaded);
 	});
 });
