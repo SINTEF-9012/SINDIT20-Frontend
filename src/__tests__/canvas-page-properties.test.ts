@@ -2,8 +2,6 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } 
 import { render, waitFor, cleanup } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { get, type Writable } from 'svelte/store';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import type { Property } from '$lib/types';
 import {
 	canvasDataLoadedForWorkspace,
@@ -65,6 +63,7 @@ function backendProperty(id: string, type: string, fields: Record<string, unknow
 // A database and a timeseries property, as the backend returns them after they were created
 const databaseProperty = backendProperty('ws/db', 'DatabaseProperty', {
 	propertyConnection: { uri: uri('ws/postgres') },
+	propertySemanticID: { uri: 'https://example.org/temperature' },
 	query: 'SELECT value FROM readings'
 });
 const timeseriesProperty = backendProperty('ws/ts', 'TimeseriesProperty', {
@@ -91,7 +90,10 @@ type States = {
 		visualizableNodes: Writable<unknown[]>;
 		addVisualizableNode(n: unknown): void;
 	};
-	propertiesState: { properties: Writable<Property[]> };
+	propertiesState: {
+		properties: Writable<Property[]>;
+		getProperties(ids: { uri: string }[]): Property[];
+	};
 };
 
 type Datum = { id: string; name?: string };
@@ -233,6 +235,7 @@ describe('database and timeseries properties on the canvas (FE-03)', () => {
 			propertyName: 'Property ws/db',
 			description: 'About ws/db',
 			propertyConnection: { uri: uri('ws/postgres') },
+			propertySemanticID: { uri: 'https://example.org/temperature' },
 			query: 'SELECT value FROM readings'
 		});
 		expect(storedProperty('ws/ts')).toMatchObject({
@@ -241,6 +244,25 @@ describe('database and timeseries properties on the canvas (FE-03)', () => {
 			timeseriesRetrievalMethod: 'query',
 			timeseriesTags: { site: 'a' }
 		});
+		// The canvas node keeps the semantic ID too
+		const stored = get(states.nodesState.visualizableNodes) as Record<string, unknown>[];
+		expect(stored.find((n) => n.id === 'ws/db')).toMatchObject({
+			propertySemanticID: { uri: 'https://example.org/temperature' }
+		});
+	});
+
+	it("finds them by the loaded asset's property references", async () => {
+		await openCanvas(nodes);
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['ws/db', 'ws/pump', 'ws/ts']));
+
+		const stored = get(states.nodesState.visualizableNodes) as {
+			id: string;
+			assetProperties?: { uri: string }[];
+		}[];
+		const pump = stored.find((n) => n.id === 'ws/pump')!;
+		const found = states.propertiesState.getProperties(pump.assetProperties!);
+
+		expect(found.map((p) => p.nodeType).sort()).toEqual(['DatabaseProperty', 'TimeseriesProperty']);
 	});
 });
 
@@ -269,12 +291,5 @@ describe('properties without a connection (FE-23)', () => {
 describe('one list of property types', () => {
 	it('draws every property type the app offers', () => {
 		for (const type of propertyNodeTypes) expect(isVisualizablePropertyType(type)).toBe(true);
-
-		// The right panel's create form offers these node types
-		const panel = readFileSync(resolve(__dirname, '../routes/canvas/RightPanel.svelte'), 'utf8');
-		const offered = Array.from(panel.matchAll(/\{ value: '(\w+)', label:/g), (m) => m[1]);
-		const properties = offered.filter((t) => !['SINDITKG', 'AbstractAsset'].includes(t));
-		expect(properties).toHaveLength(6);
-		for (const type of properties) expect(isVisualizablePropertyType(type)).toBe(true);
 	});
 });

@@ -142,6 +142,19 @@ describe('canvas node tooltip', () => {
 		expectOnlyTooltipElements(container);
 	});
 
+	it.each([
+		['DatabaseProperty', { propertyIdentifiers: { table: SCRIPT, field: 'value' } }, 'Identifiers'],
+		['TimeseriesProperty', { timeseriesIdentifiers: { measurement: IMG } }, 'Identifiers'],
+		['TimeseriesProperty', { timeseriesTags: { site: BOLD } }, 'Tags']
+	])('shows a %s record as JSON text', (nodeType, fields, label) => {
+		renderTooltip(container, nodeTooltipContent(propertyNode(nodeType, fields)));
+
+		const value = Object.values(fields)[0];
+		expect(container.querySelector('img, b, script')).toBeNull();
+		expect(rowTexts(container)).toEqual(['ID: p1', `${label}: ${JSON.stringify(value)}`]);
+		expectOnlyTooltipElements(container);
+	});
+
 	it('shows the knowledge graph URI with HTML as text', () => {
 		renderTooltip(
 			container,

@@ -29,6 +29,7 @@ type LoadedDatabaseProperty = {
 	description?: string;
 	propertyDataType?: NodeUri;
 	propertyUnit?: NodeUri;
+	propertySemanticID?: NodeUri | string;
 	propertyConnection?: NodeUri;
 	propertyValue?: string;
 	propertyValueTimestamp?: string;
@@ -382,6 +383,7 @@ export class Properties {
 			node.propertyValueTimestamp,
 			node.propertyIdentifiers
 		);
+		if (node.propertySemanticID) property.propertySemanticID = node.propertySemanticID;
 		if (class_type === 'DatabaseProperty') {
 			this.addProperty(property);
 		} else {
@@ -573,7 +575,8 @@ export class Properties {
 			return uri;
 		};
 		const idsNormalized = ids.map((id) => normalizeUriToId(id.uri));
-		return properties.filter((property) => idsNormalized.includes(property.id));
+		// Loaded properties are stored under their full URI: compare both in the same form
+		return properties.filter((property) => idsNormalized.includes(normalizeUriToId(property.id)));
 	}
 }
 
