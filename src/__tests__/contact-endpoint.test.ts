@@ -150,7 +150,11 @@ describe('POST /api/contact: HTML body (FE-43)', () => {
 			'a@-example.test',
 			'a@example-.test',
 			`a@${'l'.repeat(64)}.example.test`,
-			'a@exa%41mple.test'
+			'a@exa%41mple.test',
+			'a@123',
+			'a@0x7f',
+			'a@1.2.3.4',
+			'a@example.123'
 		]) {
 			const res = await post({ ...valid, email });
 			expect(res.status, email).toBe(400);
@@ -330,14 +334,13 @@ describe('RateLimiter', () => {
 		expect(vi.getTimerCount()).toBe(0); // no timer left once empty
 	});
 
-	it('is not affected by changes of the system time', () => {
-		vi.useFakeTimers();
-		const c = clock(5000);
-		const limiter = new RateLimiter(1, 1000, 100, c.now);
-		limiter.take('a');
-		vi.setSystemTime(Date.now() - 60 * 60 * 1000); // wall clock set back an hour
-		c.t = 6000;
+	it('measures windows on a monotonic clock, not the system time', () => {
+		// Only Date is faked: the limiter's default clock (performance.now) keeps running.
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const limiter = new RateLimiter(1, CONTACT_RATE_WINDOW_MS, 100);
 		expect(limiter.take('a')).toBe(0);
+		vi.setSystemTime(Date.now() + 2 * CONTACT_RATE_WINDOW_MS); // wall clock jumps ahead
+		expect(limiter.take('a')).toBeGreaterThan(0); // window has not ended
 		limiter.clear();
 	});
 
@@ -432,6 +435,9 @@ describe('POST /api/contact over a real HTTP connection', () => {
 					req.end(rest);
 				}
 			);
+			// Fail promptly (and let withServer close) if no response comes while the upload
+			// is still open.
+			req.setTimeout(3000, () => req.destroy(new Error('no response within 3 s')));
 			req.on('error', reject);
 			req.write(first);
 		});

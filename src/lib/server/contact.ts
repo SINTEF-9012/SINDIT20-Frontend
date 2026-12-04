@@ -101,12 +101,23 @@ const HEADER_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"/?#%]+$/;
 const ASCII_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
-/** At least two labels of letters, digits and inner hyphens, at most 63 octets each. */
+/**
+ * At least two labels of letters, digits and inner hyphens, at most 63 octets each, and a
+ * top-level label with a letter. domainToASCII also turns numeric hosts into IPv4 addresses
+ * (`123` becomes `0.0.0.123`), so the label count must not change in the conversion, and an
+ * all-digit top-level label (as every converted IPv4 address has) is rejected.
+ */
 function isValidDomain(domain: string): boolean {
+	const given = domain.split(/[.\u3002\uff0e\uff61]/);
 	const ascii = domainToASCII(domain);
 	if (!ascii || ascii.length > 253) return false;
 	const labels = ascii.split('.');
-	return labels.length >= 2 && labels.every((l) => l.length <= 63 && ASCII_LABEL.test(l));
+	return (
+		labels.length >= 2 &&
+		labels.length === given.length &&
+		/[a-z]/.test(labels[labels.length - 1]) &&
+		labels.every((l) => l.length <= 63 && ASCII_LABEL.test(l))
+	);
 }
 
 // An unpaired UTF-16 surrogate: JSON can carry one, but it is not text (and
