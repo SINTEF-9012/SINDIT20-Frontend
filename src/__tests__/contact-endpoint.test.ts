@@ -148,7 +148,9 @@ describe('POST /api/contact: HTML body (FE-43)', () => {
 			'a@example.test.',
 			'a@ex/ample.test',
 			'a@-example.test',
-			'a@example-.test'
+			'a@example-.test',
+			`a@${'l'.repeat(64)}.example.test`,
+			'a@exa%41mple.test'
 		]) {
 			const res = await post({ ...valid, email });
 			expect(res.status, email).toBe(400);
@@ -159,8 +161,10 @@ describe('POST /api/contact: HTML body (FE-43)', () => {
 	it('accepts addresses with punctuation in the local part and non-ASCII domains', async () => {
 		for (const email of [
 			"o'hara+tag@sub.example.test",
-			'ada@bücher.example',
-			'a@xn--bcher-kva.example'
+			'ada@b\u00fccher.example', // precomposed
+			'ada@bu\u0308cher.example', // decomposed (combining diaeresis)
+			'a@xn--bcher-kva.example',
+			`a@${'l'.repeat(63)}.example.test`
 		]) {
 			expect((await post({ ...valid, email })).status, email).toBe(200);
 		}
@@ -271,42 +275,96 @@ describe('POST /api/contact: rate limit (FE-42)', () => {
 });
 
 describe('RateLimiter', () => {
+	function clock(start = 0) {
+		const c = { t: start, now: () => c.t };
+		return c;
+	}
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	it('opens a new window after the old one ends', () => {
-		const limiter = new RateLimiter(2, CONTACT_RATE_WINDOW_MS, 100);
-		expect(limiter.take('a', 0)).toBe(0);
-		expect(limiter.take('a', 1)).toBe(0);
-		expect(limiter.take('a', 2)).toBe(Math.ceil((CONTACT_RATE_WINDOW_MS - 2) / 1000));
-		expect(limiter.take('a', CONTACT_RATE_WINDOW_MS)).toBe(0);
+		const c = clock();
+		const limiter = new RateLimiter(2, CONTACT_RATE_WINDOW_MS, 100, c.now);
+		expect(limiter.take('a')).toBe(0);
+		c.t = 1;
+		expect(limiter.take('a')).toBe(0);
+		c.t = 2;
+		expect(limiter.take('a')).toBe(Math.ceil((CONTACT_RATE_WINDOW_MS - 2) / 1000));
+		c.t = CONTACT_RATE_WINDOW_MS;
+		expect(limiter.take('a')).toBe(0);
+		limiter.clear();
 	});
 
 	it('drops expired entries on any later request, not only the same client', () => {
-		const limiter = new RateLimiter(1, 1000, 100);
-		limiter.take('a', 0);
-		limiter.take('b', 500);
+		const c = clock();
+		const limiter = new RateLimiter(1, 1000, 100, c.now);
+		limiter.take('a');
+		c.t = 500;
+		limiter.take('b');
 		expect(limiter.size).toBe(2);
-		limiter.take('c', 1200); // 'a' expired
+		c.t = 1200; // 'a' expired
+		limiter.take('c');
 		expect(limiter.size).toBe(2);
-		limiter.take('d', 1600); // 'b' expired
+		c.t = 1600; // 'b' expired
+		limiter.take('d');
 		expect(limiter.size).toBe(2);
+		limiter.clear();
+	});
+
+	it('forgets expired clients without any further request', () => {
+		vi.useFakeTimers();
+		const c = clock();
+		const limiter = new RateLimiter(1, 1000, 100, c.now);
+		limiter.take('a');
+		c.t = 400;
+		limiter.take('b');
+		expect(limiter.size).toBe(2);
+		c.t = 1000;
+		vi.advanceTimersByTime(1000);
+		expect(limiter.size).toBe(1); // 'a' gone
+		c.t = 1400;
+		vi.advanceTimersByTime(400);
+		expect(limiter.size).toBe(0); // 'b' gone
+		expect(vi.getTimerCount()).toBe(0); // no timer left once empty
+	});
+
+	it('is not affected by changes of the system time', () => {
+		vi.useFakeTimers();
+		const c = clock(5000);
+		const limiter = new RateLimiter(1, 1000, 100, c.now);
+		limiter.take('a');
+		vi.setSystemTime(Date.now() - 60 * 60 * 1000); // wall clock set back an hour
+		c.t = 6000;
+		expect(limiter.take('a')).toBe(0);
+		limiter.clear();
 	});
 
 	it('keeps at most maxClients entries, dropping expired and then the oldest ones', () => {
-		const limiter = new RateLimiter(1, 1000, 3);
-		limiter.take('a', 0);
-		limiter.take('b', 500);
-		limiter.take('c', 600);
-		limiter.take('d', 1200); // 'a' expired: dropped
+		const c = clock();
+		const limiter = new RateLimiter(1, 1000, 3, c.now);
+		limiter.take('a');
+		c.t = 500;
+		limiter.take('b');
+		c.t = 600;
+		limiter.take('c');
+		c.t = 1200; // 'a' expired: dropped
+		limiter.take('d');
 		expect(limiter.size).toBe(3);
-		expect(limiter.take('b', 1300)).toBeGreaterThan(0); // still limited
-		limiter.take('e', 1300); // none expired: oldest ('b') dropped
+		c.t = 1300;
+		expect(limiter.take('b')).toBeGreaterThan(0); // still limited
+		limiter.take('e'); // none expired: oldest ('b') dropped
 		expect(limiter.size).toBe(3);
-		expect(limiter.take('b', 1400)).toBe(0);
+		c.t = 1400;
+		expect(limiter.take('b')).toBe(0);
+		limiter.clear();
 	});
 });
 
-// Through adapter-node's request conversion: an over-limit body that arrives in chunks while
-// the client is still sending must still get its 413 (cancelling the body stream would
-// destroy the connection first).
+// Through adapter-node's request conversion: an over-limit body must get its 413 while the
+// client is still sending (cancelling the body stream would destroy the connection first,
+// and waiting for the end of the body would let a slow sender hold the request open).
 describe('POST /api/contact over a real HTTP connection', () => {
 	async function withServer(run: (port: number) => Promise<void>) {
 		const server = http.createServer(async (req, res) => {
@@ -355,6 +413,58 @@ describe('POST /api/contact over a real HTTP connection', () => {
 			})();
 		});
 	}
+
+	// Sends the head and `first`, waits for the response before sending `rest` and ending.
+	function postAndWait(
+		port: number,
+		headers: http.OutgoingHttpHeaders,
+		first: string,
+		rest: string
+	) {
+		return new Promise<{ status: number; body: string }>((resolve, reject) => {
+			const req = http.request(
+				{ host: '127.0.0.1', port, path: '/api/contact', method: 'POST', headers },
+				(res) => {
+					let body = '';
+					res.setEncoding('utf8');
+					res.on('data', (c) => (body += c));
+					res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+					req.end(rest);
+				}
+			);
+			req.on('error', reject);
+			req.write(first);
+		});
+	}
+
+	it('answers 413 before a chunked upload ends once it is over the limit', async () => {
+		const json = JSON.stringify({ ...valid, message: 'x'.repeat(CONTACT_MAX_BODY_BYTES) });
+		await withServer(async (port) => {
+			const res = await postAndWait(
+				port,
+				{ 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' },
+				json.slice(0, CONTACT_MAX_BODY_BYTES + 1024),
+				json.slice(CONTACT_MAX_BODY_BYTES + 1024)
+			);
+			expect(res.status).toBe(413);
+			expect(JSON.parse(res.body).error).toBeTruthy();
+		});
+		expect(sendMail).not.toHaveBeenCalled();
+	});
+
+	it('answers 413 for a declared Content-Length over the limit before the body arrives', async () => {
+		const json = JSON.stringify({ ...valid, message: 'x'.repeat(CONTACT_MAX_BODY_BYTES) });
+		await withServer(async (port) => {
+			const res = await postAndWait(
+				port,
+				{ 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(json) },
+				json.slice(0, 1024),
+				json.slice(1024)
+			);
+			expect(res.status).toBe(413);
+		});
+		expect(sendMail).not.toHaveBeenCalled();
+	});
 
 	it('answers 413 to a chunked body over the limit', async () => {
 		const message = 'x'.repeat(CONTACT_MAX_BODY_BYTES + 16 * 1024);

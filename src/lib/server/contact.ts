@@ -7,6 +7,7 @@ import {
 	DEFAULT_CONTACT_MESSAGE_TYPE,
 	type ContactMessageType
 } from '$lib/contact-form';
+import { domainToASCII } from 'node:url';
 
 /** Largest request body accepted, in bytes. The fields' limits fit well within it. */
 export const CONTACT_MAX_BODY_BYTES = 64 * 1024;
@@ -30,11 +31,12 @@ export type ContactFields = {
 export type Validation = { ok: true; fields: ContactFields } | { ok: false; error: string };
 
 /**
- * Reads the request body as text, keeping at most `maxBytes`. Returns null when the body is
- * larger. A larger body is read to its end and dropped rather than cancelled: on adapter-node,
- * cancelling the stream destroys the connection, and the 413 would never reach the client.
- * How much is read at most is bounded by the adapter's own `BODY_SIZE_LIMIT` (512 KiB by
- * default), past which the adapter ends the stream with an error.
+ * Reads the request body as text, keeping at most `maxBytes`. Returns null as soon as the
+ * body is known to be larger (declared `Content-Length` or bytes received). The rest of a
+ * larger body is then read and dropped in the background rather than cancelled: on
+ * adapter-node, cancelling the stream destroys the connection, and the 413 would not reach
+ * the client. How much is dropped is bounded by the adapter's own `BODY_SIZE_LIMIT` (512 KiB
+ * by default), past which the adapter ends the stream with an error.
  */
 export async function readBodyWithLimit(
 	request: Request,
@@ -42,9 +44,13 @@ export async function readBodyWithLimit(
 ): Promise<string | null> {
 	if (!request.body) return '';
 
-	const declared = Number(request.headers.get('content-length'));
-	let tooLarge = Number.isFinite(declared) && declared > maxBytes;
 	const reader = request.body.getReader();
+	const declared = Number(request.headers.get('content-length'));
+	if (Number.isFinite(declared) && declared > maxBytes) {
+		discardRest(reader);
+		return null;
+	}
+
 	const chunks: Uint8Array[] = [];
 	let total = 0;
 	try {
@@ -52,14 +58,16 @@ export async function readBodyWithLimit(
 			const { done, value } = await reader.read();
 			if (done) break;
 			total += value.byteLength;
-			if (total > maxBytes) tooLarge = true;
-			if (!tooLarge) chunks.push(value);
+			if (total > maxBytes) {
+				discardRest(reader);
+				return null;
+			}
+			chunks.push(value);
 		}
 	} catch {
 		// The adapter's body size limit, or the client went away.
 		return null;
 	}
-	if (tooLarge) return null;
 	const bytes = new Uint8Array(total);
 	let offset = 0;
 	for (const chunk of chunks) {
@@ -69,16 +77,37 @@ export async function readBodyWithLimit(
 	return new TextDecoder().decode(bytes);
 }
 
+function discardRest(reader: ReadableStreamDefaultReader<Uint8Array>): void {
+	void (async () => {
+		try {
+			while (!(await reader.read()).done) {
+				// dropped
+			}
+		} catch {
+			// The adapter's body size limit, or the client went away.
+		}
+	})();
+}
+
 // Control characters, including CR/LF and the Unicode line and paragraph separators:
 // none of them belongs in a value that ends up in a mail header.
 // eslint-disable-next-line no-control-regex
 const HEADER_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 // A plain address: a local part without spaces, quotes, brackets, commas, semicolons or
-// colons, one @, and a domain of at least two dot-separated labels of letters, digits and
-// inner hyphens (control characters are rejected separately with HEADER_UNSAFE).
-const EMAIL =
-	/^[^\s@<>()[\]\\,;:"]+@(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$/u;
+// colons, one @, and a domain without those or URL delimiters (control characters are
+// rejected separately with HEADER_UNSAFE). The domain is then checked in its ASCII (IDNA)
+// form by isValidDomain.
+const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"/?#%]+$/;
+const ASCII_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/** At least two labels of letters, digits and inner hyphens, at most 63 octets each. */
+function isValidDomain(domain: string): boolean {
+	const ascii = domainToASCII(domain);
+	if (!ascii || ascii.length > 253) return false;
+	const labels = ascii.split('.');
+	return labels.length >= 2 && labels.every((l) => l.length <= 63 && ASCII_LABEL.test(l));
+}
 
 // An unpaired UTF-16 surrogate: JSON can carry one, but it is not text (and
 // encodeURIComponent throws on it).
@@ -125,7 +154,11 @@ export function validateContact(body: unknown): Validation {
 		}
 		// Control characters are checked before trimming, which would remove line breaks.
 		address = email.trim();
-		if (HEADER_UNSAFE.test(email) || !EMAIL.test(address)) {
+		if (
+			HEADER_UNSAFE.test(email) ||
+			!EMAIL.test(address) ||
+			!isValidDomain(address.slice(address.lastIndexOf('@') + 1))
+		) {
 			return { ok: false, error: 'Invalid email address.' };
 		}
 	}
@@ -183,22 +216,26 @@ export function parseRecipients(value: string | undefined): string[] {
 
 /**
  * Fixed-window counter per client key, kept in memory: each server process counts on its
- * own, and a restart resets the counts.
+ * own, and a restart resets the counts. Windows are measured on a monotonic clock, so a
+ * change of the system time does not shorten or extend them.
  */
 export class RateLimiter {
 	private readonly entries = new Map<string, { count: number; resetAt: number }>();
+	private sweepTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(
 		private readonly limit: number,
 		private readonly windowMs: number,
-		private readonly maxClients: number
+		private readonly maxClients: number,
+		private readonly now: () => number = () => performance.now()
 	) {}
 
 	/**
 	 * Counts one request for `key`. Returns 0 when it is allowed, otherwise the seconds
 	 * until the client may try again.
 	 */
-	take(key: string, now = Date.now()): number {
+	take(key: string): number {
+		const now = this.now();
 		this.dropExpired(now);
 		const entry = this.entries.get(key);
 		if (entry) {
@@ -208,19 +245,23 @@ export class RateLimiter {
 		}
 		this.makeRoom();
 		this.entries.set(key, { count: 1, resetAt: now + this.windowMs });
+		this.scheduleSweep(now);
 		return 0;
 	}
 
 	clear(): void {
 		this.entries.clear();
+		if (this.sweepTimer) clearTimeout(this.sweepTimer);
+		this.sweepTimer = null;
 	}
 
 	get size(): number {
 		return this.entries.size;
 	}
 
-	// Entries are inserted when their window starts, and every window has the same length, so
-	// the Map's insertion order is also the order in which they expire: drop from the front.
+	// Entries are inserted when their window starts, every window has the same length and the
+	// clock is monotonic, so the Map's insertion order is also the order in which they expire:
+	// drop from the front.
 	private dropExpired(now: number): void {
 		for (const [key, entry] of this.entries) {
 			if (entry.resetAt > now) break;
@@ -234,6 +275,24 @@ export class RateLimiter {
 			if (this.entries.size < this.maxClients) break;
 			this.entries.delete(key);
 		}
+	}
+
+	// One timer at a time, for the oldest entry's expiry, so that addresses are forgotten when
+	// their window ends even if no further request comes. It does not keep the process alive.
+	private scheduleSweep(now: number): void {
+		if (this.sweepTimer) return;
+		const oldest = this.entries.values().next();
+		if (oldest.done) return;
+		this.sweepTimer = setTimeout(
+			() => {
+				this.sweepTimer = null;
+				const current = this.now();
+				this.dropExpired(current);
+				this.scheduleSweep(current);
+			},
+			Math.max(0, oldest.value.resetAt - now)
+		);
+		(this.sweepTimer as { unref?: () => void }).unref?.();
 	}
 }
 
