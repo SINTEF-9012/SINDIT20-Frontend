@@ -28,6 +28,19 @@ export default [
 		}
 	},
 	{
+		rules: {
+			'no-restricted-syntax': [
+				'error',
+				{
+					// d3 selection.html() parses its argument as HTML; graph data must never reach it.
+					selector: "CallExpression[callee.property.name='html'][arguments.length>0]",
+					message:
+						'Do not set HTML from strings (d3 .html()); build DOM nodes or use .text() so data is shown as text.'
+				}
+			]
+		}
+	},
+	{
 		ignores: ['build/', '.svelte-kit/', 'dist/']
 	}
 ];
