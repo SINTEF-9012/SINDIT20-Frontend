@@ -70,42 +70,70 @@ describe('canvas node tooltip', () => {
 		expectOnlyTooltipElements(container);
 	});
 
+	// Every field a property node can show, each with markup.
+	const PROPERTY_FIELDS = {
+		propertyValue: { '@value': IMG },
+		propertyValueTimestamp: BOLD,
+		propertyDataType: { uri: BOLD },
+		propertyUnit: { uri: IMG },
+		propertySemanticID: SCRIPT,
+		propertyConnection: { uri: IMG },
+		description: SCRIPT,
+		collectionProperties: [{}, {}, {}],
+		streamingTopic: IMG,
+		streamingPath: BOLD,
+		query: IMG,
+		timeseriesRetrievalMethod: BOLD,
+		timeseriesIdentifiers: IMG,
+		timeseriesTags: BOLD,
+		bucket: IMG,
+		key: BOLD,
+		urlMode: IMG
+	};
+	const VALUE_AND_TIMESTAMP = [`Value: ${IMG}`, `Timestamp: ${BOLD}`];
+	const COMMON_TAIL = [
+		`Data Type: ${BOLD}`,
+		`Unit: ${IMG}`,
+		`Semantic ID: ${SCRIPT}`,
+		`Connection: ${IMG}`,
+		`Description: ${SCRIPT}`
+	];
+
 	it.each([
-		'AbstractAssetProperty',
-		'PropertyCollection',
-		'StreamingProperty',
-		'TimeseriesProperty',
-		'S3ObjectProperty'
-	])('shows %s property values, units and descriptions with HTML as text', (nodeType) => {
-		renderTooltip(
-			container,
-			nodeTooltipContent(
-				propertyNode(nodeType, {
-					propertyValue: { '@value': IMG },
-					propertyValueTimestamp: BOLD,
-					propertyDataType: { uri: BOLD },
-					propertyUnit: { uri: IMG },
-					propertySemanticID: SCRIPT,
-					propertyConnection: { uri: IMG },
-					description: SCRIPT,
-					streamingTopic: IMG,
-					streamingPath: BOLD,
-					query: IMG,
-					timeseriesRetrievalMethod: BOLD,
-					timeseriesIdentifiers: IMG,
-					timeseriesTags: BOLD,
-					bucket: IMG,
-					key: BOLD,
-					urlMode: IMG
-				})
-			)
-		);
+		['AbstractAssetProperty', ['ID: p1', ...VALUE_AND_TIMESTAMP, ...COMMON_TAIL]],
+		['PropertyCollection', ['ID: p1', 'Items: 3', ...VALUE_AND_TIMESTAMP, ...COMMON_TAIL]],
+		[
+			'StreamingProperty',
+			['ID: p1', `Topic: ${IMG}`, `Path: ${BOLD}`, ...VALUE_AND_TIMESTAMP, ...COMMON_TAIL]
+		],
+		[
+			'TimeseriesProperty',
+			[
+				'ID: p1',
+				...VALUE_AND_TIMESTAMP,
+				`Query: ${IMG}`,
+				`Retrieval Method: ${BOLD}`,
+				`Identifiers: ${IMG}`,
+				`Tags: ${BOLD}`,
+				...COMMON_TAIL
+			]
+		],
+		[
+			'S3ObjectProperty',
+			[
+				'ID: p1',
+				`Bucket: ${IMG}`,
+				`Key: ${BOLD}`,
+				`URL Mode: ${IMG}`,
+				...VALUE_AND_TIMESTAMP,
+				...COMMON_TAIL
+			]
+		]
+	])('shows every %s field with HTML as text, in order', (nodeType, expectedRows) => {
+		renderTooltip(container, nodeTooltipContent(propertyNode(nodeType, PROPERTY_FIELDS)));
 
 		expect(container.querySelector('img, b, script')).toBeNull();
-		const rows = rowTexts(container);
-		expect(rows).toContain(`Value: ${IMG}`);
-		expect(rows).toContain(`Unit: ${IMG}`);
-		expect(rows).toContain(`Description: ${SCRIPT}`);
+		expect(rowTexts(container)).toEqual(expectedRows);
 		expectOnlyTooltipElements(container);
 	});
 
@@ -199,6 +227,12 @@ describe('canvas page', () => {
 		const source = readFileSync(resolve(__dirname, '../routes/canvas/+page.svelte'), 'utf8');
 
 		expect(source).not.toMatch(/\.html\(/);
-		expect(source).toMatch(/renderTooltip\(/);
+		// Both hover handlers render through renderTooltip: the link one and the node one.
+		expect(source).toMatch(
+			/renderTooltip\(\s*sel\.node\(\) as HTMLDivElement,\s*linkTooltipContent\(/
+		);
+		expect(source).toMatch(
+			/renderTooltip\(\s*sel\.node\(\) as HTMLDivElement,\s*nodeTooltipContent\(d\)/
+		);
 	});
 });

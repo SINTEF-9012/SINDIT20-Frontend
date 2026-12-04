@@ -20,14 +20,42 @@ export interface TooltipContent {
 	bodyStyle?: string;
 }
 
+/**
+ * The fields of a node from the graph that the tooltip reads. Values stay `unknown` until they
+ * are formatted, because they may be strings, numbers, RDF literals or objects with a `uri`.
+ */
+export interface TooltipNodeData {
+	uri?: unknown;
+	description?: unknown;
+	assetType?: unknown;
+	assetProperties?: unknown[];
+	collectionProperties?: unknown[];
+	propertyValue?: unknown;
+	propertyValueTimestamp?: unknown;
+	propertyDataType?: unknown;
+	propertyUnit?: unknown;
+	propertySemanticID?: unknown;
+	propertyConnection?: unknown;
+	streamingTopic?: unknown;
+	streamingPath?: unknown;
+	query?: unknown;
+	timeseriesRetrievalMethod?: unknown;
+	timeseriesIdentifiers?: unknown;
+	timeseriesTags?: unknown;
+	bucket?: unknown;
+	key?: unknown;
+	urlMode?: unknown;
+	assets?: unknown[];
+	dataConnections?: unknown[];
+}
+
 /** The fields of a canvas node that the tooltip reads. */
 export interface TooltipNode {
 	id: string;
 	name?: string;
 	nodeType: string;
 	isPinned?: boolean;
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	originalNode: any;
+	originalNode: TooltipNodeData | null | undefined;
 }
 
 /** The fields of a relationship that the link tooltip reads. */
@@ -72,8 +100,7 @@ function fmtLinkUri(v: unknown): string {
 }
 
 /** Rows shared by all property node types, after the type-specific ones. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function propertyRows(o: any, extra: TooltipRow[] = []): TooltipRow[] {
+function propertyRows(o: TooltipNodeData, extra: TooltipRow[] = []): TooltipRow[] {
 	const rows: TooltipRow[] = [];
 	if (o.propertyValue !== undefined && fmtVal(o.propertyValue) !== '') {
 		rows.push({ label: 'Value', value: fmtVal(o.propertyValue) });
@@ -96,7 +123,7 @@ function propertyRows(o: any, extra: TooltipRow[] = []): TooltipRow[] {
 
 /** The rows shown for a node, by node type. */
 export function nodeTooltipRows(node: TooltipNode): TooltipRow[] {
-	const o = node.originalNode ?? {};
+	const o: TooltipNodeData = node.originalNode ?? {};
 	const id: TooltipRow = { label: 'ID', value: String(node.id) };
 
 	switch (node.nodeType) {
