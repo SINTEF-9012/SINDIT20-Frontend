@@ -271,17 +271,21 @@ describe('database and timeseries properties on the canvas (FE-03)', () => {
 		await waitFor(() => expect(drawnNodeIds()).toEqual(['ws/db', 'ws/pump', 'ws/ts']));
 		const other = (id: string) =>
 			({ id, nodeType: 'AbstractAssetProperty', propertyName: id, description: '' }) as Property;
-		// Another node whose URI differs from a loaded one only in its scheme
-		states.propertiesState.addProperty(other(uri('ws/db').replace(/^http:/, 'https:')));
+		// Two nodes whose URIs differ only in their scheme (whatever the configured base)
+		states.propertiesState.addProperty(other('http://example.org/p'));
+		states.propertiesState.addProperty(other('https://example.org/p'));
 		// A property stored under a short id, as properties created in the app are
 		states.propertiesState.addProperty(other('ws/local'));
 
 		const found = states.propertiesState.getProperties([
 			{ uri: uri('ws/db') },
+			{ uri: 'http://example.org/p' },
 			{ uri: uri('ws/local') }
 		]);
 
-		expect(found.map((p) => p.id).sort()).toEqual([uri('ws/db'), 'ws/local']);
+		expect(found.map((p) => p.id).sort()).toEqual(
+			[uri('ws/db'), 'http://example.org/p', 'ws/local'].sort()
+		);
 	});
 });
 
