@@ -1,0 +1,525 @@
+# Fix plan: 2026-12 code review, frontend (`sindit-frontend`)
+
+Written 2026-12-04 against `main` at `09136d7`. Source: a two-model review (Claude and GPT, each verifying the other's findings against the code) of both SINDIT repositories. Issue ids (BE-nn backend, FE-nn frontend, X-nn both) are shared between the two repositories' plans. Execution lists for `/run-plan` are kept locally in `.claude/plans/` and refer to the steps here.
+
+This document describes weaknesses that are not fixed yet. `main` is mirrored publicly: see decision 18 before merging it into `main`.
+
+## Principles
+
+- Security first, then workspace isolation, then broken features, then hygiene.
+- Workspace isolation (BE-01) is the foundation: BE-12, BE-14, BE-21, BE-24, BE-57 and X-06 build on it.
+- Every step leaves the system working; interface changes (endpoints and models, stored formats, graph and EDC ids, environment variables) are decisions for a maintainer.
+- Every fix comes with a regression test that reproduces the failure described for its issue.
+
+## Decisions
+
+| # | Topic | Options | Recommendation | Status |
+|---|---|---|---|---|
+| 1 | Workspace isolation design (BE-01) | (a) workspace graph passed explicitly per request and per background worker; (b) one KG connector instance per workspace; (c) keep the global and lock it (serialises everything; background threads still wrong) | (a) | open |
+| 2 | Metamodel endpoints require login (X-07) | require auth; stay public but escaped | require auth, after the frontend routes them through its proxy | open |
+| 3 | Create semantics (X-01) | create endpoints reject an existing URI with 409; frontend checks first; both | backend 409 plus a frontend message | open |
+| 4 | EDC asset/contract id scheme (BE-15) | ids include the dataspace, with a one-off migration of existing offers; keep ids and add a lookup table | ids include the dataspace; migrate | open |
+| 5 | Username to workspace graph naming (BE-13) | collision-free encoding plus migration of existing graphs; reject colliding usernames at provisioning | reject collisions now | open |
+| 6 | Credentials in git history (BE-08, BE-09, BE-80) | rotate and remove going forward; additionally rewrite history (irreversible; the public mirror already has them) | rotate and remove going forward | open |
+| 7 | Outbound request policy (BE-69) | allowlist; block private/link-local/metadata ranges; admin-only destinations | block private, link-local and metadata ranges by default, configurable allowlist | open |
+| 8 | CORS and trusted proxy headers (BE-70) | configure origins and trusted proxies via environment; keep as is | environment-configured, safe defaults | open |
+| 9 | Deprecated vault query-parameter endpoint (BE-71) | remove; keep with a deprecation date | remove | open |
+| 10 | Property ownership on asset/collection delete (BE-72) | cascade unshared properties; leave and show orphans; block the delete | cascade unshared properties | open |
+| 11 | Agreement deletion on unpublish (BE-73) | confirm against the deployed MVD build first | - | open |
+| 12 | Active workspace per session or per user (X-06) | per session/tab; per user (today) | per session, after BE-01 | open |
+| 13 | Password cookie replacement (X-03) | refresh tokens as in sindit-frontend docs/auth-refresh-tokens.md; keep for now | refresh tokens | open |
+| 14 | Legacy components and /dashboards, /3d prototypes (FE-44) | delete; finish; hide behind a flag | delete what is unreachable; decide on the prototypes | open |
+| 15 | Dependency upgrades (BE-67, npm audit) | one upgrade item per repository; per package | one item per repository | open |
+| 16 | Integration branch | develop created from main for this plan | done (this plan is on develop) | decided |
+| 17 | Where the plan lives | committed on develop in docs/; local only | committed on develop (this file) | decided |
+| 18 | This plan on main (public mirror) | merge docs/ into main as is; remove or shorten the plan before the first develop-to-main merge; merge only after all must-fix items are deployed | merge only after the must-fix steps are deployed | open |
+
+Answers given during a run are added here as the next numbers, with the options not chosen.
+
+## Steps
+
+### Phase F1 – Security
+
+#### F1.1 – Escape canvas tooltip content
+
+**Do:** In `routes/canvas/+page.svelte` build tooltips with `.text()`/DOM nodes instead of `.html()` for every field that comes from the graph or a data source.
+
+**Tests:** a node label or property value with HTML renders as text (component test).
+
+- **FE-01 – Stored XSS: canvas tooltips render node and relationship fields with d3 .html()** (must-fix, confirmed)
+  - Problem: Link and node tooltips build HTML template strings from d.name, label, relationship description/value/unit/semantic id and pass them to d3 .html() without escaping; the backend stores these as plain strings.
+  - Fails when: A node description containing markup is saved via the API; any user hovering the node in the canvas runs the injected script.
+  - Where: `src/routes/canvas/+page.svelte:1215`; `src/routes/canvas/+page.svelte:1218`
+  - Fix direction: Build tooltips with .text()/DOM nodes or escape every interpolated value with one helper; add a lint rule against .html() with dynamic input.
+
+#### F1.2 – Access token not readable by page scripts
+
+**Do:** Stop returning the access token from the proxy login to the page and stop storing it in localStorage (`states/auth.svelte.ts`); the HTTP-only cookie is the only copy.
+
+**Tests:** login response has no token field; nothing is written to localStorage on login.
+
+- **FE-07 – Access token is returned to page scripts and stored in localStorage** (should-fix, confirmed)
+  - Problem: The login handler returns access_token in JSON and auth.svelte.ts stores {username, token} in localStorage, although nothing in the browser uses the token.
+  - Fails when: An XSS reads sindit_auth_user from localStorage and uses the token from elsewhere.
+  - Where: `src/routes/api/proxy/+server.ts:148`; `src/lib/components/states/auth.svelte.ts:51`
+  - Fix direction: Stop returning the token to the browser and store only non-secret profile data client-side.
+
+#### F1.3 – Metamodel calls through the proxy
+
+**Do:** `apis/sindit-backend/metamodel.ts` calls `/api/proxy?endpoint=metamodel/...` with encoded parameters, like the other clients.
+
+**Not in this step:** Backend auth on /metamodel (backend B1.3, which waits for this step to be deployed).
+
+**Tests:** search term with spaces and `&` reaches the proxy encoded; no direct backend URL is used.
+
+- **FE-13 – Metamodel client bypasses the proxy and calls the backend URL from the browser, without encoding the search term** (should-fix, confirmed)
+  - Problem: metamodel.ts fetches PUBLIC_SINDIT_BACKEND_API/metamodel directly (the proxy's server-side upstream) and interpolates search_term into the URL unencoded.
+  - Fails when: In a deployment with the backend on an internal host, unit search in the canvas is empty.
+  - Where: `src/apis/sindit-backend/metamodel.ts:9`; `src/apis/sindit-backend/metamodel.ts:36`
+  - Fix direction: Route metamodel calls through /api/proxy like all other clients and build query strings with URLSearchParams.
+
+#### F1.4a – Proxy forwards only known paths; no re-splitting
+
+**Do:** In `routes/api/proxy/+server.ts` normalise the endpoint path and allow only known backend prefixes and methods; the public health exception covers `health/live` and `health/ready` only; pass the endpoint query through without decoding and re-splitting it.
+
+**Tests:** `health/../kg/nodes` and unknown prefixes are rejected; a node URI containing `?` and `&` reaches the backend unchanged.
+
+- **FE-08 – Proxy health exception and endpoint handling let callers reach other backend paths** (should-fix, partly)
+  - Problem: The proxy checks endpoint.startsWith("health/") before fetch normalises the path and forwards the request; any other endpoint path is forwarded for GET/POST/PUT/DELETE.
+  - Fails when: An anonymous caller uses the health exception to reach the unauthenticated unit lookup through the frontend even when the backend is not exposed.
+  - Where: `src/routes/api/proxy/+server.ts:83`; `src/routes/api/proxy/+server.ts:82`
+  - Fix direction: Normalise and allowlist endpoint paths (exact match for health) before forwarding; reject ".." and absolute URLs.
+- **FE-12 – Proxy re-splits the decoded endpoint on "?" and "&", corrupting URIs that contain them** (should-fix, confirmed)
+  - Problem: Clients embed the first query argument in the endpoint value; the proxy decodes it and splits on "?" (keeping two parts) and "&".
+  - Fails when: A node imported with a URI containing "&" cannot be opened or deleted from the UI.
+  - Where: `src/routes/api/proxy/+server.ts:27`; `src/routes/api/proxy/+server.ts:26`
+  - Fix direction: Pass backend query parameters as separate proxy parameters (or pass the endpoint path and query separately encoded) and forward them with URLSearchParams.
+
+#### F1.4b – Proxy failures and sign-out on transient errors
+
+**Do:** Upstream timeout; non-JSON and network errors return 502/504 instead of throwing; token renewal and session validation failures that are not 401 do not sign the user out; log the path only.
+
+**Tests:** backend down returns 502; non-JSON body returns 502; a 500 during renewal keeps the session; log line has no query.
+
+- **FE-09 – Proxy throws on backend outages or non-JSON responses and has no upstream timeout** (should-fix, confirmed)
+  - Problem: The first upstream fetch and backendRes.json() are outside the try; 204, HTML error pages or transport errors throw; fetches have no timeout.
+  - Fails when: The backend restarts; every page shows a generic SvelteKit error instead of a "backend unavailable" message.
+  - Where: `src/routes/api/proxy/+server.ts:118`
+  - Fix direction: Wrap upstream calls, map transport errors to 502/504, pass through non-JSON bodies/204, and add an AbortSignal timeout.
+- **FE-10 – Transient errors sign users out (token renewal failures in the proxy, validateSession failures)** (should-fix, confirmed)
+  - Problem: The proxy maps any failure during token renewal (including 5xx/network) to 401; auth state validateSession signs out on any non-OK or rejected GET ws/get.
+  - Fails when: Keycloak is slow for a second; the user is logged out mid-edit.
+  - Where: `src/routes/api/proxy/+server.ts:120`; `src/lib/components/states/auth.svelte.ts:77`
+  - Fix direction: Sign out only on an authoritative 401/403; surface other failures as errors with retry.
+- **FE-45 – Proxy GET handler logs the full URL including query values** (nit, confirmed)
+  - Problem: The GET handler logs the URL object before the path-only forwarding log.
+  - Fails when: Frontend logs collect usernames and node URIs.
+  - Where: `src/routes/api/proxy/+server.ts:165`; `src/routes/api/proxy/+server.ts:164`
+  - Fix direction: Log the path only, as the code comment already requires.
+
+#### F1.5 – Contact form hardening
+
+**Do:** Escape user input in the HTML mail body; limit field sizes and add simple rate limiting; the recipient comes only from configuration (remove the hard-coded personal address; fail closed when unset).
+
+**Not in this step:** The nodemailer upgrade (CHECKPOINT DEC-15).
+
+**Tests:** HTML in the message is escaped; oversized fields return 413/400; missing recipient configuration returns 503.
+
+- **FE-41 – Hard-coded fallback contact recipient is a named person's address** (should-fix, confirmed)
+  - Problem: contact/+server.ts replaces an unset CONTACT_RECIPIENTS with one hard-coded individual work address.
+  - Fails when: A deployment without the variable sends all contact mail to that person.
+  - Where: `src/routes/api/contact/+server.ts:21`
+  - Fix direction: Remove the fallback and fail (or disable the form) when no recipient is configured.
+- **FE-42 – Public contact endpoint has no rate limit, size limit or authentication** (should-fix, partly)
+  - Problem: POST /api/contact accepts any request with name and message and sends via Gmail SMTP. The installed nodemailer version also has a known header-injection advisory (baseline npm audit).
+  - Fails when: A script floods the endpoint and exhausts the mail quota or gets the account blocked.
+  - Where: `src/routes/api/contact/+server.ts:6`
+  - Fix direction: Add rate limiting, field length/type validation and a CAPTCHA or auth; upgrade nodemailer.
+- **FE-43 – Contact form inserts unescaped user input into the HTML mail body** (should-fix, confirmed)
+  - Problem: type, name, email and message are interpolated raw into HTML (email also inside an href) and replyTo.
+  - Fails when: A submitter injects links/markup that look like official project mail.
+  - Where: `src/routes/api/contact/+server.ts:44`
+  - Fix direction: Escape all fields (or send text/plain) and validate the email address.
+
+### Phase F2 – Broken features
+
+#### F2.1 – Canvas redraws when links change
+
+**Do:** Redraw the D3 graph when the set of links (not only the counts) changes, and clear it when the graph becomes empty.
+
+**Tests:** relationships loaded after nodes are drawn; an emptied graph shows no nodes.
+
+- **FE-02 – D3 canvas is redrawn only when node or explicit-link counts change, so relationships loaded later are not drawn and deleted nodes linger** (must-fix, confirmed)
+  - Problem: updateGraph reads allLinks but is triggered only by visualizableNodes count changes when nodes.length > 0 and by explicitLinks count changes; relationships are fetched after nodes and arrive after the 100 ms debounced redraw, and a transition to zero nodes is ignored.
+  - Fails when: A user opens the canvas; nodes appear without their relationship edges until they switch layout or remount.
+  - Where: `src/routes/canvas/+page.svelte:2072`
+  - Fix direction: Subscribe the redraw to the derived link set (relationships/implicit links) and to node-set identity rather than counts, including the empty case.
+
+#### F2.2 – Database and timeseries properties load and survive reload
+
+**Do:** Include database and timeseries properties in the drawable types and validators; properties without `propertyConnection` load.
+
+**Not in this step:** Backend payload acceptance (backend B3.7a); both are needed for database properties to work end to end.
+
+**Tests:** after reload, database and timeseries property nodes are present; a property without connection loads.
+
+- **FE-03 – Database and timeseries properties disappear from the canvas after reload** (must-fix, confirmed)
+  - Problem: processPropertyNode calls propertiesState.addPropertyNode, which has no branch for TimeseriesProperty or DatabaseProperty and throws; processNode only logs it. DatabaseProperty is also missing from isVisualizablePropertyType, the D3 name mapping and RightPanel link allowlists although the panel offers both types.
+  - Fails when: A user creates a database property; the following kgRefreshTrigger refresh drops it from the canvas.
+  - Where: `src/lib/utils/validators.ts:62`; `src/lib/components/states/properties.svelte.ts:280`; `src/lib/utils/node-processor.ts:100`
+  - Fix direction: Add both types to addPropertyNode, the visualizable-type validator, D3 mapping and link allowlists, driven from one list of supported property types; add a hydration test per type.
+- **FE-23 – Properties without propertyConnection fail to load on the canvas** (should-fix, confirmed)
+  - Problem: addPropertyNode dereferences node.propertyConnection.uri for Streaming and S3; the field is omitted when unset.
+  - Fails when: A user creates an S3 property with "None" as connection; it disappears on reload.
+  - Where: `src/lib/components/states/properties.svelte.ts:265`; `src/lib/components/states/properties.svelte.ts:257`
+  - Fix direction: Guard optional connection references in hydration.
+- **X-02 – PostgreSQL DatabaseProperty created from the canvas crashes: backend needs propertyIdentifiers, frontend sends only a query** (must-fix, confirmed)
+  - Problem: The canvas sends a query and no propertyIdentifiers; the backend model defaults propertyIdentifiers to None, the save returns success, and the PostgreSQL builder tests membership on None in the background worker (error logged at DEBUG); the query field is ignored.
+  - Fails when: A user creates a database property with a SQL query; it appears saved but never produces values.
+  - Where: `src/sindit/connectors/property_postgresql.py:96`
+  - Fix direction: Agree on one contract: either support the query field in the builder (with BE-37 parameterisation rules) or have the form send table/field/conditions identifiers; validate required fields synchronously and return 422.
+
+#### CHECKPOINT BE-B3.6 – Backend create semantics merged
+Backend B3.6 (409 on an existing URI) is merged into backend develop before F2.3.
+
+#### F2.3 – Create forms handle "already exists"
+
+**Do:** Node, connection and dataspace create forms show the 409 from backend B3.6 as an error and keep the form open.
+
+**Needs:** CHECKPOINT BE-B3.6.
+
+**Tests:** 409 shows an error and keeps the dialog open.
+
+- **X-01 – Create forms derive the URI from the name and silently overwrite an existing node, connection or dataspace** (must-fix, confirmed)
+  - Problem: The canvas create form and the create-connection/create-dataspace modals build the URI from slugify(label) under the workspace prefix and never check for an existing node; the backend create endpoints are upserts (save_node deletes all triples of the subject before inserting).
+  - Fails when: A user creates an asset named like an existing one; the existing asset is replaced by a new one with empty assetProperties and a success toast is shown.
+  - Where: `src/routes/canvas/RightPanel.svelte:182`; `src/routes/canvas/RightPanel.svelte:414`; `src/lib/modals/create-new-connection.svelte:47`; `src/lib/modals/create-new-connection.svelte:127`
+  - Fix direction: Make backend create endpoints create-only (409 when the URI exists, explicit replace flag otherwise) and in the frontend add a unique suffix or ask the user on collision.
+
+#### F2.4 – Edit forms: cleared fields, types, fixed type and URI
+
+**Do:** Send `null` for cleared optional fields; keep numbers, booleans and objects as their types; type and URI are read-only in edit mode; store a VisualizableNode after save.
+
+**Tests:** clearing a field sends null; an untouched number stays a number; type and URI fields are disabled in edit mode.
+
+- **FE-18 – Edit form resubmits untouched values coerced to strings (numbers become strings, objects become "[object Object]")** (should-fix, confirmed)
+  - Problem: prefillFormFromNode uses toInputString(propertyValue) and String(relationshipValue); handleUpdateNode always sends propertyValue, and relationship updates recreate with the string.
+  - Fails when: A user edits the description of a property holding a JSON object; the value is replaced by "[object Object]".
+  - Where: `src/routes/canvas/RightPanel.svelte:713`; `src/routes/canvas/RightPanel.svelte:248`
+  - Fix direction: Send only changed fields, and keep typed values (number/boolean/JSON) through the form.
+- **FE-19 – Clearing an optional field in edit forms is silently ignored (undefined is dropped; PATCH needs null)** (should-fix, confirmed)
+  - Problem: Canvas edit and update-connection map blank inputs to undefined, which JSON.stringify drops; update_node only touches present keys and clears on explicit null.
+  - Fails when: A user removes a connection's password path; the old secret reference keeps being used.
+  - Where: `src/routes/canvas/RightPanel.svelte:698`; `src/routes/canvas/RightPanel.svelte:699`; `src/lib/modals/update-connection.svelte:104`; `src/lib/modals/update-connection.svelte:109`; `src/lib/modals/update-connection.svelte:105`; `src/lib/modals/update-connection.svelte:113`
+  - Fix direction: Send null for fields the user cleared (and only for changed fields).
+- **FE-24 – Edit Node lets users change type and URI that the save path cannot apply** (should-fix, confirmed)
+  - Problem: Type select and URI input are editable in update mode (MQTT selection switches type), but save always uses the original URI/class and PATCH keeps the stored class.
+  - Fails when: A user changes a node's URI in the edit panel; nothing changes after reload.
+  - Where: `src/routes/canvas/RightPanel.svelte:998`; `src/routes/canvas/RightPanel.svelte:225`
+  - Fix direction: Make type and URI read-only in edit mode (or implement a proper rename/retype operation).
+- **FE-48 – Edit save puts the backend payload object into the nodes store instead of a VisualizableNode** (nit, partly)
+  - Problem: The save handler passes the payload-shaped object to the store, restoring only the id.
+  - Fails when: After editing, a node briefly loses display-only fields.
+  - Where: `src/routes/canvas/RightPanel.svelte:750`
+  - Fix direction: Map the response through the same processor used at load.
+
+#### F2.5 – Relationship and property writes without data loss
+
+**Do:** Relationship edit creates the new link before deleting the old one; attaching a property sends only the link, not a stale asset; create keeps asset type and connection; failed link writes are reported.
+
+**Tests:** failed create leaves the old relationship; attach does not overwrite concurrent asset edits; asset type is sent on create; a failed link write shows an error.
+
+- **FE-17 – Relationship edit deletes the original before creating the replacement** (should-fix, confirmed)
+  - Problem: handleUpdateRelationship awaits deleteRelationship then createRelationship with a new UUID; the catch only toasts.
+  - Fails when: The backend drops the connection between the two calls; the relationship is gone and the store still shows it.
+  - Where: `src/routes/canvas/RightPanel.svelte:785`; `src/routes/canvas/RightPanel.svelte:787`
+  - Fix direction: Update relationships in place via the PATCH endpoint, or create first and delete the old one only after success.
+- **FE-20 – Attaching a property re-posts the whole asset from a possibly stale snapshot** (should-fix, confirmed)
+  - Problem: addPropertyToAssetNode GETs the asset, appends to assetProperties and POSTs it to /kg/asset, whose save_node replaces the node.
+  - Fails when: Two properties are attached in parallel (asset creation loop) or a background save intervenes; one link is lost.
+  - Where: `src/apis/sindit-backend/kg.ts:158`
+  - Fix direction: Use the PATCH endpoint (POST /kg/node) to add the link, or a dedicated attach endpoint.
+- **FE-21 – Create form drops asset type and generic-property connection** (should-fix, partly)
+  - Problem: createAbstractNode sends only uri, label, description and empty assetProperties; assetType is used only for the optimistic node; the generic property connection is not sent.
+  - Fails when: A user creates an asset with a type; after reload the type is gone.
+  - Where: `src/routes/canvas/RightPanel.svelte:425`; `src/routes/canvas/RightPanel.svelte:427`; `src/apis/sindit-backend/kg.ts:136`
+  - Fix direction: Pass assetType and propertyConnection through the create helpers.
+- **FE-22 – Asset creation swallows failed property-link writes** (should-fix, confirmed)
+  - Problem: handleCreateNode calls addPropertyToAssetNode inside try {} catch (_) {} per property and then shows success with all properties in the optimistic node.
+  - Fails when: One link fails; the canvas shows it until reload, then it is gone.
+  - Where: `src/routes/canvas/RightPanel.svelte:426`
+  - Fix direction: Collect failures, report them and reflect only successful links.
+
+### Phase F3 – Session and state
+
+#### F3.1 – Clean state on sign-out and workspace switch
+
+**Do:** Reset all stores on sign-out and workspace switch; ignore responses that belong to an older workspace or a destroyed canvas; serialise canvas refreshes.
+
+**Tests:** after forced sign-out no previous data is shown; a late response from the old workspace is dropped; two refreshes in quick succession end in the latest state.
+
+- **FE-04 – Workspace switch and forced sign-out leave the previous workspace/user's state live and actionable** (should-fix, confirmed)
+  - Problem: The sindit:unauthorized handler only calls authState.signOut(), unlike handleLogout, so nodes, connections, properties, backendNodesData, selectedWorkspace and the load markers survive; workspace switches clear graph stores but not rightPanelState or the layout-scoped DataspacesState, so stale edit panels and dataspace cards act on the newly active workspace.
+  - Fails when: A session expires, another person signs in in the same tab and sees the previous user's graph; or a user switches workspace and a re-opened edit panel deletes a same-URI node in the new workspace.
+  - Where: `src/routes/+layout.svelte:125`; `src/routes/canvas/RightPanel.svelte:896`; `src/routes/workspaces/+page.svelte:66`; `src/routes/workspaces/+page.svelte:63`
+  - Fix direction: Centralise a resetSessionState() used by logout, forced sign-out and workspace switch that clears every store (graph, panel, dataspace, load markers).
+- **FE-05 – Late responses from an old workspace or destroyed canvas repopulate shared stores** (should-fix, confirmed)
+  - Problem: addNodesToStates, loadCanvasData, refreshData and getCurrentWorkspace write layout-level stores after awaits without a generation/abort check, and onDestroy does not cancel them.
+  - Fails when: A user switches workspace while the canvas is loading; nodes from the old workspace are appended after the switch cleared the stores.
+  - Where: `src/lib/utils.ts:48`; `src/routes/canvas/+page.svelte:613`
+  - Fix direction: Use an AbortController or a load-generation token checked after every await; cancel on destroy and on workspace change.
+- **FE-06 – Concurrent canvas refreshes are dropped and the two loaders race** (should-fix, confirmed)
+  - Problem: refreshData returns while isRefreshing is true without queuing, and loadCanvasData has its own guard; both clear and repopulate the same stores.
+  - Fails when: Two quick edits: the second refresh is skipped and the canvas misses the second change.
+  - Where: `src/routes/canvas/+page.svelte:363`
+  - Fix direction: Coalesce refresh requests (queue one follow-up run) behind a single loader.
+
+#### F3.2 – Token renewal cannot overwrite a newer login
+
+**Do:** Tie renewal results to the session they started in and drop them if the user signed in again.
+
+**Tests:** renewal finishing after a new login does not replace the new token.
+
+- **FE-11 – An in-flight token renewal can set the previous account's token after a new login** (should-fix, confirmed)
+  - Problem: handleProxy reads username/password at request start and on 401 sets api_token from that account in the response; nothing binds api_token to session_username.
+  - Fails when: A logs out and B logs in while A's request is renewing; B's browser now holds A's token.
+  - Where: `src/routes/api/proxy/+server.ts:120`
+  - Fix direction: Bind the token cookie to the session (e.g. store username with it and verify before setting), or drop the re-login flow (X-03).
+
+#### F3.3 – Subscriptions, load errors, inspector
+
+**Do:** Unsubscribe canvas store subscriptions on destroy; show load failures as errors, not "create your first ..."; clear the JSON inspector on an empty refresh.
+
+**Tests:** subscriptions are released on destroy; a failed load shows an error state; empty refresh clears the inspector.
+
+- **FE-25 – Canvas store subscriptions are never unsubscribed (and one runs before its state is declared)** (should-fix, confirmed)
+  - Problem: Canvas and ToolboxSidebar subscribe to module stores at init and discard the unsubscribers; kgRefreshTrigger's synchronous initial callback reads isRefreshing before its let declaration (TDZ).
+  - Fails when: After navigating to the canvas a few times, each mutation triggers several full KG reloads.
+  - Where: `src/routes/canvas/+page.svelte:104`; `src/routes/canvas/+page.svelte:120`; `src/routes/canvas/+page.svelte:119`
+  - Fix direction: Use $store auto-subscriptions or collect unsubscribers in onDestroy; declare state before subscribing.
+- **FE-26 – Load failures are rendered as empty data ("create your first ...")** (should-fix, partly)
+  - Problem: Connections and other list pages show the empty state when the initial load rejects; canvas loaders clear stores before fetching and only log errors.
+  - Fails when: The backend is down; the canvas and lists look empty with no error.
+  - Where: `src/routes/canvas/+page.svelte:371`; `src/routes/connections/+page.svelte:28`; `src/routes/connections/+page.svelte:27`
+  - Fix direction: Track a load error state, keep previous data until the new fetch succeeds, and show an error banner.
+- **FE-27 – Refreshing an empty graph leaves the old graph in the JSON inspector** (should-fix, confirmed)
+  - Problem: addNodesToStates returns early for no valid nodes without setting backendNodesData; refreshData clears visual stores only.
+  - Fails when: A user deletes the last node; the inspector still shows it.
+  - Where: `src/lib/utils.ts:36`; `src/routes/canvas/+page.svelte:372`
+  - Fix direction: Always set backendNodesData (empty array included).
+
+### Phase F4 – UI correctness
+
+#### F4.1 – Dialogs report backend failures
+
+**Do:** Dataspace test/publish/unpublish read the result bodies; create modals check write results; Create Workspace with an existing name says so and requires a label; connection delete asks for confirmation and handles errors.
+
+**Tests:** healthy:false shows a failure; a failed create keeps the modal open; duplicate workspace name shows an error; delete error shows a message.
+
+- **FE-16 – Dataspace UI reports success while ignoring the result bodies (test healthy:false, publish/unpublish results)** (should-fix, partly)
+  - Problem: Test returns 200 {healthy:false}; publish returns the persisted list even when nothing reached the EDC; unpublish returns {requested, unpublished}; the state classes discard these and toasts count the request.
+  - Fails when: A user unpublishes an asset while the EDC is down; the UI says it was removed but partners still see it.
+  - Where: `src/apis/sindit-backend/dataspace.ts:80`; `src/lib/modals/publish-to-dataspace.svelte:75`; `src/routes/dataspaces/+page.svelte:52`; `src/lib/components/states/dataspace-state.svelte.ts:78`; `src/routes/dataspaces/+page.svelte:49`; `src/lib/components/states/dataspace-state.svelte.ts:97`
+  - Fix direction: Read healthy/published/unpublished from the responses, show partial results, and keep items whose remote operation failed.
+- **FE-31 – Create modals close and report success after the state method swallowed a write failure** (should-fix, confirmed)
+  - Problem: connections.svelte.ts and similar state methods catch, toast and never rethrow; modals then toast success and close.
+  - Fails when: The backend rejects a connection; the user sees both an error and a success toast and the modal closes.
+  - Where: `src/lib/modals/create-new-connection.svelte:134`; `src/lib/modals/create-new-connection.svelte:135`
+  - Fix direction: Rethrow (or return a result) from state methods and close modals only on success.
+- **FE-36 – Create Workspace with an existing name switches to it and announces creation; label can go blank** (should-fix, confirmed)
+  - Problem: createWorkspace sends the name to switchWorkspace without a collision check and discards the returned workspace, then reads the active name.
+  - Fails when: A user "creates" a workspace with an existing (or sanitised-equal) name and lands in the old one, with a blank success message.
+  - Where: `src/routes/workspaces/+page.svelte:90`
+  - Fix direction: Check names against the list first and use the switch response to update state.
+- **FE-37 – Connection delete has no error handling; deletes run without confirmation** (should-fix, partly)
+  - Problem: Connection delete calls the rejecting client without catch or confirm; dataspace delete/unpublish are single-click (those catch errors).
+  - Fails when: A misclick deletes a connection and stops all its properties.
+  - Where: `src/routes/connections/+page.svelte:75`
+  - Fix direction: Add confirmation dialogs and error handling.
+
+#### F4.2 – Reversible URI and node-id conversion
+
+**Do:** Make `lib/utils/uri.ts` conversion reversible for https:, urn: and foreign http URIs; use one id scheme for connections in all loaders.
+
+**Tests:** round-trip for http, https, urn and foreign-prefix URIs; edit panel preselects the current connection.
+
+- **FE-15 – URI to node-id conversion is not reversible: https:/urn: URIs throw and other http URIs are mangled** (should-fix, partly)
+  - Problem: getBackendUri passes http/https/urn through, but getNodeIdFromBackendUri strips "http://" from foreign http URIs and throws ConfigError for https/urn; the throw is unguarded in nodes-state and RightPanel. Scope per verifier: exact failures depend on the configured base URI.
+  - Fails when: An ontology node with an https IRI breaks the canvas reactive update and the edit panel.
+  - Where: `src/lib/utils/uri.ts:37`; `src/lib/components/states/nodes-state.svelte.ts:382`; `src/routes/canvas/RightPanel.svelte:414`; `src/lib/utils/uri.ts:36`
+  - Fix direction: Use the full URI as the canvas id (or a reversible encoding) and remove the lossy conversion.
+- **FE-29 – Connection ids differ by loader, so the edit panel cannot preselect the current connection** (should-fix, confirmed)
+  - Problem: updateConnectionsFromBackend stores full URIs while processNode uses converted ids in the same store.
+  - Fails when: After visiting Connections, editing a property shows no selected connection.
+  - Where: `src/lib/components/states/connections.svelte.ts:89`
+  - Fix direction: Use one id scheme (full URI) everywhere.
+
+#### F4.3 – Labels optional
+
+**Do:** Nodes without a label are kept and shown by URI; connection search handles missing labels.
+
+**Tests:** an unlabelled node is rendered; connection search does not throw.
+
+- **FE-14 – Frontend assumes every node has a label; unlabelled nodes are dropped and connection search throws** (should-fix, confirmed)
+  - Problem: isBackendNode requires typeof label === "string" while the backend omits None fields; the connections page calls label.toLowerCase().
+  - Fails when: An asset created via the API without a label never appears on the canvas; searching connections crashes if one has no label.
+  - Where: `src/lib/utils/validators.ts:86`; `src/lib/utils/validators.ts:285`; `src/lib/utils/validators.ts:74`; `src/routes/connections/+page.svelte:19`
+  - Fix direction: Treat label as optional in validators and UI, falling back to the URI fragment for display.
+
+#### CHECKPOINT BE-B3.10 – Backend paging and refresh status merged
+Backend B3.10 (full pages) and B2.5 (refresh status) are merged into backend develop before F4.4.
+
+#### F4.4 – Paging to the end; refresh status polling
+
+**Do:** `fetchAllPages` stops only on an empty page or a total; connection refresh/test polls the status endpoint from backend B2.5 instead of waiting a fixed delay.
+
+**Needs:** CHECKPOINT BE-B3.10.
+
+**Tests:** a short non-final page does not stop paging; refresh waits for the reported status.
+
+- **X-04 – Frontend pagination stops at the first short page, which the backend returns while more items exist** (should-fix, confirmed)
+  - Problem: fetchAllPages stops when items.length < pageSize and advances skip by the hydrated count, while the backend pages raw URIs and drops unhydratable ones (BE-60).
+  - Fails when: A page of 100 URIs yields 98 nodes; the frontend stops and never loads the rest.
+  - Where: `src/lib/pagination.ts:37`; `src/lib/pagination.ts:33`
+  - Fix direction: Fix BE-60 or have the backend return has_more/next_offset, and in the frontend advance by the requested page size and stop only on an empty page or explicit end.
+- **X-05 – Connection refresh/test is asynchronous but the frontend waits a fixed delay; unknown URIs return 200** (should-fix, confirmed)
+  - Problem: The refresh endpoints only queue BackgroundTasks (single-item routes document 404 but look up the node after returning 200); the connections page and modals sleep 1-1.5 s, reload and report success, ignore /connections/refresh/status and show 409 as a generic failure.
+  - Fails when: A user tests a connection with a wrong host; after 1.5 s the page says it was refreshed while the background task fails.
+  - Where: `src/sindit/api/connection_endpoints.py:141`; `src/sindit/api/connection_endpoints.py:182`; `src/routes/connections/+page.svelte:37`; `src/routes/connections/+page.svelte:83`; `src/routes/connections/+page.svelte:41`
+  - Fix direction: Validate the target synchronously (404), return a job/status the frontend polls until done, and show 409 as "refresh already running".
+
+#### F4.5 – Vault page
+
+**Do:** Keep whitespace in secret values; confirm before overwriting an existing path; re-mask after saving; ignore an older list refresh.
+
+**Tests:** value with leading space is saved unchanged; existing path asks for confirmation; next secret is masked; stale list response is dropped.
+
+- **FE-32 – Vault UI trims leading/trailing whitespace from secret values** (should-fix, confirmed)
+  - Problem: handleStore calls storeSecret(newPath.trim(), newValue.trim()).
+  - Fails when: A secret ending in a space is stored without it and authentication fails.
+  - Where: `src/routes/vault/+page.svelte:46`; `src/routes/vault/+page.svelte:42`
+  - Fix direction: Trim the path only, never the value.
+- **FE-33 – Vault "Add Secret" silently overwrites an existing path** (should-fix, partly)
+  - Problem: The add form submits without checking existing paths and shows the same success toast for replacement. HashiCorp KV v2 keeps versions.
+  - Fails when: A user adds a secret with an existing path; the previous value is gone.
+  - Where: `src/routes/vault/+page.svelte:42`
+  - Fix direction: Warn and require confirmation when the path exists.
+- **FE-49 – Vault leaves the next secret unmasked after saving a revealed one** (nit, confirmed)
+  - Problem: handleStore success does not reset showValue.
+  - Fails when: The next secret is typed in clear text.
+  - Where: `src/routes/vault/+page.svelte:49`
+  - Fix direction: Reset showValue on success and on open.
+- **FE-50 – An earlier vault list refresh can overwrite the post-save list** (nit, confirmed)
+  - Problem: loadPaths assigns every response unconditionally.
+  - Fails when: A newly stored path briefly disappears from the list.
+  - Where: `src/routes/vault/+page.svelte:24`
+  - Fix direction: Ignore stale responses (generation counter).
+
+#### F4.6 – Dataspace dialogs
+
+**Do:** Callback key path required on update; publish dialog offers no Connection nodes; filtered select-all only touches visible items; Sync labelled as push; read the create response shape the backend returns.
+
+**Tests:** update without callback key is blocked; Connection nodes are not offered; select-all keeps hidden selections; create shows the new dataspace.
+
+- **FE-34 – Update Dataspace lets users clear the callback key path that create requires** (should-fix, confirmed)
+  - Problem: Update offers a blank choice for the callback key path and does not validate it; the backend rebuilds the connector without a key.
+  - Fails when: A user edits the endpoint and leaves the key blank; partners can no longer pull data.
+  - Where: `src/lib/modals/update-dataspace.svelte:63`
+  - Fix direction: Apply the create validation in update and remove the blank option.
+- **FE-35 – Publish dialog offers every node, including Connection nodes, for publication** (should-fix, confirmed)
+  - Problem: The picker excludes only already published URIs; bulk selection selects all visible results.
+  - Fails when: A user selects all and publishes; connection nodes are offered on the dataspace.
+  - Where: `src/lib/modals/publish-to-dataspace.svelte:118`
+  - Fix direction: Restrict publishable classes (assets/properties), ideally enforced by the backend publish endpoint too.
+- **FE-40 – Filtered bulk selection in the publish dialog clears unrelated selections and mislabels the action** (should-fix, confirmed)
+  - Problem: The toggle compares selected.size with filtered.length and replaces the whole set.
+  - Fails when: A user selects nodes, filters, clicks Select all; earlier selections vanish.
+  - Where: `src/lib/modals/publish-to-dataspace.svelte:66`
+  - Fix direction: Compute membership for the filtered items and add/remove only those.
+- **FE-51 – Dataspace Sync is labelled as a pull but pushes local changes** (nit, confirmed)
+  - Problem: The button title says pull/sync data assets from the dataspace; the backend reconciles local publications to the EDC (including deletions).
+  - Fails when: Users expect an import and trigger remote deletions instead.
+  - Where: `src/routes/dataspaces/+page.svelte:330`
+  - Fix direction: Rename the action and describe what it does.
+- **FE-52 – Create-dataspace response shape differs from what the UI reads** (nit, confirmed)
+  - Problem: POST /dataspace/management returns {"result": ...} but the state reads it as a DataspaceManagement.
+  - Fails when: Server-side defaults (e.g. health) are not shown after create.
+  - Where: `src/apis/sindit-backend/dataspace.ts:25`
+  - Fix direction: Return the saved node (or reload the list) and type the response.
+
+#### F4.7 – Forms, combobox and pins
+
+**Do:** UriCombobox shows its initial value; pins compare against undefined and are restored; hidden connection fields are neither validated nor sent; erased optional JSON clears its error; stale unit suggestions are dropped; remove the dead NOT_AUTHENTICATED checks.
+
+**Tests:** saved unit shows on open; pinned node restored after reload; switching connection type drops hidden fields; erasing JSON re-enables save.
+
+- **FE-28 – UriCombobox does not display a value it was mounted with** (should-fix, confirmed)
+  - Problem: query starts empty and prevValue = value, so the first beforeUpdate sees no change and never fills the query.
+  - Fails when: A user opens Edit on a property with a unit; the unit field is empty.
+  - Where: `src/lib/components/uri-combobox.svelte:30`
+  - Fix direction: Initialise query from value on mount.
+- **FE-30 – Pin/unpin compares fx/fy to null while D3 leaves them undefined; saved pins are never restored** (should-fix, partly)
+  - Problem: Fresh layout objects omit fx/fy, so the first double-click takes the unpin branch and bypasses bounds; stored pins are not reapplied.
+  - Fails when: A user double-clicks to pin a node; it stays free.
+  - Where: `src/routes/canvas/+page.svelte:1263`
+  - Fix direction: Test with == null and restore saved positions on load.
+- **FE-38 – Hidden connection fields are still validated and submitted after switching type** (should-fix, confirmed)
+  - Problem: Token path/configuration fields are hidden by type, but validation, submit gate and payload include them.
+  - Fails when: A user switches from InfluxDB to MQTT; the hidden token path is still sent.
+  - Where: `src/lib/modals/create-new-connection.svelte:316`
+  - Fix direction: Scope validation and payload to the fields of the selected type.
+- **FE-39 – Optional configuration field stays invalid after its text is erased** (should-fix, confirmed)
+  - Problem: validateConfigJson returns true early for blank input without resetting configJsonError.
+  - Fails when: A user types invalid JSON, then clears it; Save stays disabled.
+  - Where: `src/lib/modals/create-new-connection.svelte:91`
+  - Fix direction: Reset the error on blank input.
+- **FE-46 – Async unit suggestions can show stale results and reopen the list after selection** (nit, confirmed)
+  - Problem: uri-combobox assigns resolved suggestions and opens the list without checking the current query or selection.
+  - Fails when: A slow search for "deg" reopens the list after the user picked a unit.
+  - Where: `src/lib/components/uri-combobox.svelte:77`; `src/lib/components/uri-combobox.svelte:83`; `src/lib/components/uri-combobox.svelte:74`
+  - Fix direction: Track a request generation and ignore stale responses; close on selection.
+- **FE-47 – "NOT_AUTHENTICATED" checks never match the AuthError thrown on 401** (nit, confirmed)
+  - Problem: authenticatedFetch throws AuthError with a human-readable message; callers compare err.message to NOT_AUTHENTICATED.
+  - Fails when: A 401 on the vault page shows a generic failure toast.
+  - Where: `src/routes/vault/+page.svelte:30`; `src/lib/api-client.ts:32`
+  - Fix direction: Check instanceof AuthError (or a code property).
+
+### Phase F5 – Hygiene
+
+#### F5.1 – svelte-check errors
+
+**Do:** Fix the 88 svelte-check errors (split by folder if past the size rule).
+
+**Tests:** `npm run check` reports 0 errors.
+
+#### F5.2 – Lint and formatting
+
+**Do:** Fix the 251 eslint errors; run Prettier as its own commit (formatting only).
+
+**Tests:** `npm run lint` passes.
+
+#### F5.3 – Tests without a local .env
+
+**Do:** The two utils tests get their environment from the test setup instead of a local `.env`.
+
+**Tests:** `npm test` passes on a fresh clone.
+
+#### CHECKPOINT DEC-15 – Dependency upgrades
+Answer decision 15; then add the upgrade item for the npm audit results (2 critical, 20 high in production dependencies, incl. nodemailer and svelte) to this list.
+
+#### CHECKPOINT DECISIONS – Remaining decisions
+Decisions 12–14 (X-06, X-03, FE-44) gate the remaining frontend issues. Answer them; their items are added then.
+
+## Cross-repository order
+
+| First | Then | Why |
+|---|---|---|
+| frontend F1.3 deployed | backend B1.3 | otherwise the unit search breaks |
+| backend B3.6 | frontend F2.3 | the frontend needs the 409 response |
+| backend B3.7a and frontend F2.2 | – | database properties work only with both |
+| backend B3.10, B2.5 | frontend F4.4 | paging and refresh status |
+| backend B2.1 | X-06 (decision 12) | per-session workspace builds on it |
+
+## Results
+
+One line per merged step: step, what was built, deviations, merge request.
