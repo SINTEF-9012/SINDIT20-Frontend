@@ -14,7 +14,10 @@ export const CONTACT_MAX_BODY_BYTES = 64 * 1024;
 /** Messages a client may send per window (counted per server process, see README). */
 export const CONTACT_RATE_LIMIT = 5;
 export const CONTACT_RATE_WINDOW_MS = 10 * 60 * 1000;
-/** Clients tracked at most; the oldest entries are dropped beyond this. */
+/**
+ * Clients tracked at most; the oldest entries are dropped beyond this. Expired entries are
+ * dropped on every request.
+ */
 export const CONTACT_RATE_MAX_CLIENTS = 10_000;
 
 export type ContactFields = {
@@ -27,30 +30,36 @@ export type ContactFields = {
 export type Validation = { ok: true; fields: ContactFields } | { ok: false; error: string };
 
 /**
- * Reads the request body as text, giving up as soon as it exceeds `maxBytes`.
- * Returns null when the body is too large.
+ * Reads the request body as text, keeping at most `maxBytes`. Returns null when the body is
+ * larger. A larger body is read to its end and dropped rather than cancelled: on adapter-node,
+ * cancelling the stream destroys the connection, and the 413 would never reach the client.
+ * How much is read at most is bounded by the adapter's own `BODY_SIZE_LIMIT` (512 KiB by
+ * default), past which the adapter ends the stream with an error.
  */
 export async function readBodyWithLimit(
 	request: Request,
 	maxBytes: number
 ): Promise<string | null> {
-	const declared = Number(request.headers.get('content-length'));
-	if (Number.isFinite(declared) && declared > maxBytes) return null;
 	if (!request.body) return '';
 
+	const declared = Number(request.headers.get('content-length'));
+	let tooLarge = Number.isFinite(declared) && declared > maxBytes;
 	const reader = request.body.getReader();
 	const chunks: Uint8Array[] = [];
 	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > maxBytes) {
-			await reader.cancel().catch(() => {});
-			return null;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > maxBytes) tooLarge = true;
+			if (!tooLarge) chunks.push(value);
 		}
-		chunks.push(value);
+	} catch {
+		// The adapter's body size limit, or the client went away.
+		return null;
 	}
+	if (tooLarge) return null;
 	const bytes = new Uint8Array(total);
 	let offset = 0;
 	for (const chunk of chunks) {
@@ -65,9 +74,15 @@ export async function readBodyWithLimit(
 // eslint-disable-next-line no-control-regex
 const HEADER_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
-// A plain address: one @, no spaces, quotes, brackets, commas or semicolons, a dot in the
-// domain (control characters are rejected separately with HEADER_UNSAFE).
-const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]+$/;
+// A plain address: a local part without spaces, quotes, brackets, commas, semicolons or
+// colons, one @, and a domain of at least two dot-separated labels of letters, digits and
+// inner hyphens (control characters are rejected separately with HEADER_UNSAFE).
+const EMAIL =
+	/^[^\s@<>()[\]\\,;:"]+@(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$/u;
+
+// An unpaired UTF-16 surrogate: JSON can carry one, but it is not text (and
+// encodeURIComponent throws on it).
+const LONE_SURROGATE = /\p{Cs}/u;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -80,6 +95,11 @@ export function validateContact(body: unknown): Validation {
 
 	if (typeof name !== 'string' || typeof message !== 'string' || !name.trim() || !message.trim()) {
 		return { ok: false, error: 'Name and message are required.' };
+	}
+	for (const value of [name, message, email, type]) {
+		if (typeof value === 'string' && LONE_SURROGATE.test(value)) {
+			return { ok: false, error: 'Invalid characters in the message.' };
+		}
 	}
 	if (name.length > CONTACT_FIELD_LIMITS.name) {
 		return { ok: false, error: `Name must be at most ${CONTACT_FIELD_LIMITS.name} characters.` };
@@ -103,8 +123,9 @@ export function validateContact(body: unknown): Validation {
 				error: `Email must be at most ${CONTACT_FIELD_LIMITS.email} characters.`
 			};
 		}
+		// Control characters are checked before trimming, which would remove line breaks.
 		address = email.trim();
-		if (HEADER_UNSAFE.test(address) || !EMAIL.test(address)) {
+		if (HEADER_UNSAFE.test(email) || !EMAIL.test(address)) {
 			return { ok: false, error: 'Invalid email address.' };
 		}
 	}
@@ -178,14 +199,14 @@ export class RateLimiter {
 	 * until the client may try again.
 	 */
 	take(key: string, now = Date.now()): number {
+		this.dropExpired(now);
 		const entry = this.entries.get(key);
-		if (entry && entry.resetAt > now) {
+		if (entry) {
 			if (entry.count >= this.limit) return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
 			entry.count += 1;
 			return 0;
 		}
-		if (entry) this.entries.delete(key);
-		this.makeRoom(now);
+		this.makeRoom();
 		this.entries.set(key, { count: 1, resetAt: now + this.windowMs });
 		return 0;
 	}
@@ -198,12 +219,17 @@ export class RateLimiter {
 		return this.entries.size;
 	}
 
-	private makeRoom(now: number): void {
-		if (this.entries.size < this.maxClients) return;
+	// Entries are inserted when their window starts, and every window has the same length, so
+	// the Map's insertion order is also the order in which they expire: drop from the front.
+	private dropExpired(now: number): void {
 		for (const [key, entry] of this.entries) {
-			if (entry.resetAt <= now) this.entries.delete(key);
+			if (entry.resetAt > now) break;
+			this.entries.delete(key);
 		}
-		// Still full: drop the oldest windows (Map keeps insertion order).
+	}
+
+	// Full of unexpired windows: drop the oldest ones.
+	private makeRoom(): void {
 		for (const key of this.entries.keys()) {
 			if (this.entries.size < this.maxClients) break;
 			this.entries.delete(key);

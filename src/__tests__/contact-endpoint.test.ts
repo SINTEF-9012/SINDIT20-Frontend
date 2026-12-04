@@ -1,4 +1,8 @@
+// @vitest-environment node
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { getRequest, setResponse } from '@sveltejs/kit/node';
 import { POST } from '../routes/api/contact/+server';
 import {
 	CONTACT_MAX_BODY_BYTES,
@@ -138,12 +142,41 @@ describe('POST /api/contact: HTML body (FE-43)', () => {
 			'a@b',
 			'"x"@example.test',
 			'a@example.test>, <b@example.test',
-			'javascript:alert(1)@example.test'
+			'javascript:alert(1)@example.test',
+			'a@example..test',
+			'a@.example.test',
+			'a@example.test.',
+			'a@ex/ample.test',
+			'a@-example.test',
+			'a@example-.test'
 		]) {
 			const res = await post({ ...valid, email });
 			expect(res.status, email).toBe(400);
 		}
 		expect(sendMail).not.toHaveBeenCalled();
+	});
+
+	it('accepts addresses with punctuation in the local part and non-ASCII domains', async () => {
+		for (const email of [
+			"o'hara+tag@sub.example.test",
+			'ada@bücher.example',
+			'a@xn--bcher-kva.example'
+		]) {
+			expect((await post({ ...valid, email })).status, email).toBe(200);
+		}
+	});
+
+	it('rejects an unpaired surrogate with 400 without using a rate-limit slot', async () => {
+		const client = '203.0.113.20';
+		for (const field of ['email', 'name', 'message']) {
+			const value = field === 'email' ? 'a\\ud800b@example.test' : 'Ada \\udc00';
+			const raw = `{"name":"Ada","message":"Hi","email":"ada@example.test","${field}":"${value}"}`;
+			expect((await post(null, { raw, client })).status, field).toBe(400);
+		}
+		expect(sendMail).not.toHaveBeenCalled();
+		for (let i = 0; i < CONTACT_RATE_LIMIT; i++) {
+			expect((await post(valid, { client })).status).toBe(200);
+		}
 	});
 
 	it('accepts a message without an email address', async () => {
@@ -189,7 +222,12 @@ describe('POST /api/contact: sizes and header fields (FE-42)', () => {
 		for (const name of ['Ada\r\nBcc: victim@example.test', 'Ada\nX', 'Ada\u2028X', 'Ada\u0000']) {
 			expect((await post({ ...valid, name })).status, JSON.stringify(name)).toBe(400);
 		}
-		for (const email of ['ada@example.test\r\nBcc: victim@example.test', 'ada@exa\nmple.test']) {
+		for (const email of [
+			'ada@example.test\r\nBcc: victim@example.test',
+			'ada@exa\nmple.test',
+			'ada@example.test\n',
+			'\r\nada@example.test'
+		]) {
 			expect((await post({ ...valid, email })).status, JSON.stringify(email)).toBe(400);
 		}
 		expect(sendMail).not.toHaveBeenCalled();
@@ -241,6 +279,17 @@ describe('RateLimiter', () => {
 		expect(limiter.take('a', CONTACT_RATE_WINDOW_MS)).toBe(0);
 	});
 
+	it('drops expired entries on any later request, not only the same client', () => {
+		const limiter = new RateLimiter(1, 1000, 100);
+		limiter.take('a', 0);
+		limiter.take('b', 500);
+		expect(limiter.size).toBe(2);
+		limiter.take('c', 1200); // 'a' expired
+		expect(limiter.size).toBe(2);
+		limiter.take('d', 1600); // 'b' expired
+		expect(limiter.size).toBe(2);
+	});
+
 	it('keeps at most maxClients entries, dropping expired and then the oldest ones', () => {
 		const limiter = new RateLimiter(1, 1000, 3);
 		limiter.take('a', 0);
@@ -252,5 +301,79 @@ describe('RateLimiter', () => {
 		limiter.take('e', 1300); // none expired: oldest ('b') dropped
 		expect(limiter.size).toBe(3);
 		expect(limiter.take('b', 1400)).toBe(0);
+	});
+});
+
+// Through adapter-node's request conversion: an over-limit body that arrives in chunks while
+// the client is still sending must still get its 413 (cancelling the body stream would
+// destroy the connection first).
+describe('POST /api/contact over a real HTTP connection', () => {
+	async function withServer(run: (port: number) => Promise<void>) {
+		const server = http.createServer(async (req, res) => {
+			const request = await getRequest({
+				request: req,
+				base: 'http://localhost',
+				bodySizeLimit: 512 * 1024
+			});
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const response = await POST({ request, getClientAddress: () => '192.0.2.1' } as any);
+			await setResponse(res, response);
+		});
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+		try {
+			await run((server.address() as AddressInfo).port);
+		} finally {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	}
+
+	function chunkedPost(port: number, chunks: string[]) {
+		return new Promise<{ status: number; body: string }>((resolve, reject) => {
+			const req = http.request(
+				{
+					host: '127.0.0.1',
+					port,
+					path: '/api/contact',
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' }
+				},
+				(res) => {
+					let body = '';
+					res.setEncoding('utf8');
+					res.on('data', (c) => (body += c));
+					res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+				}
+			);
+			req.on('error', reject);
+			(async () => {
+				for (const chunk of chunks) {
+					req.write(chunk);
+					await new Promise((r) => setTimeout(r, 5));
+				}
+				req.end();
+			})();
+		});
+	}
+
+	it('answers 413 to a chunked body over the limit', async () => {
+		const message = 'x'.repeat(CONTACT_MAX_BODY_BYTES + 16 * 1024);
+		const json = JSON.stringify({ ...valid, message });
+		const chunks = json.match(/[\s\S]{1,8192}/g) ?? [];
+		await withServer(async (port) => {
+			const res = await chunkedPost(port, chunks);
+			expect(res.status).toBe(413);
+			expect(JSON.parse(res.body).error).toBeTruthy();
+		});
+		expect(sendMail).not.toHaveBeenCalled();
+	});
+
+	it('sends a chunked body within the limit', async () => {
+		const json = JSON.stringify(valid);
+		await withServer(async (port) => {
+			const res = await chunkedPost(port, [json.slice(0, 10), json.slice(10)]);
+			expect(res.status).toBe(200);
+		});
+		expect(sendMail).toHaveBeenCalledTimes(1);
 	});
 });
