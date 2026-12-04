@@ -1,6 +1,7 @@
 import { describe, it, vi, expect, afterEach } from 'vitest';
 import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 import { GET } from '../routes/api/proxy/+server';
+import { AuthError } from '$lib/errors';
 
 // FE-13: the metamodel client goes through the server-side proxy like the other
 // clients (the backend URL may only be reachable from the frontend server, and the
@@ -86,6 +87,19 @@ describe('metamodel client (FE-13)', () => {
 		await expect(searchUnits('kelvin')).rejects.toThrow(/Error performing GET request/);
 		await expect(getAllUnits()).rejects.toThrow(/Error performing GET request/);
 		await expect(getAllDataTypes()).rejects.toThrow(/Error performing GET request/);
+	});
+
+	it.each([
+		['searchUnits', () => searchUnits('kelvin')],
+		['getAllUnits', getAllUnits],
+		['getAllDataTypes', getAllDataTypes]
+	])('%s hands a proxy 401 to the shared sign-out handling', async (_, call) => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue(jsonResponse({ error: 'Not authenticated' }, 401))
+		);
+
+		await expect(call()).rejects.toBeInstanceOf(AuthError);
 	});
 });
 
