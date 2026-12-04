@@ -31,6 +31,9 @@ export class AuthState {
 	loading = writable<boolean>(false);
 	error = writable<string | null>(null);
 	private toastState: ReturnType<typeof getToastState>;
+	// Counts successful sign-ins and sign-outs, so a session check that started before
+	// one of them does not change the state afterwards.
+	private sessionChanges = 0;
 
 	constructor() {
 		this.toastState = getToastState();
@@ -82,6 +85,8 @@ export class AuthState {
 			// Accept only the proxy's acknowledgement, not any 2xx page
 			const data = await res.json().catch(() => null);
 			if (data?.success !== true) throw new Error('Sign-in failed');
+			// A new session exists from here on (a failed attempt changes nothing)
+			this.sessionChanges++;
 			// The proxy keeps the token in an HTTP-only cookie; the page stores only the profile.
 			const user: AuthUser = { username };
 			// Fetch full user profile; ignore failures (fields are optional)
@@ -108,27 +113,36 @@ export class AuthState {
 	}
 
 	async validateSession() {
+		const startedAt = this.sessionChanges;
+		let status: number | null = null;
 		try {
-			// Call a lightweight endpoint to verify the token is still valid
+			// Call a lightweight endpoint to verify the session is still valid
 			const res = await fetch('/api/proxy?endpoint=ws/get', {
 				method: 'GET'
 			});
-			if (res.ok) {
-				this.isAuthenticated.set(true);
-			} else {
-				throw new Error('Session invalid');
-			}
+			status = res.status;
 		} catch {
-			// Token invalid, clear state
+			// No answer (network error): the session could not be checked
+		}
+		// Signed in or out while the check was running: its answer is out of date
+		if (this.sessionChanges !== startedAt) return;
+		if (status === 401) {
+			// The proxy or the backend rejected the session: clear state
 			this.user.set(null);
 			this.isAuthenticated.set(false);
 			if (browser) {
 				localStorage.removeItem(STORAGE_KEY);
 			}
+			return;
 		}
+		// Valid, or not checkable right now (backend or token service down, 5xx,
+		// timeout): keep the session. Only a 401 signs out (FE-10); a later API call
+		// that gets one signs out through authenticatedFetch.
+		this.isAuthenticated.set(true);
 	}
 
 	async signOut() {
+		this.sessionChanges++;
 		this.user.set(null);
 		this.isAuthenticated.set(false);
 		if (browser) {
