@@ -28,6 +28,15 @@ PUBLIC_SINDIT_BACKEND_API_BASE_URI=http://
 
 Where `192.168.1.222` is the IP address of the machine running the backend. If the backend runs on the same machine as the frontend, that's fine. If the backend runs in a Docker container, you must specificy the IP address of the host. **You cannot use `0.0.0.0` or `127.0.0.1`!**
 
+### Contact form
+
+The contact form on the About page (`POST /api/contact`) sends mail through Gmail SMTP. It needs three server-side variables (see `.env.example`):
+
+- `GMAIL_USER` and `GMAIL_APP_PASSWORD`: the sending account.
+- `CONTACT_RECIPIENTS`: comma-separated addresses that receive the messages. There is no built-in recipient: while this or the account is not set, the endpoint answers `503` and sends nothing.
+
+Limits (constants in `src/lib/contact-form.ts` and `src/lib/server/contact.ts`): name 100, email 254 and message 5000 characters (`400` above that), request body 64 KiB (`413`), and 5 messages per client address per 10 minutes (`429` with `Retry-After`). The rate limit is kept in memory: each server process counts on its own and a restart resets it. The client address is what SvelteKit's `getClientAddress()` reports. Behind a reverse proxy, set adapter-node's `ADDRESS_HEADER` (for example `X-Forwarded-For`, with `XFF_DEPTH` equal to the number of trusted proxies in front of the frontend), or every client shares the proxy's address and one limit. Only do so when the frontend is reachable through those proxies alone and the outermost one sets or cleans the forwarded-address header; otherwise a caller can choose the address it is counted under.
+
 ## Developing
 
 Install dependencies with `npm install`, and start a development server:

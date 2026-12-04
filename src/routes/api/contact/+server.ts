@@ -1,25 +1,61 @@
 import { json } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
 import { env } from '$env/dynamic/private';
 import nodemailer from 'nodemailer';
 import { lookup } from 'node:dns';
+import {
+	CONTACT_MAX_BODY_BYTES,
+	buildContactMail,
+	contactRateLimiter,
+	parseRecipients,
+	readBodyWithLimit,
+	validateContact
+} from '$lib/server/contact';
 
-export async function POST({ request }) {
-	const { name, email, type, message } = await request.json();
+const NOT_AVAILABLE = 'The contact form is not available at the moment.';
 
-	if (!name || !message) {
-		return json({ error: 'Name and message are required.' }, { status: 400 });
+export const POST: RequestHandler = async ({ request, getClientAddress }) => {
+	// The recipients come only from configuration; without them the form is off.
+	const recipients = parseRecipients(env.CONTACT_RECIPIENTS);
+	if (recipients.length === 0) {
+		console.error('Contact form disabled: CONTACT_RECIPIENTS is not set');
+		return json({ error: NOT_AVAILABLE }, { status: 503 });
 	}
 
 	const gmailUser = env.GMAIL_USER;
 	const gmailAppPass = env.GMAIL_APP_PASSWORD;
-
 	if (!gmailUser || !gmailAppPass) {
-		console.error('Missing GMAIL_USER or GMAIL_APP_PASSWORD environment variables');
-		return json({ error: 'Email service not configured.' }, { status: 500 });
+		console.error('Contact form disabled: GMAIL_USER or GMAIL_APP_PASSWORD is not set');
+		return json({ error: NOT_AVAILABLE }, { status: 503 });
 	}
 
-	const recipients = (env.CONTACT_RECIPIENTS || 'an.lam@sintef.no').split(',').map((r) => r.trim());
-	const replyTo = email ? `${name} <${email}>` : undefined;
+	const raw = await readBodyWithLimit(request, CONTACT_MAX_BODY_BYTES);
+	if (raw === null) {
+		return json({ error: 'The message is too large.' }, { status: 413 });
+	}
+
+	let body: unknown;
+	try {
+		body = JSON.parse(raw);
+	} catch {
+		return json({ error: 'Invalid request.' }, { status: 400 });
+	}
+
+	const result = validateContact(body);
+	if (!result.ok) {
+		return json({ error: result.error }, { status: 400 });
+	}
+
+	const retryAfter = contactRateLimiter.take(getClientAddress());
+	if (retryAfter > 0) {
+		return json(
+			{ error: 'Too many messages. Please try again later.' },
+			{ status: 429, headers: { 'Retry-After': String(retryAfter) } }
+		);
+	}
+
+	const { name, email } = result.fields;
+	const { subject, text, html } = buildContactMail(result.fields);
 
 	const transporter = nodemailer.createTransport({
 		host: 'smtp.gmail.com',
@@ -36,16 +72,12 @@ export async function POST({ request }) {
 
 	try {
 		await transporter.sendMail({
-			from: `"SINDIT Contact" <${gmailUser}>`,
+			from: { name: 'SINDIT Contact', address: gmailUser },
 			to: recipients,
-			...(replyTo ? { replyTo } : {}),
-			subject: `[SINDIT] [${type || 'General Inquiry'}] Message from ${name}`,
-			text: `Type: ${type || 'General Inquiry'}\nName: ${name}\nEmail: ${email || '(not provided)'}\n\nMessage:\n${message}`,
-			html: `<p><strong>Type:</strong> ${type || 'General Inquiry'}</p>
-<p><strong>Name:</strong> ${name}</p>
-<p><strong>Email:</strong> ${email ? `<a href="mailto:${email}">${email}</a>` : '(not provided)'}</p>
-<hr/>
-<p>${message.replace(/\n/g, '<br/>')}</p>`
+			...(email ? { replyTo: { name, address: email } } : {}),
+			subject,
+			text,
+			html
 		});
 	} catch (err) {
 		console.error('Failed to send email:', err);
@@ -53,4 +85,4 @@ export async function POST({ request }) {
 	}
 
 	return json({ success: true });
-}
+};

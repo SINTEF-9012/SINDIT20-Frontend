@@ -3,6 +3,11 @@
 	import { env } from '$env/dynamic/public';
 	import { isBackendRunning } from '$lib/stores';
 	import { getBackendVersion } from '$apis/sindit-backend/connection';
+	import {
+		CONTACT_FIELD_LIMITS,
+		CONTACT_MESSAGE_TYPES,
+		DEFAULT_CONTACT_MESSAGE_TYPE
+	} from '$lib/contact-form';
 
 	const backendUrl = env.PUBLIC_SINDIT_BACKEND_API;
 
@@ -15,18 +20,12 @@
 	// Contact form state
 	let contactName = '';
 	let contactEmail = '';
-	let contactType = 'General Inquiry';
+	let contactType: string = DEFAULT_CONTACT_MESSAGE_TYPE;
 	let contactMessage = '';
 	let formStatus: 'idle' | 'sending' | 'success' | 'error' = 'idle';
 	let formError = '';
 
-	const messageTypes = [
-		{ value: 'General Inquiry', label: 'General Inquiry' },
-		{ value: 'Bug Report', label: 'Bug Report' },
-		{ value: 'Feature Request', label: 'Feature Request' },
-		{ value: 'Question', label: 'Question' },
-		{ value: 'Other', label: 'Other' }
-	];
+	const messageTypes = CONTACT_MESSAGE_TYPES.map((t) => ({ value: t, label: t }));
 
 	async function submitContact() {
 		if (!contactName.trim() || !contactMessage.trim()) return;
@@ -42,7 +41,7 @@
 				formStatus = 'success';
 				contactName = '';
 				contactEmail = '';
-				contactType = 'General Inquiry';
+				contactType = DEFAULT_CONTACT_MESSAGE_TYPE;
 				contactMessage = '';
 			} else {
 				const data = await res.json().catch(() => ({}));
@@ -175,6 +174,7 @@
 								id="contact-name"
 								type="text"
 								bind:value={contactName}
+								maxlength={CONTACT_FIELD_LIMITS.name}
 								required
 								placeholder="Your name"
 								class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 transition-colors"
@@ -186,6 +186,7 @@
 								id="contact-email"
 								type="email"
 								bind:value={contactEmail}
+								maxlength={CONTACT_FIELD_LIMITS.email}
 								placeholder="your@email.com"
 								class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 transition-colors"
 							/>
@@ -212,6 +213,7 @@
 						<textarea
 							id="contact-message"
 							bind:value={contactMessage}
+							maxlength={CONTACT_FIELD_LIMITS.message}
 							required
 							rows="5"
 							placeholder="Describe your issue or question..."
