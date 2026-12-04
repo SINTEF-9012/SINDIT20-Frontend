@@ -525,3 +525,5 @@ Decisions 12–14 (X-06, X-03, FE-44) gate the remaining frontend issues. Answer
 ## Results
 
 One line per merged step: step, what was built, deviations, merge request.
+
+- **F1.1** (FE-01): canvas node and link tooltips are built from DOM nodes in `src/lib/utils/canvas-tooltip.ts`, every value set as text; same rows, order and styling as before. An ESLint rule rejects `.html()` calls with an argument. Deviation: the regression tests test the tooltip builder and the page source rather than rendering the whole canvas page. !7
