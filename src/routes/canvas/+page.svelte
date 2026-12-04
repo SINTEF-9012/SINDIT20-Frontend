@@ -20,6 +20,12 @@ import { getNodeIdFromBackendUri, addNodesToStates } from '$lib/utils';
 import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
+	import {
+		createRedrawScheduler,
+		graphSnapshot,
+		keepDrawnPositions,
+		type RedrawKind
+	} from '$lib/utils/canvas-redraw';
 	import * as d3 from 'd3';
 
 	// Define types for D3 visualization
@@ -74,6 +80,18 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	// Make implicit links reactive to visualizable nodes changes and relationships
 	$: implicitLinks = $visualizableNodes.length > 0 ? nodesState.generateImplicitLinks($relationships) : [];
 	$: allLinks = [...$explicitLinks, ...implicitLinks];
+
+	// Redraw the D3 graph when its nodes or links change (compared by id and data, not count),
+	// including when it becomes empty; not while a load or refresh is still filling the stores.
+	let redrawForDataChange: (kind: Exclude<RedrawKind, 'none'>) => void = () => {};
+	const redrawScheduler = createRedrawScheduler({
+		delayMs: 100,
+		redraw: (kind) => redrawForDataChange(kind)
+	});
+	$: redrawScheduler.update(
+		graphSnapshot($visualizableNodes, allLinks),
+		isRefreshing || isLoadingCanvasData
+	);
 
 	let isCreateNodeMode: boolean;
 	let isCreateLinkMode: boolean;
@@ -841,9 +859,10 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			.alphaMin(0.001) // Lower minimum alpha for better stabilization
 			.alphaTarget(0) // No target energy - allow simulation to come to rest
 			.stop(); // Start paused - we'll start it manually			// Function to update the graph based on changes to nodes and links
-		function updateGraph() {
+		function updateGraph(keepPositions = false) {
 			// First ensure all nodes have valid positions
 			nodesState.ensureNodePositions();
+			const previousNodes = nodes;
 
 			// Remove all existing nodes and links
 			g.selectAll('.link').remove();
@@ -878,6 +897,9 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 					originalNode: node
 				};
 			});
+			// A redraw for a data change keeps the nodes already on screen where they are (and pinned)
+			if (keepPositions) keepDrawnPositions(nodes, previousNodes);
+			redrawScheduler.markDrawn(graphSnapshot($visualizableNodes, allLinks));
 
 			// Compute curvature so parallel links between the same two nodes don't overlap
 			const pairCount = new Map<string, number>();
@@ -1915,76 +1937,27 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			}, 500);
 		}
 
-		// Set up reactive update when nodes or links change with debounce
-		let updateTimer: ReturnType<typeof setTimeout> | null = null;
-		let lastNodeCount = 0;
-		let lastLinkCount = 0;
-		let nodeUpdateNeeded = true; // Start with true to ensure initial visualization
+		// Redraw when the nodes or links change (see redrawScheduler); positions, pins and,
+		// unless the set of nodes changed, the zoom stay as they are
+		redrawForDataChange = (kind) => {
+			isStable = false; // Reset stability to ensure proper layout
+			stableFrameCount = 0;
+			positionStabilityCount = 0;
+			lastPositions.clear(); // Reset position tracking
 
-		unsubscribeNodes = visualizableNodes.subscribe((nodes) => {
-			// Force update if we have nodes but none were visualized yet
-			if (nodes.length > 0) {
-				// Always update when node count changes or when first visualizing
-				if (nodes.length !== lastNodeCount || nodeUpdateNeeded) {
-					lastNodeCount = nodes.length;
-					nodeUpdateNeeded = false;
+			updateGraph(true);
+			simulation.alpha(kind === 'nodes' ? 0.6 : 0.3).restart();
 
-					// Clear any pending updates
-					if (updateTimer) clearTimeout(updateTimer);
-
-					// Debounce updates to prevent multiple rapid re-renders
-					updateTimer = setTimeout(() => {
-						isStable = false; // Reset stability to ensure proper layout
-						stableFrameCount = 0;
-						positionStabilityCount = 0;
-						lastPositions.clear(); // Reset position tracking
-
-						updateGraph();
-						// Start the simulation explicitly
-						simulation.alpha(0.6).restart();
-
-						// Wait for graph to update before fitting to view
-						setTimeout(() => {
-							fitGraphToView();
-						}, 300);
-
-						updateTimer = null;
-					}, 100);
-				}
-			}
-		});
-
-		unsubscribeLinks = explicitLinks.subscribe((links) => {
-			// Only update if link count changed
-			if (links.length !== lastLinkCount) {
-				lastLinkCount = links.length;
-
-				// Clear any pending updates
-				if (updateTimer) clearTimeout(updateTimer);
-
-				// Debounce updates to prevent multiple rapid re-renders
-				updateTimer = setTimeout(() => {
-					isStable = false; // Reset stability to ensure proper layout
-
-					updateGraph();
-					// Start the simulation explicitly
-					simulation.alpha(0.3).restart();
-
-					// Wait for graph to update before fitting to view
-					setTimeout(fitGraphToView, 300);
-
-					updateTimer = null;
-				}, 100);
-			}
-		});
+			// Wait for graph to update before fitting new nodes into view
+			if (kind === 'nodes') setTimeout(fitGraphToView, 300);
+		};
 	}
 
 	// Store for cleanup variables
-	let unsubscribeNodes: () => void;
-	let unsubscribeLinks: () => void;
 	let simulation: d3.Simulation<D3Node, undefined>;
 
 	onDestroy(() => {
+		redrawScheduler.dispose();
 		const canvas = canvasRef;
 		if (!canvas) return;
 
@@ -1995,9 +1968,6 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		canvas.removeEventListener('dblclick', handleCanvasDoubleClick);
 		canvas.removeEventListener('wheel', handleMouseWheel);
 
-		// Clean up D3 subscriptions
-		if (unsubscribeNodes) unsubscribeNodes();
-		if (unsubscribeLinks) unsubscribeLinks();
 		if (simulation) simulation.stop();
 	});
 </script>

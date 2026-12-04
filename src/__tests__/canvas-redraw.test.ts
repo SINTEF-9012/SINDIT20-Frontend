@@ -1,0 +1,244 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+	createRedrawScheduler,
+	graphSnapshot,
+	keepDrawnPositions,
+	redrawKind,
+	type PositionedNode,
+	type RedrawLink
+} from '$lib/utils/canvas-redraw';
+
+const nodes = (...ids: string[]) => ids.map((id) => ({ id, position: { x: 1, y: 2 } }));
+const link = (id: string, sourceNodeId: string, targetNodeId: string): RedrawLink => ({
+	id,
+	sourceNodeId,
+	targetNodeId
+});
+
+describe('graphSnapshot / redrawKind', () => {
+	const drawn = graphSnapshot(nodes('a', 'b', 'c'), [link('asset-property-a-b', 'a', 'b')]);
+
+	it('draws everything when nothing has been drawn yet', () => {
+		expect(redrawKind(null, graphSnapshot([], []))).toBe('nodes');
+	});
+
+	it('redraws when relationships arrive after the nodes were drawn', () => {
+		const later = graphSnapshot(nodes('a', 'b', 'c'), [
+			link('asset-property-a-b', 'a', 'b'),
+			link('relationship-r1', 'a', 'c')
+		]);
+		expect(redrawKind(drawn, later)).toBe('content');
+	});
+
+	it('redraws when a link is replaced by another one (same count)', () => {
+		const replaced = graphSnapshot(nodes('a', 'b', 'c'), [link('relationship-r2', 'b', 'c')]);
+		expect(redrawKind(drawn, replaced)).toBe('content');
+	});
+
+	it('redraws when a link keeps its id but connects other nodes', () => {
+		const moved = graphSnapshot(nodes('a', 'b', 'c'), [link('asset-property-a-b', 'a', 'c')]);
+		expect(redrawKind(drawn, moved)).toBe('content');
+	});
+
+	it('redraws when a node is replaced by another one (same count)', () => {
+		const replaced = graphSnapshot(nodes('a', 'b', 'd'), [link('asset-property-a-b', 'a', 'b')]);
+		expect(redrawKind(drawn, replaced)).toBe('nodes');
+	});
+
+	it('redraws (clears) when the graph becomes empty', () => {
+		expect(redrawKind(drawn, graphSnapshot([], []))).toBe('nodes');
+	});
+
+	it('redraws when a node keeps its id but its data changes (e.g. renamed)', () => {
+		const named = (name: string) => {
+			const a = { id: 'a', nodeName: name, position: { x: 1, y: 2 } };
+			return graphSnapshot([a, ...nodes('b', 'c')], [link('asset-property-a-b', 'a', 'b')]);
+		};
+		expect(redrawKind(named('Pump'), named('Pump 2'))).toBe('content');
+	});
+
+	it('redraws when a link keeps its id and ends but its label changes', () => {
+		const labelled = (linkDescription: string) => {
+			const r1 = { ...link('relationship-r1', 'a', 'b'), linkDescription };
+			return graphSnapshot(nodes('a', 'b'), [r1]);
+		};
+		expect(redrawKind(labelled('Uses'), labelled('Monitors'))).toBe('content');
+	});
+
+	it('does not redraw for the same nodes and links in another order or with new positions', () => {
+		const movedNodes = [
+			{ id: 'c', position: { x: 50, y: 60 } },
+			{ id: 'a', position: { x: 70, y: 80 }, fx: 70, fy: 80 },
+			{ id: 'b', position: { x: 90, y: 10 }, fx: null, fy: null }
+		];
+		const moved = graphSnapshot(movedNodes, [link('asset-property-a-b', 'a', 'b')]);
+		expect(redrawKind(drawn, moved)).toBe('none');
+	});
+
+	it('keeps ids with separator characters apart', () => {
+		const one = graphSnapshot(nodes('a|b', 'c'), []);
+		const other = graphSnapshot(nodes('a', 'b|c'), []);
+		expect(redrawKind(one, other)).toBe('nodes');
+	});
+});
+
+describe('createRedrawScheduler', () => {
+	let redraw: ReturnType<typeof vi.fn>;
+	let scheduler: ReturnType<typeof createRedrawScheduler>;
+
+	// Plays the page: every redraw records what the stores describe at that moment.
+	let current = graphSnapshot([], []);
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		redraw = vi.fn(() => scheduler.markDrawn(current));
+		scheduler = createRedrawScheduler({ delayMs: 100, redraw });
+		current = graphSnapshot(nodes('a', 'b'), []);
+		scheduler.markDrawn(current); // initial draw
+	});
+
+	afterEach(() => {
+		scheduler.dispose();
+		vi.useRealTimers();
+	});
+
+	function storesNow(nodeIds: string[], links: RedrawLink[], loading = false) {
+		current = graphSnapshot(nodes(...nodeIds), links);
+		scheduler.update(current, loading);
+	}
+
+	it('redraws once, after the delay, when relationships arrive later', () => {
+		storesNow(['a', 'b'], [link('relationship-r1', 'a', 'b')]);
+		expect(redraw).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(100);
+		expect(redraw).toHaveBeenCalledTimes(1);
+		expect(redraw).toHaveBeenCalledWith('content');
+
+		vi.advanceTimersByTime(1000);
+		expect(redraw).toHaveBeenCalledTimes(1);
+	});
+
+	it('redraws when a relationship is replaced by another one', () => {
+		storesNow(['a', 'b'], [link('relationship-r1', 'a', 'b')]);
+		vi.advanceTimersByTime(100);
+		storesNow(['a', 'b'], [link('relationship-r2', 'b', 'a')]);
+		vi.advanceTimersByTime(100);
+		expect(redraw.mock.calls).toEqual([['content'], ['content']]);
+	});
+
+	it('redraws when the graph becomes empty', () => {
+		storesNow([], []);
+		vi.advanceTimersByTime(100);
+		expect(redraw).toHaveBeenCalledWith('nodes');
+	});
+
+	it('does not redraw for position updates, so redraws cannot loop', () => {
+		for (let i = 0; i < 20; i++) {
+			storesNow(['b', 'a'], []);
+			vi.advanceTimersByTime(60);
+		}
+		expect(redraw).not.toHaveBeenCalled();
+	});
+
+	it('is not held back by frequent updates while a redraw is pending', () => {
+		storesNow(['a', 'b', 'c'], []);
+		vi.advanceTimersByTime(60);
+		storesNow(['a', 'b', 'c'], []); // e.g. a position update from the simulation
+		vi.advanceTimersByTime(40);
+		expect(redraw).toHaveBeenCalledTimes(1);
+		expect(redraw).toHaveBeenCalledWith('nodes');
+	});
+
+	it('draws the latest state when several changes come within the delay', () => {
+		storesNow(['a', 'b', 'c'], []);
+		storesNow(['a', 'b', 'c'], [link('relationship-r1', 'a', 'c')]);
+		vi.advanceTimersByTime(100);
+		expect(redraw).toHaveBeenCalledTimes(1);
+		expect(redraw).toHaveBeenCalledWith('nodes');
+		vi.advanceTimersByTime(1000);
+		expect(redraw).toHaveBeenCalledTimes(1);
+	});
+
+	it('cancels a pending redraw when the stores return to the drawn graph', () => {
+		storesNow(['a'], []);
+		storesNow(['a', 'b'], []);
+		vi.advanceTimersByTime(1000);
+		expect(redraw).not.toHaveBeenCalled();
+	});
+
+	it('cancels a pending redraw when another redraw already drew the change', () => {
+		storesNow(['a', 'b', 'c'], []);
+		scheduler.markDrawn(current); // e.g. a layout switch redrew in between
+		vi.advanceTimersByTime(1000);
+		expect(redraw).not.toHaveBeenCalled();
+	});
+
+	it('waits while data is loading and then compares the loaded graph', () => {
+		// A refresh empties the stores, loads nodes, then relationships
+		storesNow([], [], true);
+		vi.advanceTimersByTime(500);
+		storesNow(['a', 'b'], [], true);
+		vi.advanceTimersByTime(500);
+		storesNow(['a', 'b'], [link('relationship-r1', 'a', 'b')], true);
+		vi.advanceTimersByTime(500);
+		expect(redraw).not.toHaveBeenCalled();
+
+		storesNow(['a', 'b'], [link('relationship-r1', 'a', 'b')], false);
+		vi.advanceTimersByTime(100);
+		expect(redraw).toHaveBeenCalledTimes(1);
+		expect(redraw).toHaveBeenCalledWith('content');
+	});
+
+	it('does not redraw after a reload that brings back the drawn graph', () => {
+		storesNow([], [], true);
+		vi.advanceTimersByTime(500);
+		storesNow(['a', 'b'], [], true);
+		storesNow(['a', 'b'], [], false);
+		vi.advanceTimersByTime(1000);
+		expect(redraw).not.toHaveBeenCalled();
+	});
+
+	it('clears the graph when a reload ends empty', () => {
+		storesNow([], [], true);
+		storesNow([], [], false);
+		vi.advanceTimersByTime(100);
+		expect(redraw).toHaveBeenCalledWith('nodes');
+	});
+
+	it('does nothing after dispose', () => {
+		storesNow(['a', 'b', 'c'], []);
+		scheduler.dispose();
+		vi.advanceTimersByTime(1000);
+		storesNow(['a'], []);
+		vi.advanceTimersByTime(1000);
+		expect(redraw).not.toHaveBeenCalled();
+	});
+});
+
+describe('keepDrawnPositions', () => {
+	it('keeps drawn positions and pins of nodes already on screen', () => {
+		const previous: PositionedNode[] = [
+			{ id: 'pinned', x: 10, y: 20, fx: 10, fy: 20, isPinned: true },
+			{ id: 'free', x: 30, y: 40, fx: null, fy: null, isPinned: false }
+		];
+		const next: PositionedNode[] = [
+			{ id: 'pinned', x: 500, y: 600, isPinned: false },
+			{ id: 'free', x: 700, y: 800 },
+			{ id: 'new', x: 1, y: 2 }
+		];
+
+		keepDrawnPositions(next, previous);
+
+		expect(next).toEqual([
+			{ id: 'pinned', x: 10, y: 20, fx: 10, fy: 20, isPinned: true },
+			{ id: 'free', x: 30, y: 40, fx: null, fy: null, isPinned: false },
+			{ id: 'new', x: 1, y: 2 }
+		]);
+	});
+
+	it('ignores drawn nodes without a position', () => {
+		const next: PositionedNode[] = [{ id: 'a', x: 5, y: 6 }];
+		keepDrawnPositions(next, [{ id: 'a', x: NaN, y: undefined }]);
+		expect(next).toEqual([{ id: 'a', x: 5, y: 6 }]);
+	});
+});
