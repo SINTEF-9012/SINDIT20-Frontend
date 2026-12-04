@@ -47,17 +47,49 @@ describe('fromFormText', () => {
 		expect(fromFormText('42', undefined)).toBe('42');
 	});
 
-	it('rejects text that is not valid for a typed literal', () => {
-		const int = { '@value': '5', '@type': 'http://www.w3.org/2001/XMLSchema#int' };
-		expect(() => fromFormText('abc', int, 'Value')).toThrow(/Value must be a valid int/);
-		expect(() => fromFormText('1.5', int)).toThrow(/valid int/);
-		expect(fromFormText('7', int)).toEqual({ ...int, '@value': '7' });
+	it('accepts only valid lexical forms of a numeric or boolean XSD datatype', () => {
+		const xsd = (name: string, value: unknown) => ({
+			'@value': value,
+			'@type': `http://www.w3.org/2001/XMLSchema#${name}`
+		});
+		const int = xsd('int', '5');
+		expect(() => fromFormText('abc', int, 'Value')).toThrow(/Value must be a valid xsd:int/);
+		for (const text of ['1.5', '1e2', '2147483648', '']) {
+			expect(() => fromFormText(text, int)).toThrow(/valid xsd:int/);
+		}
+		expect(fromFormText('+7', int)).toEqual({ ...int, '@value': '+7' });
+		expect(fromFormText('-2147483648', int)).toEqual({ ...int, '@value': '-2147483648' });
+		expect(() => fromFormText('256', xsd('unsignedByte', '1'))).toThrow(/xsd:unsignedByte/);
+		expect(() => fromFormText('-1', xsd('nonNegativeInteger', 1))).toThrow(/nonNegative/);
+		expect(fromFormText('99999999999999999999', xsd('integer', '1'))).toMatchObject({
+			'@value': '99999999999999999999'
+		});
+		expect(() => fromFormText('1e2', xsd('decimal', '1.0'))).toThrow(/xsd:decimal/);
+		expect(fromFormText('.5', xsd('decimal', '1.0'))).toMatchObject({ '@value': '.5' });
+
 		const dbl = { '@value': 2.5, '@type': 'xsd:double' };
-		expect(() => fromFormText('x', dbl)).toThrow(/valid double/);
+		expect(() => fromFormText('x', dbl)).toThrow(/valid xsd:double/);
+		expect(() => fromFormText('inf', dbl)).toThrow(/valid xsd:double/);
 		expect(fromFormText('1e3', dbl)).toEqual({ ...dbl, '@value': 1000 });
+		// JSON has no number for these: they stay text
+		for (const text of ['INF', '-INF', 'NaN']) {
+			expect(fromFormText(text, dbl)).toEqual({ ...dbl, '@value': text });
+			expect(fromFormText(text, xsd('float', '1.0'))).toMatchObject({ '@value': text });
+		}
+
 		const bool = { '@value': true, '@type': 'xsd:boolean' };
-		expect(() => fromFormText('maybe', bool)).toThrow(/valid boolean/);
+		for (const text of ['maybe', 'TRUE']) {
+			expect(() => fromFormText(text, bool)).toThrow(/valid xsd:boolean/);
+		}
 		expect(fromFormText('false', bool)).toEqual({ ...bool, '@value': false });
+		expect(() => fromFormText('TRUE', xsd('boolean', 'false'))).toThrow(/xsd:boolean/);
+	});
+
+	it('leaves other literals unchecked', () => {
+		const custom = { '@value': '5', '@type': 'urn:example:int' };
+		expect(fromFormText('abc', custom)).toEqual({ ...custom, '@value': 'abc' });
+		const date = { '@value': '2024-01-01', '@type': 'xsd:date' };
+		expect(fromFormText('soon', date)).toEqual({ ...date, '@value': 'soon' });
 		const text = { '@value': 'a', '@language': 'en' };
 		expect(fromFormText('abc', text)).toEqual({ ...text, '@value': 'abc' });
 	});

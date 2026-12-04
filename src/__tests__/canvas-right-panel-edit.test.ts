@@ -415,9 +415,20 @@ describe('relationship edit value (FE-18)', () => {
 	});
 
 	it('keeps the relationship when the edited value is not valid for its datatype', async () => {
-		const typed = { '@value': '5', '@type': 'http://www.w3.org/2001/XMLSchema#int' };
-		const button = await editRelationship(typed, { 'rp-rel-value': 'abc' });
-		await waitFor(() => expect(button.disabled).toBe(false));
+		const xsd = (name: string, value: string) => ({
+			'@value': value,
+			'@type': `http://www.w3.org/2001/XMLSchema#${name}`
+		});
+		const cases: Array<[unknown, string]> = [
+			[xsd('int', '5'), 'abc'],
+			[xsd('int', '5'), '1e2'],
+			[xsd('unsignedByte', '1'), '256'],
+			[xsd('boolean', 'true'), 'TRUE']
+		];
+		for (const [value, text] of cases) {
+			const button = await editRelationship(value, { 'rp-rel-value': text });
+			await waitFor(() => expect(button.disabled).toBe(false));
+		}
 		expect(backend.deleteRelationship).not.toHaveBeenCalled();
 		expect(backend.createRelationship).not.toHaveBeenCalled();
 	});

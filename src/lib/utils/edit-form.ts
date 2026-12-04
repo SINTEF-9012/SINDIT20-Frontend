@@ -16,52 +16,70 @@ export function toFormText(value: unknown): string {
 	return String(value);
 }
 
-const INTEGER_TYPES = [
-	'integer',
-	'int',
-	'long',
-	'short',
-	'byte',
-	'nonnegativeinteger',
-	'positiveinteger',
-	'nonpositiveinteger',
-	'negativeinteger',
-	'unsignedlong',
-	'unsignedint',
-	'unsignedshort',
-	'unsignedbyte'
-];
-const NUMBER_TYPES = ['decimal', 'float', 'double'];
+const XSD = 'http://www.w3.org/2001/XMLSchema#';
 
-/** Throws if the text is not valid for a literal's numeric or boolean XSD datatype. */
-function checkDatatype(text: string, literal: Record<string, unknown>, field: string): void {
-	const type = literal['@type'];
-	if (typeof type !== 'string') return;
-	const name = type.slice(Math.max(type.lastIndexOf('#'), type.lastIndexOf(':')) + 1).toLowerCase();
-	const t = text.trim();
-	const n = Number(t);
-	const valid = INTEGER_TYPES.includes(name)
-		? t !== '' && Number.isInteger(n)
-		: NUMBER_TYPES.includes(name)
-			? t !== '' && Number.isFinite(n)
-			: name === 'boolean'
-				? ['true', 'false', '1', '0'].includes(t.toLowerCase())
-				: true;
-	if (!valid) throw new Error(`${field} must be a valid ${name}, as the stored value is one.`);
+// Integer datatypes with their bounds (undefined: unbounded), checked with BigInt
+const INTEGER_BOUNDS: Record<string, [bigint | undefined, bigint | undefined]> = {
+	integer: [undefined, undefined],
+	nonPositiveInteger: [undefined, 0n],
+	negativeInteger: [undefined, -1n],
+	nonNegativeInteger: [0n, undefined],
+	positiveInteger: [1n, undefined],
+	long: [-(2n ** 63n), 2n ** 63n - 1n],
+	int: [-(2n ** 31n), 2n ** 31n - 1n],
+	short: [-(2n ** 15n), 2n ** 15n - 1n],
+	byte: [-128n, 127n],
+	unsignedLong: [0n, 2n ** 64n - 1n],
+	unsignedInt: [0n, 2n ** 32n - 1n],
+	unsignedShort: [0n, 65535n],
+	unsignedByte: [0n, 255n]
+};
+// Lexical forms of XML Schema 1.1, after whitespace is collapsed
+const INTEGER = /^[+-]?\d+$/;
+const DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+const FLOATING = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]?INF|NaN)$/;
+const BOOLEAN = /^(true|false|1|0)$/;
+
+/** The local name of an XSD datatype ("xsd:int" or the full IRI), else undefined. */
+function xsdName(type: unknown): string | undefined {
+	if (typeof type !== 'string') return undefined;
+	if (type.startsWith(XSD)) return type.slice(XSD.length);
+	if (type.startsWith('xsd:')) return type.slice('xsd:'.length);
+	return undefined;
+}
+
+/**
+ * Whether the (trimmed) text is a valid lexical form of a numeric or boolean XSD datatype;
+ * other datatypes are not checked.
+ */
+function validForDatatype(text: string, name: string): boolean {
+	if (name in INTEGER_BOUNDS) {
+		if (!INTEGER.test(text)) return false;
+		const n = BigInt(text);
+		const [min, max] = INTEGER_BOUNDS[name];
+		return (min === undefined || n >= min) && (max === undefined || n <= max);
+	}
+	if (name === 'decimal') return DECIMAL.test(text);
+	if (name === 'float' || name === 'double') return FLOATING.test(text);
+	if (name === 'boolean') return BOOLEAN.test(text);
+	return true;
 }
 
 /**
  * The value to send for the edited text of a field whose stored value was `original`: a
  * number, boolean, record or list again when it was one, otherwise the text; a JSON-LD literal
- * keeps its other keys (datatype, language) with the new value, which must be valid for a
- * numeric or boolean XSD datatype. Text that is not a number or
+ * keeps its other keys (datatype, language) with the new value, whose text must be a valid
+ * lexical form of a numeric or boolean XSD datatype (INF and NaN stay text: JSON has no number
+ * for them). Text that is not a number or
  * boolean is sent as text; text that is not a JSON record (or list) where one was stored throws.
  */
 export function fromFormText(text: string, original: unknown, field = 'The value'): unknown {
 	if (isLiteral(original)) {
-		const value = fromFormText(text, original['@value'], field);
-		checkDatatype(text, original, field);
-		return { ...original, '@value': value };
+		const name = xsdName((original as Record<string, unknown>)['@type']);
+		if (name !== undefined && !validForDatatype(text.trim(), name)) {
+			throw new Error(`${field} must be a valid xsd:${name}, as the stored value is one.`);
+		}
+		return { ...original, '@value': fromFormText(text, original['@value'], field) };
 	}
 	if (typeof original === 'number') {
 		const n = Number(text);
