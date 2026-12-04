@@ -480,14 +480,19 @@ describe('session check on page load (FE-10)', () => {
 	}
 
 	// A page fetch whose session check (ws/get) answers only when `answer` is called.
-	function deferredCheck() {
+	// `loginAccepted: false` makes the proxy login reject the password.
+	function deferredCheck({ loginAccepted = true } = {}) {
 		let answer: (res: Response | Error) => void = () => {};
 		const check = new Promise<Response>((resolve, reject) => {
 			answer = (res) => (res instanceof Error ? reject(res) : resolve(res));
 		});
 		const pageFetch = vi.fn(async (input: string) => {
 			if (input.includes('endpoint=ws/get')) return check;
-			if (input.includes('endpoint=login')) return jsonResponse({ success: true });
+			if (input.includes('endpoint=login')) {
+				return loginAccepted
+					? jsonResponse({ success: true })
+					: jsonResponse({ error: 'Invalid username or password' }, 401);
+			}
 			if (input.includes('endpoint=users/me')) return jsonResponse({ username: 'bob' });
 			return jsonResponse({ success: true });
 		});
@@ -503,6 +508,20 @@ describe('session check on page load (FE-10)', () => {
 		// e.g. another request got a 401 and the layout signed out (sindit:unauthorized)
 		await auth.signOut();
 		answer(new TypeError('Failed to fetch'));
+		await settle();
+
+		expect(read(auth)).toEqual({ isAuthenticated: false, user: null });
+		expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+	});
+
+	it('a 401 from a check that started before a failed sign-in still signs out', async () => {
+		const { pageFetch, answer } = deferredCheck({ loginAccepted: false });
+		vi.stubGlobal('fetch', pageFetch);
+		const { AuthState } = await import('$lib/components/states/auth.svelte');
+		const auth = new AuthState();
+
+		await auth.signIn('alice', 'wrong');
+		answer(jsonResponse({ error: 'Not authenticated' }, 401));
 		await settle();
 
 		expect(read(auth)).toEqual({ isAuthenticated: false, user: null });

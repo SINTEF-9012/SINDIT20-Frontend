@@ -31,8 +31,8 @@ export class AuthState {
 	loading = writable<boolean>(false);
 	error = writable<string | null>(null);
 	private toastState: ReturnType<typeof getToastState>;
-	// Counts sign-ins and sign-outs, so a session check that started before one of
-	// them does not change the state afterwards.
+	// Counts successful sign-ins and sign-outs, so a session check that started before
+	// one of them does not change the state afterwards.
 	private sessionChanges = 0;
 
 	constructor() {
@@ -69,7 +69,6 @@ export class AuthState {
 	}
 
 	async signIn(username: string, password: string) {
-		this.sessionChanges++;
 		this.loading.set(true);
 		this.error.set(null);
 		try {
@@ -86,6 +85,8 @@ export class AuthState {
 			// Accept only the proxy's acknowledgement, not any 2xx page
 			const data = await res.json().catch(() => null);
 			if (data?.success !== true) throw new Error('Sign-in failed');
+			// A new session exists from here on (a failed attempt changes nothing)
+			this.sessionChanges++;
 			// The proxy keeps the token in an HTTP-only cookie; the page stores only the profile.
 			const user: AuthUser = { username };
 			// Fetch full user profile; ignore failures (fields are optional)
