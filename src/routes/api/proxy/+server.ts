@@ -16,7 +16,9 @@ async function getToken(username: string, password: string) {
         body: new URLSearchParams({ username, password })
     });
     if (!response.ok) throw new Error('Failed to get token');
-    const { access_token, token_type } = await response.json();
+    const { access_token } = await response.json();
+    // Reject a success response without a usable token before any cookie is set
+    if (typeof access_token !== 'string' || !access_token) throw new Error('No token received');
     return access_token;
 }
 
@@ -146,7 +148,8 @@ export async function POST({ request, cookies, url }) {
             cookies.set('session_username', username, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
             cookies.set('session_password', password, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
             cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-            return json({ success: true, access_token: token });
+            // The HTTP-only cookie is the only copy of the token: page scripts never see it.
+            return json({ success: true });
         } catch (e) {
             return json({ error: 'Invalid username or password' }, { status: 401 });
         }

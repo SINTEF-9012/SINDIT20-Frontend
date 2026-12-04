@@ -1,6 +1,7 @@
 # Replace stored passwords with refresh tokens
 
-Status: proposed, not started (noted 2026-11-24)
+Status: proposed, not started (noted 2026-11-24); only frontend step 5 (the token in
+`localStorage`) is done, in fix plan step F1.2
 Repositories: `sindit-frontend` (most of the work) and `sindit` (backend)
 
 ## Problem
@@ -25,11 +26,12 @@ plain HTTP and cross-site requests. The remaining risks:
 - The cookies have no `maxAge`. They last for the browser session, and browsers that
   restore sessions keep them much longer.
 
-Related: the sign-in code also returns the access token to the browser and stores it in
-`localStorage` (`sindit_auth_user` in `src/lib/components/states/auth.svelte.ts`).
-`localStorage` is readable by any script on the page, so an XSS bug would leak the token.
-The proxy already keeps the token in an `httpOnly` cookie, so the browser copy is not
-needed.
+Related, fixed (fix plan step F1.2, issue FE-07): the sign-in code used to return the
+access token to the browser and store it in `localStorage` (`sindit_auth_user` in
+`src/lib/components/states/auth.svelte.ts`), where any script on the page could read it.
+The login endpoint now returns only `{ success: true }`, and `localStorage` holds only the
+profile (username, full name, email); the `httpOnly` `api_token` cookie is the only copy of
+the token. The password cookie described above is unchanged.
 
 ## Why it is not a quick fix
 
@@ -78,9 +80,9 @@ Use the password only once, at sign-in. Afterwards, keep only tokens.
 3. Logout: call `/token/logout`, then clear the cookies.
 4. Remove `session_username` and `session_password` everywhere, including `getToken`
    usage in `handleProxy`.
-5. Stop returning `access_token` to the browser from the login endpoint, and stop storing
-   it in `localStorage`. Keep only non-secret profile data there (username, full name,
-   email).
+5. Done (fix plan step F1.2): stop returning `access_token` to the browser from the login
+   endpoint, and stop storing it in `localStorage`. Keep only non-secret profile data
+   there (username, full name, email).
 6. Migration: on first request after deploy, an old session has
    `session_password` but no `refresh_token`. Treat that as signed out: clear the old
    cookies and return 401. Users sign in again once.
@@ -102,7 +104,7 @@ Use the password only once, at sign-in. Afterwards, keep only tokens.
 | sindit | `src/sindit/authentication/in_memory.py` | Refresh JWT, or mark as dev-only |
 | sindit | `src/sindit/api/authentication_endpoints.py` | `POST /token/refresh`, `POST /token/logout` |
 | sindit-frontend | `src/routes/api/proxy/+server.ts` | Token-only cookies, refresh-on-401, logout call |
-| sindit-frontend | `src/lib/components/states/auth.svelte.ts` | Drop the token from `localStorage` |
+| sindit-frontend | `src/lib/components/states/auth.svelte.ts` | Drop the token from `localStorage` (done, F1.2) |
 | sindit-frontend | `src/lib/api-client.ts` | Same cleanup |
 
 ## Testing
