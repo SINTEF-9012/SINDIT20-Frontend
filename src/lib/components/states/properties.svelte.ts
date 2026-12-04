@@ -574,9 +574,15 @@ export class Properties {
 			}
 			return uri;
 		};
-		const idsNormalized = ids.map((id) => normalizeUriToId(id.uri));
-		// Loaded properties are stored under their full URI: compare both in the same form
-		return properties.filter((property) => idsNormalized.includes(normalizeUriToId(property.id)));
+		// Loaded properties are stored under their full URI and must match a reference exactly
+		// (http://x/p and https://x/p are different nodes); others under a short id, which is
+		// compared with the shortened reference
+		const isAbsolute = (id: string) => /^[a-z][a-z0-9+.-]*:/i.test(id);
+		const exact = new Set(ids.map((id) => id.uri));
+		const short = new Set(ids.map((id) => normalizeUriToId(id.uri)));
+		return properties.filter((property) =>
+			isAbsolute(property.id) ? exact.has(property.id) : short.has(property.id)
+		);
 	}
 }
 

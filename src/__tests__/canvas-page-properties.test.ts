@@ -93,6 +93,7 @@ type States = {
 	propertiesState: {
 		properties: Writable<Property[]>;
 		getProperties(ids: { uri: string }[]): Property[];
+		addProperty(p: Property): void;
 	};
 };
 
@@ -263,6 +264,24 @@ describe('database and timeseries properties on the canvas (FE-03)', () => {
 		const found = states.propertiesState.getProperties(pump.assetProperties!);
 
 		expect(found.map((p) => p.nodeType).sort()).toEqual(['DatabaseProperty', 'TimeseriesProperty']);
+	});
+
+	it('matches a stored full URI exactly and a short id by the shortened reference', async () => {
+		await openCanvas(nodes);
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['ws/db', 'ws/pump', 'ws/ts']));
+		const other = (id: string) =>
+			({ id, nodeType: 'AbstractAssetProperty', propertyName: id, description: '' }) as Property;
+		// Another node whose URI differs from a loaded one only in its scheme
+		states.propertiesState.addProperty(other(uri('ws/db').replace(/^http:/, 'https:')));
+		// A property stored under a short id, as properties created in the app are
+		states.propertiesState.addProperty(other('ws/local'));
+
+		const found = states.propertiesState.getProperties([
+			{ uri: uri('ws/db') },
+			{ uri: uri('ws/local') }
+		]);
+
+		expect(found.map((p) => p.id).sort()).toEqual([uri('ws/db'), 'ws/local']);
 	});
 });
 
