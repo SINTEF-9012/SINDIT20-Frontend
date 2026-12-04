@@ -75,8 +75,11 @@ Use the password only once, at sign-in. Afterwards, keep only tokens.
    `api_token` and `refresh_token` in `httpOnly`, `secure`, `sameSite: strict` cookies.
    Do not store the password. Set `maxAge` from `expires_in` and `refresh_expires_in`.
 2. On a backend 401: call `/token/refresh` with the refresh-token cookie, store the new
-   pair, and retry the request once. If refreshing fails, clear the cookies and return
-   401, so the UI shows the sign-in page.
+   pair, and retry the request once. If `/token/refresh` rejects the refresh token
+   (401), clear the cookies and return 401, so the UI shows the sign-in page. If it is
+   unreachable, too slow or answers 5xx, keep the cookies and return 502/504: the user
+   stays signed in and can retry (fix plan FE-10; the current password-cookie flow does
+   the same since F1.4b).
 3. Logout: call `/token/logout`, then clear the cookies.
 4. Remove `session_username` and `session_password` everywhere, including `getToken`
    usage in `handleProxy`.
