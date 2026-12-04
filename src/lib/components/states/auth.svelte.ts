@@ -3,11 +3,26 @@ import { setContext, getContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
 
+// Profile data only. The access token stays in the proxy's HTTP-only cookie and
+// is never kept in the page (FE-07).
 export interface AuthUser {
 	username: string;
-	token: string;
 	email?: string;
 	full_name?: string;
+}
+
+const STORAGE_KEY = 'sindit_auth_user';
+
+// Keep only the profile fields, so nothing else (such as a token saved by an
+// earlier version) is restored or written back.
+function toProfile(value: unknown): AuthUser | null {
+	if (!value || typeof value !== 'object') return null;
+	const { username, email, full_name } = value as Record<string, unknown>;
+	if (typeof username !== 'string' || !username) return null;
+	const user: AuthUser = { username };
+	if (typeof email === 'string' && email) user.email = email;
+	if (typeof full_name === 'string' && full_name) user.full_name = full_name;
+	return user;
 }
 
 export class AuthState {
@@ -19,16 +34,25 @@ export class AuthState {
 
 	constructor() {
 		this.toastState = getToastState();
-		// Restore session from localStorage if available
+		// Restore the profile from localStorage if available
 		if (browser) {
-			const savedUser = localStorage.getItem('sindit_auth_user');
+			const savedUser = localStorage.getItem(STORAGE_KEY);
 			if (savedUser) {
+				let user: AuthUser | null = null;
 				try {
-					const user = JSON.parse(savedUser);
+					user = toProfile(JSON.parse(savedUser));
+				} catch {
+					// Not valid JSON: the entry is removed below
+				}
+				if (user) {
+					// Rewrite the entry so a token saved by an earlier version is dropped
+					localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
 					this.user.set(user);
-					// Validate token before setting authenticated
+					// Validate the session cookie before setting authenticated
 					this.validateSession();
-				} catch {}
+				} else {
+					localStorage.removeItem(STORAGE_KEY);
+				}
 			}
 		}
 	}
@@ -47,10 +71,8 @@ export class AuthState {
 				const data = await res.json();
 				throw new Error(data.error || 'Sign-in failed');
 			}
-			const data = await res.json();
-			const token = data.access_token || data.token;
-			if (!token) throw new Error('No token received');
-			const user: AuthUser = { username, token };
+			// The proxy keeps the token in an HTTP-only cookie; the page stores only the profile.
+			const user: AuthUser = { username };
 			// Fetch full user profile; ignore failures (fields are optional)
 			try {
 				const meRes = await fetch('/api/proxy?endpoint=users/me');
@@ -63,7 +85,7 @@ export class AuthState {
 			this.user.set(user);
 			this.isAuthenticated.set(true);
 			if (browser) {
-				localStorage.setItem('sindit_auth_user', JSON.stringify(user));
+				localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
 		} catch (err: any) {
@@ -90,7 +112,7 @@ export class AuthState {
 			this.user.set(null);
 			this.isAuthenticated.set(false);
 			if (browser) {
-				localStorage.removeItem('sindit_auth_user');
+				localStorage.removeItem(STORAGE_KEY);
 			}
 		}
 	}
@@ -99,7 +121,7 @@ export class AuthState {
 		this.user.set(null);
 		this.isAuthenticated.set(false);
 		if (browser) {
-			localStorage.removeItem('sindit_auth_user');
+			localStorage.removeItem(STORAGE_KEY);
 		}
 		try {
 			await fetch('/api/proxy?endpoint=logout', {

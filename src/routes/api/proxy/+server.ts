@@ -146,7 +146,8 @@ export async function POST({ request, cookies, url }) {
             cookies.set('session_username', username, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
             cookies.set('session_password', password, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
             cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-            return json({ success: true, access_token: token });
+            // The HTTP-only cookie is the only copy of the token: page scripts never see it.
+            return json({ success: true });
         } catch (e) {
             return json({ error: 'Invalid username or password' }, { status: 401 });
         }
