@@ -83,6 +83,7 @@ describe('canvas node tooltip', () => {
 		streamingTopic: IMG,
 		streamingPath: BOLD,
 		query: IMG,
+		propertyIdentifiers: SCRIPT,
 		timeseriesRetrievalMethod: BOLD,
 		timeseriesIdentifiers: IMG,
 		timeseriesTags: BOLD,
@@ -105,6 +106,10 @@ describe('canvas node tooltip', () => {
 		[
 			'StreamingProperty',
 			['ID: p1', `Topic: ${IMG}`, `Path: ${BOLD}`, ...VALUE_AND_TIMESTAMP, ...COMMON_TAIL]
+		],
+		[
+			'DatabaseProperty',
+			['ID: p1', ...VALUE_AND_TIMESTAMP, `Query: ${IMG}`, `Identifiers: ${SCRIPT}`, ...COMMON_TAIL]
 		],
 		[
 			'TimeseriesProperty',
@@ -134,6 +139,19 @@ describe('canvas node tooltip', () => {
 
 		expect(container.querySelector('img, b, script')).toBeNull();
 		expect(rowTexts(container)).toEqual(expectedRows);
+		expectOnlyTooltipElements(container);
+	});
+
+	it.each([
+		['DatabaseProperty', { propertyIdentifiers: { table: SCRIPT, field: 'value' } }, 'Identifiers'],
+		['TimeseriesProperty', { timeseriesIdentifiers: { measurement: IMG } }, 'Identifiers'],
+		['TimeseriesProperty', { timeseriesTags: { site: BOLD } }, 'Tags']
+	])('shows a %s record as JSON text', (nodeType, fields, label) => {
+		renderTooltip(container, nodeTooltipContent(propertyNode(nodeType, fields)));
+
+		const value = Object.values(fields)[0];
+		expect(container.querySelector('img, b, script')).toBeNull();
+		expect(rowTexts(container)).toEqual(['ID: p1', `${label}: ${JSON.stringify(value)}`]);
 		expectOnlyTooltipElements(container);
 	});
 

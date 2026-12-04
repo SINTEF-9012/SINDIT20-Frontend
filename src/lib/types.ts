@@ -78,9 +78,9 @@ export interface AbstractAssetProperty extends Property {
 	propertyValue: string;
 }
 
+// A property's connection is optional in the backend; loaded properties may have none.
 export interface DatabaseProperty extends Property {
 	nodeType: 'DatabaseProperty';
-	propertyConnection: NodeUri;
 	query?: string;
 	propertyIdentifiers?: Record<string, any>;
 }
@@ -89,11 +89,10 @@ export interface StreamingProperty extends Property {
 	nodeType: 'StreamingProperty';
 	streamingTopic: string;
   	streamingPath: string;
-	propertyConnection: NodeUri;
 	position?: Position; // Add position for visualization
 }
 
-export interface TimeseriesProperty extends DatabaseProperty {
+export interface TimeseriesProperty extends Omit<DatabaseProperty, 'nodeType'> {
 	nodeType: 'TimeseriesProperty';
 	timeseriesIdentifiers?: Record<string, any>;
 	timeseriesRetrievalMethod?: string;
@@ -103,7 +102,6 @@ export interface TimeseriesProperty extends DatabaseProperty {
 
 export interface S3ObjectProperty extends Property {
 	nodeType: 'S3ObjectProperty';
-	propertyConnection: NodeUri;
 	bucket: string;
 	key: string;
 	urlMode?: string; // "upload" or "download"
@@ -127,7 +125,7 @@ export interface SINDITKG {
 }
 
 // Union type for all visualizable nodes (excludes Connection)
-export type VisualizableNode = AbstractAsset | AbstractAssetProperty | StreamingProperty | TimeseriesProperty | S3ObjectProperty | PropertyCollection | SINDITKG;
+export type VisualizableNode = AbstractAsset | AbstractAssetProperty | DatabaseProperty | StreamingProperty | TimeseriesProperty | S3ObjectProperty | PropertyCollection | SINDITKG;
 
 export interface Connection {
 	id: string;

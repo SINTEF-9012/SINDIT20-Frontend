@@ -24,6 +24,7 @@
 		getNode
 	} from '$apis/sindit-backend/kg';
 	import { getBackendUri, getApiBaseUri, getNodeIdFromBackendUri } from '$lib/utils/uri';
+	import { isVisualizablePropertyType } from '$lib/utils/validators';
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
@@ -885,11 +886,7 @@
 				n.nodeType === 'AbstractAsset'
 			);
 			allPropertyNodes = nodesState.getAllVisualizableNodes().filter((n) =>
-				n.nodeType === 'AbstractAssetProperty' ||
-				n.nodeType === 'StreamingProperty' ||
-				n.nodeType === 'TimeseriesProperty' ||
-				n.nodeType === 'S3ObjectProperty' ||
-				n.nodeType === 'PropertyCollection'
+				isVisualizablePropertyType(n.nodeType)
 			);
 			loadWorkspacePrefix();
 			if (availableDataTypes.length === 0) loadMetamodel();

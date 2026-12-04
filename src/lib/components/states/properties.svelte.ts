@@ -7,6 +7,7 @@ import type {
 	AbstractAssetProperty,
 	DatabaseProperty,
 	StreamingProperty,
+	TimeseriesProperty,
 	S3ObjectProperty,
 	PropertyNodeType,
 	NodeUri
@@ -18,6 +19,31 @@ import {
 	addPropertyToAssetNode as addPropertyToAssetNodeQuery,
 	updateNode as updateNodeQuery
 } from '$apis/sindit-backend/kg';
+
+/** A database or timeseries property as the backend returns it. */
+type LoadedDatabaseProperty = {
+	uri: string;
+	label?: string;
+	propertyName?: string;
+	propertyDescription?: string;
+	description?: string;
+	propertyDataType?: NodeUri;
+	propertyUnit?: NodeUri;
+	propertySemanticID?: NodeUri | string;
+	propertyConnection?: NodeUri;
+	propertyValue?: string;
+	propertyValueTimestamp?: string;
+	query?: string;
+	propertyIdentifiers?: DatabaseProperty['propertyIdentifiers'];
+	timeseriesIdentifiers?: TimeseriesProperty['timeseriesIdentifiers'];
+	timeseriesRetrievalMethod?: string;
+	timeseriesTags?: TimeseriesProperty['timeseriesTags'];
+};
+
+/** The connection reference of a property, left out when the property has none. */
+function connectionRef(connectionURI?: string): { propertyConnection?: NodeUri } {
+	return connectionURI ? { propertyConnection: { uri: connectionURI } } : {};
+}
 
 export class Properties {
 	properties = writable<Property[]>([]); // PropertyNodes
@@ -88,15 +114,16 @@ export class Properties {
 	}
 
 	private databasePropertyObject(
-		query: string,
+		query: string | undefined,
 		propertyName: string,
 		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
-		connectionURI: string,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
+		connectionURI: string | undefined,
 		id?: string,
 		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValueTimestamp?: string,
+		propertyIdentifiers?: DatabaseProperty['propertyIdentifiers']
 	): DatabaseProperty {
 		const property = this.propertyObject(
 			propertyName,
@@ -110,10 +137,9 @@ export class Properties {
 		return {
 			...property,
 			nodeType: 'DatabaseProperty',
-			propertyConnection: {
-				uri: connectionURI
-			},
-			query
+			...connectionRef(connectionURI),
+			query,
+			propertyIdentifiers
 		};
 	}
 
@@ -124,7 +150,7 @@ export class Properties {
 		description: string,
 		propertyDataTypeURI: string,
 		propertyUnitURI: string,
-		connectionURI: string,
+		connectionURI: string | undefined,
 		id?: string,
 		propertyValue?: string,
 		propertyValueTimestamp?: string
@@ -143,16 +169,14 @@ export class Properties {
 			nodeType: 'StreamingProperty',
 			streamingTopic,
 			streamingPath,
-			propertyConnection: {
-				uri: connectionURI
-			}
+			...connectionRef(connectionURI)
 		};
 	}
 
 	private s3PropertyObject(
 		bucket: string,
 		key: string,
-		connectionURI: string,
+		connectionURI: string | undefined,
 		propertyName: string,
 		description: string,
 		id?: string,
@@ -171,9 +195,7 @@ export class Properties {
 		return {
 			...property,
 			nodeType: 'S3ObjectProperty',
-			propertyConnection: {
-				uri: connectionURI
-			},
+			...connectionRef(connectionURI),
 			bucket,
 			key
 		};
@@ -189,6 +211,7 @@ export class Properties {
 		| Property
 		| AbstractAssetProperty
 		| DatabaseProperty
+		| TimeseriesProperty
 		| StreamingProperty
 		| S3ObjectProperty
 		| undefined {
@@ -262,10 +285,12 @@ export class Properties {
 				node.propertyDescription,
 				node.propertyDataType?.uri,
 				node.propertyUnit?.uri,
-				node.propertyConnection.uri,
+				node.propertyConnection?.uri,
 				node.propertyValue,
 				node.propertyValueTimestamp
 			);
+		} else if (class_type === 'DatabaseProperty' || class_type === 'TimeseriesProperty') {
+			this.addDatabaseProperty(class_type, node, propertyName);
 		} else if (class_type === 'S3ObjectProperty') {
 			this.addS3Property(
 				node.uri,
@@ -273,7 +298,7 @@ export class Properties {
 				node.key,
 				propertyName,
 				node.description,
-				node.propertyConnection.uri,
+				node.propertyConnection?.uri,
 				node.propertyValue,
 				node.propertyValueTimestamp
 			);
@@ -340,6 +365,39 @@ export class Properties {
 		this.addProperty(newProperty);
 	}
 
+	/** Adds a loaded database or timeseries property (`node` as the backend returns it). */
+	addDatabaseProperty(
+		class_type: 'DatabaseProperty' | 'TimeseriesProperty',
+		node: LoadedDatabaseProperty,
+		propertyName: string
+	) {
+		const property = this.databasePropertyObject(
+			node.query,
+			propertyName,
+			node.propertyDescription ?? node.description ?? '',
+			node.propertyDataType?.uri,
+			node.propertyUnit?.uri,
+			node.propertyConnection?.uri,
+			node.uri,
+			node.propertyValue,
+			node.propertyValueTimestamp,
+			node.propertyIdentifiers
+		);
+		if (node.propertySemanticID) property.propertySemanticID = node.propertySemanticID;
+		if (class_type === 'DatabaseProperty') {
+			this.addProperty(property);
+		} else {
+			const timeseries: TimeseriesProperty = {
+				...property,
+				nodeType: 'TimeseriesProperty',
+				timeseriesIdentifiers: node.timeseriesIdentifiers,
+				timeseriesRetrievalMethod: node.timeseriesRetrievalMethod,
+				timeseriesTags: node.timeseriesTags
+			};
+			this.addProperty(timeseries);
+		}
+	}
+
 	async addStreamingProperty(
 		id: string,
 		streamingTopic: string,
@@ -348,7 +406,7 @@ export class Properties {
 		description: string,
 		propertyDataTypeURI: string,
 		propertyUnitURI: string,
-		connectionURI: string,
+		connectionURI: string | undefined,
 		propertyValue?: string,
 		propertyValueTimestamp?: string
 	) {
@@ -374,7 +432,7 @@ export class Properties {
 		key: string,
 		propertyName: string,
 		description: string,
-		connectionURI: string,
+		connectionURI: string | undefined,
 		propertyValue?: string,
 		propertyValueTimestamp?: string
 	) {
@@ -451,7 +509,10 @@ export class Properties {
 		let ok = true;
 		try {
 			this.addProperty(newProperty);
-			await createStreamingPropertyQuery(newProperty);
+			await createStreamingPropertyQuery({
+				...newProperty,
+				propertyConnection: { uri: connectionURI }
+			});
 			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
 			// Property needs to be added to the asset node outside this function! (See create-new-node-property.svelte)
 		} catch (error) {
@@ -513,8 +574,15 @@ export class Properties {
 			}
 			return uri;
 		};
-		const idsNormalized = ids.map((id) => normalizeUriToId(id.uri));
-		return properties.filter((property) => idsNormalized.includes(property.id));
+		// Loaded properties are stored under their full URI and must match a reference exactly
+		// (http://x/p and https://x/p are different nodes); others under a short id, which is
+		// compared with the shortened reference
+		const isAbsolute = (id: string) => /^[a-z][a-z0-9+.-]*:/i.test(id);
+		const exact = new Set(ids.map((id) => id.uri));
+		const short = new Set(ids.map((id) => normalizeUriToId(id.uri)));
+		return properties.filter((property) =>
+			isAbsolute(property.id) ? exact.has(property.id) : short.has(property.id)
+		);
 	}
 }
 

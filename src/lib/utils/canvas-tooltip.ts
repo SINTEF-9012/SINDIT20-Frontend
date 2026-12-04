@@ -39,6 +39,7 @@ export interface TooltipNodeData {
 	streamingTopic?: unknown;
 	streamingPath?: unknown;
 	query?: unknown;
+	propertyIdentifiers?: unknown;
 	timeseriesRetrievalMethod?: unknown;
 	timeseriesIdentifiers?: unknown;
 	timeseriesTags?: unknown;
@@ -79,6 +80,12 @@ function fmtVal(v: unknown): string {
 		if ('value' in lit) return String(lit['value']);
 	}
 	return String(v);
+}
+
+/** Format a field that may hold a record (e.g. identifiers or tags) as JSON text. */
+function fmtRecord(v: unknown): string {
+	if (v !== null && typeof v === 'object' && !('@value' in v)) return JSON.stringify(v);
+	return fmtVal(v);
 }
 
 /** Resolve a URI field that may be a string or an object with .uri. */
@@ -151,6 +158,14 @@ export function nodeTooltipRows(node: TooltipNode): TooltipRow[] {
 			if (o.streamingPath) rows.push({ label: 'Path', value: fmtVal(o.streamingPath) });
 			return [...rows, ...propertyRows(o)];
 		}
+		case 'DatabaseProperty': {
+			const extra: TooltipRow[] = [];
+			if (o.query) extra.push({ label: 'Query', value: fmtVal(o.query) });
+			if (o.propertyIdentifiers) {
+				extra.push({ label: 'Identifiers', value: fmtRecord(o.propertyIdentifiers) });
+			}
+			return [id, ...propertyRows(o, extra)];
+		}
 		case 'TimeseriesProperty': {
 			const extra: TooltipRow[] = [];
 			if (o.query) extra.push({ label: 'Query', value: fmtVal(o.query) });
@@ -158,9 +173,9 @@ export function nodeTooltipRows(node: TooltipNode): TooltipRow[] {
 				extra.push({ label: 'Retrieval Method', value: fmtVal(o.timeseriesRetrievalMethod) });
 			}
 			if (o.timeseriesIdentifiers) {
-				extra.push({ label: 'Identifiers', value: fmtVal(o.timeseriesIdentifiers) });
+				extra.push({ label: 'Identifiers', value: fmtRecord(o.timeseriesIdentifiers) });
 			}
-			if (o.timeseriesTags) extra.push({ label: 'Tags', value: fmtVal(o.timeseriesTags) });
+			if (o.timeseriesTags) extra.push({ label: 'Tags', value: fmtRecord(o.timeseriesTags) });
 			return [id, ...propertyRows(o, extra)];
 		}
 		case 'S3ObjectProperty': {
