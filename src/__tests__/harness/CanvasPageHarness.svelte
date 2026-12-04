@@ -12,15 +12,16 @@
 	export let onStates: (states: {
 		nodesState: ReturnType<typeof setNodesState>;
 		linksState: ReturnType<typeof setLinksState>;
+		propertiesState: ReturnType<typeof setPropertiesState>;
 	}) => void;
 
 	initializeStores();
 	setToastState();
 	const nodesState = setNodesState();
 	setConnectionsState();
-	setPropertiesState();
+	const propertiesState = setPropertiesState();
 	const linksState = setLinksState();
-	onStates({ nodesState, linksState });
+	onStates({ nodesState, linksState, propertiesState });
 </script>
 
 <CanvasPage />

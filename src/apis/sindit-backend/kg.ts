@@ -7,6 +7,7 @@ import type {
 	TimeseriesProperty,
 	S3ObjectProperty,
 	PropertyCollection,
+	NodeUri,
 	Relationship,
 	RelationshipNodeType
 } from '$lib/types';
@@ -231,7 +232,10 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 	return response.json();
 }
 
-export async function createStreamingPropertyNode(newProperty: StreamingProperty) {
+// The create form requires a connection for streaming and timeseries properties
+export async function createStreamingPropertyNode(
+	newProperty: StreamingProperty & { propertyConnection: NodeUri }
+) {
 	const endpoint = 'streaming_property';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const data: {
@@ -285,7 +289,9 @@ export async function createStreamingPropertyNode(newProperty: StreamingProperty
 	return response.json();
 }
 
-export async function createTimeseriesPropertyNode(newProperty: TimeseriesProperty) {
+export async function createTimeseriesPropertyNode(
+	newProperty: TimeseriesProperty & { propertyConnection: NodeUri }
+) {
 	const endpoint = 'timeseries_property';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const data: {

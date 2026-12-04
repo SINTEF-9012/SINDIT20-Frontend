@@ -10,6 +10,7 @@ import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { writable, get } from 'svelte/store';
 import { getNodeIdFromBackendUri as utilsGetNodeIdFromBackendUri } from '$lib/utils';
+import { isVisualizablePropertyType } from '$lib/utils/validators';
 import { createAbstractNode as createAbstractNodeQuery } from '$apis/sindit-backend/kg';
 
 export class Nodes {
@@ -436,13 +437,7 @@ export class Nodes {
 					// Find the corresponding property node (support all property types)
 					const propertyId = utilsGetNodeIdFromBackendUri(propertyRef.uri);
 					const propertyNode = allNodes.find(
-						(n) =>
-							(n.nodeType === 'AbstractAssetProperty' ||
-								n.nodeType === 'StreamingProperty' ||
-								n.nodeType === 'TimeseriesProperty' ||
-								n.nodeType === 'S3ObjectProperty' ||
-								n.nodeType === 'PropertyCollection') &&
-							n.id === propertyId
+						(n) => isVisualizablePropertyType(n.nodeType) && n.id === propertyId
 					);
 
 					if (propertyNode) {
@@ -502,13 +497,7 @@ export class Nodes {
 
 					if (propertyId) {
 						const propertyNode = allNodes.find(
-							(n) =>
-								(n.nodeType === 'AbstractAssetProperty' ||
-									n.nodeType === 'StreamingProperty' ||
-									n.nodeType === 'TimeseriesProperty' ||
-									n.nodeType === 'S3ObjectProperty' ||
-									n.nodeType === 'PropertyCollection') &&
-								n.id === propertyId
+							(n) => isVisualizablePropertyType(n.nodeType) && n.id === propertyId
 						);
 
 						if (propertyNode) {
@@ -521,16 +510,7 @@ export class Nodes {
 								linkDirection: 'right'
 							});
 						} else {
-							allNodes
-								.filter(
-									(n) =>
-										n.nodeType === 'AbstractAssetProperty' ||
-										n.nodeType === 'StreamingProperty' ||
-										n.nodeType === 'TimeseriesProperty' ||
-										n.nodeType === 'S3ObjectProperty' ||
-										n.nodeType === 'PropertyCollection'
-								)
-								.forEach((n) => {});
+							allNodes.filter((n) => isVisualizablePropertyType(n.nodeType)).forEach((n) => {});
 						}
 					} else {
 					}

@@ -39,6 +39,7 @@ export interface TooltipNodeData {
 	streamingTopic?: unknown;
 	streamingPath?: unknown;
 	query?: unknown;
+	propertyIdentifiers?: unknown;
 	timeseriesRetrievalMethod?: unknown;
 	timeseriesIdentifiers?: unknown;
 	timeseriesTags?: unknown;
@@ -150,6 +151,14 @@ export function nodeTooltipRows(node: TooltipNode): TooltipRow[] {
 			if (o.streamingTopic) rows.push({ label: 'Topic', value: fmtVal(o.streamingTopic) });
 			if (o.streamingPath) rows.push({ label: 'Path', value: fmtVal(o.streamingPath) });
 			return [...rows, ...propertyRows(o)];
+		}
+		case 'DatabaseProperty': {
+			const extra: TooltipRow[] = [];
+			if (o.query) extra.push({ label: 'Query', value: fmtVal(o.query) });
+			if (o.propertyIdentifiers) {
+				extra.push({ label: 'Identifiers', value: fmtVal(o.propertyIdentifiers) });
+			}
+			return [id, ...propertyRows(o, extra)];
 		}
 		case 'TimeseriesProperty': {
 			const extra: TooltipRow[] = [];

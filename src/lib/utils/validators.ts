@@ -57,17 +57,25 @@ export function isKGNodeType(nodeType: string): nodeType is KGNodeType {
 }
 
 /**
+ * Property types the canvas draws as nodes. One list for loading, the implicit links, names
+ * and the right panel's choices, so a type the panel can create also survives a reload.
+ */
+export const VISUALIZABLE_PROPERTY_TYPES = [
+	'AbstractAssetProperty',
+	'DatabaseProperty',
+	'StreamingProperty',
+	'TimeseriesProperty',
+	'S3ObjectProperty',
+	'PropertyCollection'
+] as const satisfies readonly PropertyNodeType[];
+
+export type VisualizablePropertyType = (typeof VISUALIZABLE_PROPERTY_TYPES)[number];
+
+/**
  * Type guard to check if a node type is visualizable (can be displayed on canvas)
  */
-export function isVisualizablePropertyType(nodeType: string): boolean {
-	const visualizableTypes = [
-		'AbstractAssetProperty',
-		'StreamingProperty',
-		'TimeseriesProperty',
-		'S3ObjectProperty',
-		'PropertyCollection'
-	];
-	return visualizableTypes.includes(nodeType);
+export function isVisualizablePropertyType(nodeType: unknown): nodeType is VisualizablePropertyType {
+	return (VISUALIZABLE_PROPERTY_TYPES as readonly unknown[]).includes(nodeType);
 }
 
 /**

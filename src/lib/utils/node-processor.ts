@@ -97,8 +97,16 @@ function processPropertyNode(
 	nodesState: ReturnType<typeof getNodesState>,
 	propertiesState: ReturnType<typeof getPropertiesState>
 ): void {
-	// Add to properties state for compatibility
-	propertiesState.addPropertyNode(classType, node);
+	// Add to properties state for compatibility; a failure there must not keep the property
+	// off the canvas
+	try {
+		propertiesState.addPropertyNode(classType, node);
+	} catch (error) {
+		logger.error('Error adding property to the properties state', error, {
+			nodeId,
+			classType
+		});
+	}
 
 	// Add visualizable properties to nodes state
 	if (isVisualizablePropertyType(classType)) {
@@ -166,8 +174,12 @@ function createPropertyNodeObject(
 	if (classType === 'StreamingProperty') {
 		propertyNode.streamingTopic = getNodeProperty(node, 'streamingTopic');
 		propertyNode.streamingPath = getNodeProperty(node, 'streamingPath');
+	} else if (classType === 'DatabaseProperty') {
+		propertyNode.query = getNodeProperty(node, 'query');
+		propertyNode.propertyIdentifiers = getNodeProperty(node, 'propertyIdentifiers');
 	} else if (classType === 'TimeseriesProperty') {
 		propertyNode.query = getNodeProperty(node, 'query');
+		propertyNode.propertyIdentifiers = getNodeProperty(node, 'propertyIdentifiers');
 		propertyNode.timeseriesIdentifiers = getNodeProperty(node, 'timeseriesIdentifiers');
 		propertyNode.timeseriesRetrievalMethod = getNodeProperty(node, 'timeseriesRetrievalMethod');
 		propertyNode.timeseriesTags = getNodeProperty(node, 'timeseriesTags');

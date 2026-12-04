@@ -17,6 +17,7 @@ import { getDrawerStore } from '@skeletonlabs/skeleton';
 	import { modeCurrent } from '@skeletonlabs/skeleton';
 import { backendNodesData, selectedWorkspace, canvasDataLoadedForWorkspace, kgRefreshTrigger } from '$lib/stores'
 import { getNodeIdFromBackendUri, addNodesToStates } from '$lib/utils';
+import { isVisualizablePropertyType } from '$lib/utils/validators';
 import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
@@ -917,11 +918,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 					id: node.id,
 				name: node.nodeType === 'AbstractAsset' ? node.nodeName :
 					node.nodeType === 'SINDITKG' ? node.label :
-					(node.nodeType === 'StreamingProperty' ||
-					 node.nodeType === 'TimeseriesProperty' ||
-					 node.nodeType === 'S3ObjectProperty' ||
-					 node.nodeType === 'PropertyCollection' ||
-					 node.nodeType === 'AbstractAssetProperty') ? node.propertyName : 'Unknown',
+					isVisualizablePropertyType(node.nodeType) && 'propertyName' in node ? node.propertyName : 'Unknown',
 				type: node.nodeType, // Use actual nodeType for color mapping
 					position: node.position,
 					x: node.position.x,
@@ -1229,6 +1226,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 						case 'SINDITKG':         return '#e74c3c';
 						case 'AbstractAsset':    return '#2ecc71';
 						case 'AbstractAssetProperty': return '#3498db';
+						case 'DatabaseProperty':   return '#16a085';
 						case 'StreamingProperty':  return '#9b59b6';
 						case 'TimeseriesProperty': return '#e67e22';
 						case 'S3ObjectProperty':   return '#f39c12';

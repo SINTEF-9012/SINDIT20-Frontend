@@ -83,6 +83,7 @@ describe('canvas node tooltip', () => {
 		streamingTopic: IMG,
 		streamingPath: BOLD,
 		query: IMG,
+		propertyIdentifiers: SCRIPT,
 		timeseriesRetrievalMethod: BOLD,
 		timeseriesIdentifiers: IMG,
 		timeseriesTags: BOLD,
@@ -105,6 +106,10 @@ describe('canvas node tooltip', () => {
 		[
 			'StreamingProperty',
 			['ID: p1', `Topic: ${IMG}`, `Path: ${BOLD}`, ...VALUE_AND_TIMESTAMP, ...COMMON_TAIL]
+		],
+		[
+			'DatabaseProperty',
+			['ID: p1', ...VALUE_AND_TIMESTAMP, `Query: ${IMG}`, `Identifiers: ${SCRIPT}`, ...COMMON_TAIL]
 		],
 		[
 			'TimeseriesProperty',

@@ -92,6 +92,8 @@ function getNodeDisplayName(node: VisualizableNode) {
             return node.nodeName;
         case 'AbstractAssetProperty':
             return node.propertyName;
+        case 'DatabaseProperty':
+            return node.propertyName;
         case 'StreamingProperty':
             return node.propertyName;
         case 'TimeseriesProperty':
