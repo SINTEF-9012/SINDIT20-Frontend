@@ -16,7 +16,9 @@ async function getToken(username: string, password: string) {
         body: new URLSearchParams({ username, password })
     });
     if (!response.ok) throw new Error('Failed to get token');
-    const { access_token, token_type } = await response.json();
+    const { access_token } = await response.json();
+    // Reject a success response without a usable token before any cookie is set
+    if (typeof access_token !== 'string' || !access_token) throw new Error('No token received');
     return access_token;
 }
 

@@ -85,6 +85,20 @@ describe('proxy login (FE-07)', () => {
 		expect(tokenCookie?.options).toMatchObject({ httpOnly: true });
 	});
 
+	it.each([
+		['no token field', { token_type: 'bearer' }],
+		['an empty token', { access_token: '', token_type: 'bearer' }]
+	])('rejects a backend success response with %s and sets no cookie', async (_, payload) => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(payload)));
+		const cookies = cookieJar();
+		const { url, request } = loginRequest('alice', 'pw');
+
+		const res = await POST({ request, cookies, url } as never);
+
+		expect(res.status).toBe(401);
+		expect(cookies.jar.size).toBe(0);
+	});
+
 	it('still rejects wrong credentials without a token', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ detail: 'no' }, 401)));
 		const cookies = cookieJar();
@@ -172,6 +186,35 @@ describe('AuthState (FE-07)', () => {
 		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'alice' });
 	});
 
+	it('stays signed out when the login answer is not the proxy acknowledgement', async () => {
+		// e.g. a redirect that ends at an HTML page with status 200
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL) =>
+				String(input).includes('endpoint=login')
+					? new Response('<html>sign in</html>', {
+							status: 200,
+							headers: { 'Content-Type': 'text/html' }
+						})
+					: jsonResponse({ username: 'alice' })
+			)
+		);
+
+		const auth = await newAuthState();
+		await auth.signIn('alice', 'pw');
+
+		let isAuthenticated = true;
+		let user: unknown = 'unset';
+		let error: string | null = null;
+		auth.isAuthenticated.subscribe((v) => (isAuthenticated = v))();
+		auth.user.subscribe((v) => (user = v))();
+		auth.error.subscribe((v) => (error = v))();
+		expect(isAuthenticated).toBe(false);
+		expect(user).toBeNull();
+		expect(error).toBe('Sign-in failed');
+		expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+	});
+
 	it('drops a token saved by an earlier version when the page loads', async () => {
 		localStorage.setItem(
 			STORAGE_KEY,
@@ -184,8 +227,43 @@ describe('AuthState (FE-07)', () => {
 		for (const value of storedValues()) {
 			expect(value).not.toContain(TOKEN);
 		}
+		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual({
+			username: 'alice',
+			full_name: 'A'
+		});
 		let user: unknown = null;
 		auth.user.subscribe((v) => (user = v))();
 		expect(user).toEqual({ username: 'alice', full_name: 'A' });
+	});
+
+	it('does not rewrite a saved profile that has no token', async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice', full_name: 'A' }));
+		const pageFetch = vi.fn().mockResolvedValue(jsonResponse([]));
+		vi.stubGlobal('fetch', pageFetch);
+		const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+		await newAuthState();
+
+		expect(setItem).not.toHaveBeenCalled();
+		expect(pageFetch).toHaveBeenCalledWith('/api/proxy?endpoint=ws/get', { method: 'GET' });
+		setItem.mockRestore();
+	});
+
+	it('removes a legacy entry it cannot rewrite and still validates the session', async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice', token: TOKEN }));
+		const pageFetch = vi.fn().mockResolvedValue(jsonResponse([]));
+		vi.stubGlobal('fetch', pageFetch);
+		const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new Error('QuotaExceededError');
+		});
+
+		const auth = await newAuthState();
+		setItem.mockRestore();
+
+		expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+		let user: unknown = null;
+		auth.user.subscribe((v) => (user = v))();
+		expect(user).toEqual({ username: 'alice' });
+		expect(pageFetch).toHaveBeenCalledWith('/api/proxy?endpoint=ws/get', { method: 'GET' });
 	});
 });

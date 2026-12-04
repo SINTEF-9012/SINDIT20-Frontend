@@ -45,8 +45,16 @@ export class AuthState {
 					// Not valid JSON: the entry is removed below
 				}
 				if (user) {
-					// Rewrite the entry so a token saved by an earlier version is dropped
-					localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
+					const profile = JSON.stringify(user);
+					if (profile !== savedUser) {
+						// Rewrite the entry so a token saved by an earlier version is dropped
+						try {
+							localStorage.setItem(STORAGE_KEY, profile);
+						} catch {
+							// Storage not writable: remove the old entry; the profile stays in memory
+							localStorage.removeItem(STORAGE_KEY);
+						}
+					}
 					this.user.set(user);
 					// Validate the session cookie before setting authenticated
 					this.validateSession();
@@ -71,6 +79,9 @@ export class AuthState {
 				const data = await res.json();
 				throw new Error(data.error || 'Sign-in failed');
 			}
+			// Accept only the proxy's acknowledgement, not any 2xx page
+			const data = await res.json().catch(() => null);
+			if (data?.success !== true) throw new Error('Sign-in failed');
 			// The proxy keeps the token in an HTTP-only cookie; the page stores only the profile.
 			const user: AuthUser = { username };
 			// Fetch full user profile; ignore failures (fields are optional)
