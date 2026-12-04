@@ -19,6 +19,7 @@ import { backendNodesData, selectedWorkspace, canvasDataLoadedForWorkspace, kgRe
 import { getNodeIdFromBackendUri, addNodesToStates } from '$lib/utils';
 import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
+	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
 	import * as d3 from 'd3';
 
 	// Define types for D3 visualization
@@ -953,18 +954,6 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 						const rawId = d.id.startsWith('relationship-') ? d.id.slice('relationship-'.length) : d.id;
 						const relData = get(linksState.relationships).find((r) => r.id === rawId);
 
-						const fmtUri = (v: unknown): string => {
-							if (!v) return '';
-							if (typeof v === 'string') return v;
-							if (typeof v === 'object' && v !== null && 'uri' in v) return String((v as any).uri);
-							return String(v);
-						};
-
-						const relDesc    = relData?.relationshipDescription;
-						const relValue   = relData?.relationshipValue != null ? String(relData.relationshipValue) : '';
-						const relUnit    = fmtUri(relData?.relationshipUnit);
-						const relSemID   = fmtUri(relData?.relationshipSemanticID);
-
 						// Calculate position - midpoint of the link
 						const x = event.offsetX;
 						const y = event.offsetY;
@@ -973,19 +962,12 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 						tooltip
 							.style('left', `${x + 10}px`)
 							.style('top', `${y + 10}px`)
-							.html(`
-								<div class="tooltip-content">
-									<div class="tooltip-title">${d.label || 'Link'}</div>
-									<div class="tooltip-body">
-										<div><strong>From:</strong> ${source?.name || 'Unknown'}</div>
-										<div><strong>To:</strong> ${target?.name || 'Unknown'}</div>
-										${relDesc    ? `<div><strong>Description:</strong> ${relDesc}</div>` : ''}
-										${relValue   ? `<div><strong>Value:</strong> ${relValue}</div>` : ''}
-										${relUnit    ? `<div><strong>Unit:</strong> ${relUnit}</div>` : ''}
-										${relSemID   ? `<div><strong>Semantic ID:</strong> ${relSemID}</div>` : ''}
-									</div>
-								</div>
-							`)
+							.call((sel) =>
+								renderTooltip(
+									sel.node() as HTMLDivElement,
+									linkTooltipContent(d.label, source?.name, target?.name, relData)
+								)
+							)
 							.transition()
 							.duration(200)
 							.style('opacity', 0.95);
@@ -1056,125 +1038,6 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 				.attr('filter', 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))')
 				.text((d: D3Link) => d.label || '');
 
-			// Helper function to generate detailed node info for tooltip
-			function getNodeDetailsHTML(node: D3Node): string {
-				const originalNode = node.originalNode;
-				let detailsHTML = '';
-
-				// Coerce RDF literal objects or any non-string to a display string
-				const fmtVal = (v: unknown): string => {
-					if (v == null) return '';
-					if (typeof v === 'string') return v;
-					if (typeof v === 'object') {
-						const lit = v as Record<string, unknown>;
-						if ('@value' in lit) return String(lit['@value']);
-						if ('value' in lit) return String(lit['value']);
-					}
-					return String(v);
-				};
-				// Resolve a URI field that may be a string or an object with .uri
-				const fmtUri = (v: unknown): string => {
-					if (v == null) return '';
-					if (typeof v === 'object') {
-						const o = v as Record<string, unknown>;
-						return String(o.uri ?? JSON.stringify(v));
-					}
-					return String(v);
-				};
-
-				switch (node.nodeType) {
-				case 'AbstractAsset':
-					detailsHTML = `
-						<div><strong>ID:</strong> ${node.id}</div>
-						${originalNode.assetType ? `<div><strong>Type:</strong> ${fmtVal(originalNode.assetType)}</div>` : ''}
-						${originalNode.description ? `<div><strong>Description:</strong> ${fmtVal(originalNode.description)}</div>` : ''}
-						${originalNode.assetProperties ? `<div><strong>Properties:</strong> ${originalNode.assetProperties.length}</div>` : ''}
-					`;
-						break;
-				case 'PropertyCollection':
-						detailsHTML = `
-							<div><strong>ID:</strong> ${node.id}</div>
-							${originalNode.collectionProperties ? `<div><strong>Items:</strong> ${originalNode.collectionProperties.length}</div>` : ''}
-							${originalNode.propertyValue !== undefined && fmtVal(originalNode.propertyValue) !== '' ? `<div><strong>Value:</strong> ${fmtVal(originalNode.propertyValue)}</div>` : ''}
-							${originalNode.propertyValueTimestamp ? `<div><strong>Timestamp:</strong> ${fmtVal(originalNode.propertyValueTimestamp)}</div>` : ''}
-							${originalNode.propertyDataType ? `<div><strong>Data Type:</strong> ${fmtUri(originalNode.propertyDataType)}</div>` : ''}
-							${originalNode.propertyUnit ? `<div><strong>Unit:</strong> ${fmtUri(originalNode.propertyUnit)}</div>` : ''}
-							${originalNode.propertySemanticID ? `<div><strong>Semantic ID:</strong> ${fmtUri(originalNode.propertySemanticID)}</div>` : ''}
-							${originalNode.propertyConnection ? `<div><strong>Connection:</strong> ${fmtUri(originalNode.propertyConnection)}</div>` : ''}
-							${originalNode.description ? `<div><strong>Description:</strong> ${fmtVal(originalNode.description)}</div>` : ''}
-						`;
-						break;
-			case 'AbstractAssetProperty':
-					detailsHTML = `
-						<div><strong>ID:</strong> ${node.id}</div>
-						${originalNode.propertyValue !== undefined && fmtVal(originalNode.propertyValue) !== '' ? `<div><strong>Value:</strong> ${fmtVal(originalNode.propertyValue)}</div>` : ''}
-						${originalNode.propertyValueTimestamp ? `<div><strong>Timestamp:</strong> ${fmtVal(originalNode.propertyValueTimestamp)}</div>` : ''}
-						${originalNode.propertyDataType ? `<div><strong>Data Type:</strong> ${fmtUri(originalNode.propertyDataType)}</div>` : ''}
-						${originalNode.propertyUnit ? `<div><strong>Unit:</strong> ${fmtUri(originalNode.propertyUnit)}</div>` : ''}
-						${originalNode.propertySemanticID ? `<div><strong>Semantic ID:</strong> ${fmtUri(originalNode.propertySemanticID)}</div>` : ''}
-						${originalNode.propertyConnection ? `<div><strong>Connection:</strong> ${fmtUri(originalNode.propertyConnection)}</div>` : ''}
-						${originalNode.description ? `<div><strong>Description:</strong> ${fmtVal(originalNode.description)}</div>` : ''}
-					`;
-						break;
-			case 'StreamingProperty':
-					detailsHTML = `
-						<div><strong>ID:</strong> ${node.id}</div>
-						${originalNode.streamingTopic ? `<div><strong>Topic:</strong> ${fmtVal(originalNode.streamingTopic)}</div>` : ''}
-						${originalNode.streamingPath ? `<div><strong>Path:</strong> ${fmtVal(originalNode.streamingPath)}</div>` : ''}
-						${originalNode.propertyValue !== undefined && fmtVal(originalNode.propertyValue) !== '' ? `<div><strong>Value:</strong> ${fmtVal(originalNode.propertyValue)}</div>` : ''}
-						${originalNode.propertyValueTimestamp ? `<div><strong>Timestamp:</strong> ${fmtVal(originalNode.propertyValueTimestamp)}</div>` : ''}
-						${originalNode.propertyDataType ? `<div><strong>Data Type:</strong> ${fmtUri(originalNode.propertyDataType)}</div>` : ''}
-						${originalNode.propertyUnit ? `<div><strong>Unit:</strong> ${fmtUri(originalNode.propertyUnit)}</div>` : ''}
-						${originalNode.propertySemanticID ? `<div><strong>Semantic ID:</strong> ${fmtUri(originalNode.propertySemanticID)}</div>` : ''}
-						${originalNode.propertyConnection ? `<div><strong>Connection:</strong> ${fmtUri(originalNode.propertyConnection)}</div>` : ''}
-						${originalNode.description ? `<div><strong>Description:</strong> ${fmtVal(originalNode.description)}</div>` : ''}
-					`;
-						break;
-			case 'TimeseriesProperty':
-					detailsHTML = `
-						<div><strong>ID:</strong> ${node.id}</div>
-						${originalNode.propertyValue !== undefined && fmtVal(originalNode.propertyValue) !== '' ? `<div><strong>Value:</strong> ${fmtVal(originalNode.propertyValue)}</div>` : ''}
-						${originalNode.propertyValueTimestamp ? `<div><strong>Timestamp:</strong> ${fmtVal(originalNode.propertyValueTimestamp)}</div>` : ''}
-						${originalNode.query ? `<div><strong>Query:</strong> ${fmtVal(originalNode.query)}</div>` : ''}
-						${originalNode.timeseriesRetrievalMethod ? `<div><strong>Retrieval Method:</strong> ${fmtVal(originalNode.timeseriesRetrievalMethod)}</div>` : ''}
-						${originalNode.timeseriesIdentifiers ? `<div><strong>Identifiers:</strong> ${fmtVal(originalNode.timeseriesIdentifiers)}</div>` : ''}
-						${originalNode.timeseriesTags ? `<div><strong>Tags:</strong> ${fmtVal(originalNode.timeseriesTags)}</div>` : ''}
-						${originalNode.propertyDataType ? `<div><strong>Data Type:</strong> ${fmtUri(originalNode.propertyDataType)}</div>` : ''}
-						${originalNode.propertyUnit ? `<div><strong>Unit:</strong> ${fmtUri(originalNode.propertyUnit)}</div>` : ''}
-						${originalNode.propertySemanticID ? `<div><strong>Semantic ID:</strong> ${fmtUri(originalNode.propertySemanticID)}</div>` : ''}
-						${originalNode.propertyConnection ? `<div><strong>Connection:</strong> ${fmtUri(originalNode.propertyConnection)}</div>` : ''}
-						${originalNode.description ? `<div><strong>Description:</strong> ${fmtVal(originalNode.description)}</div>` : ''}
-					`;
-						break;
-				case 'S3ObjectProperty':
-					detailsHTML = `
-						<div><strong>ID:</strong> ${node.id}</div>
-						${originalNode.bucket ? `<div><strong>Bucket:</strong> ${fmtVal(originalNode.bucket)}</div>` : ''}
-						${originalNode.key ? `<div><strong>Key:</strong> ${fmtVal(originalNode.key)}</div>` : ''}
-						${originalNode.urlMode ? `<div><strong>URL Mode:</strong> ${fmtVal(originalNode.urlMode)}</div>` : ''}
-						${originalNode.propertyValue !== undefined && fmtVal(originalNode.propertyValue) !== '' ? `<div><strong>Value:</strong> ${fmtVal(originalNode.propertyValue)}</div>` : ''}
-						${originalNode.propertyValueTimestamp ? `<div><strong>Timestamp:</strong> ${fmtVal(originalNode.propertyValueTimestamp)}</div>` : ''}
-						${originalNode.propertyDataType ? `<div><strong>Data Type:</strong> ${fmtUri(originalNode.propertyDataType)}</div>` : ''}
-						${originalNode.propertyUnit ? `<div><strong>Unit:</strong> ${fmtUri(originalNode.propertyUnit)}</div>` : ''}
-						${originalNode.propertySemanticID ? `<div><strong>Semantic ID:</strong> ${fmtUri(originalNode.propertySemanticID)}</div>` : ''}
-						${originalNode.propertyConnection ? `<div><strong>Connection:</strong> ${fmtUri(originalNode.propertyConnection)}</div>` : ''}
-						${originalNode.description ? `<div><strong>Description:</strong> ${fmtVal(originalNode.description)}</div>` : ''}
-					`;
-					break;
-				case 'SINDITKG':
-						detailsHTML = `
-							<div><strong>URI:</strong> ${originalNode.uri || node.id}</div>
-							${originalNode.assets ? `<div><strong>Assets:</strong> ${originalNode.assets.length}</div>` : ''}
-							${originalNode.dataConnections ? `<div><strong>Data Connections:</strong> ${originalNode.dataConnections.length}</div>` : ''}
-						`;
-						break;
-					default:
-						detailsHTML = `<div><strong>ID:</strong> ${node.id}</div>`;
-				}
-
-				return detailsHTML;
-			}
-
 			// Create node elements
 			const nodeElements = g.selectAll<SVGGElement, D3Node>('.node')
 				.data(nodes)
@@ -1215,18 +1078,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 						tooltip
 							.style('left', `${event.offsetX + 10}px`)
 							.style('top', `${event.offsetY + 10}px`)
-							.html(`
-								<div class="tooltip-content">
-									<div class="tooltip-title">
-										${d.name}
-										${d.isPinned ? '<span class="pin-indicator">📌</span>' : ''}
-									</div>
-									<div class="tooltip-type" style="color: #60a5fa; font-weight: 600; margin: 4px 0;">${d.nodeType}</div>
-									<div class="tooltip-body" style="font-size: 11px; line-height: 1.5;">
-										${getNodeDetailsHTML(d)}
-									</div>
-								</div>
-							`)
+							.call((sel) => renderTooltip(sel.node() as HTMLDivElement, nodeTooltipContent(d)))
 							.transition()
 							.duration(200)
 							.style('opacity', 0.95);
