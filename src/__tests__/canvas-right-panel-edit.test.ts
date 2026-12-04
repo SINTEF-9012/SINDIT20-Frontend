@@ -414,6 +414,14 @@ describe('relationship edit value (FE-18)', () => {
 		expect(backend.createRelationship.mock.calls[0][0].relationshipValue).toBe(8);
 	});
 
+	it('keeps the relationship when the edited value is not valid for its datatype', async () => {
+		const typed = { '@value': '5', '@type': 'http://www.w3.org/2001/XMLSchema#int' };
+		const button = await editRelationship(typed, { 'rp-rel-value': 'abc' });
+		await waitFor(() => expect(button.disabled).toBe(false));
+		expect(backend.deleteRelationship).not.toHaveBeenCalled();
+		expect(backend.createRelationship).not.toHaveBeenCalled();
+	});
+
 	it('keeps the relationship when the edited value is not a record', async () => {
 		const button = await editRelationship({ a: 1 }, { 'rp-rel-value': '[1]' });
 		await waitFor(() => expect(button.disabled).toBe(false));

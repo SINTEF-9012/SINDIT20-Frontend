@@ -4,7 +4,12 @@ import { toFormText, fromFormText, putIfChanged } from '$lib/utils/edit-form';
 const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock('$lib/api-client', () => ({ authenticatedFetch: fetchMock }));
 
-import { updateNode } from '$apis/sindit-backend/kg';
+import {
+	updateNode,
+	createAbstractPropertyNode,
+	createDatabasePropertyNode
+} from '$apis/sindit-backend/kg';
+import type { AbstractAssetProperty, DatabaseProperty } from '$lib/types';
 
 describe('toFormText', () => {
 	it('shows stored values as text, records as JSON', () => {
@@ -42,6 +47,21 @@ describe('fromFormText', () => {
 		expect(fromFormText('42', undefined)).toBe('42');
 	});
 
+	it('rejects text that is not valid for a typed literal', () => {
+		const int = { '@value': '5', '@type': 'http://www.w3.org/2001/XMLSchema#int' };
+		expect(() => fromFormText('abc', int, 'Value')).toThrow(/Value must be a valid int/);
+		expect(() => fromFormText('1.5', int)).toThrow(/valid int/);
+		expect(fromFormText('7', int)).toEqual({ ...int, '@value': '7' });
+		const dbl = { '@value': 2.5, '@type': 'xsd:double' };
+		expect(() => fromFormText('x', dbl)).toThrow(/valid double/);
+		expect(fromFormText('1e3', dbl)).toEqual({ ...dbl, '@value': 1000 });
+		const bool = { '@value': true, '@type': 'xsd:boolean' };
+		expect(() => fromFormText('maybe', bool)).toThrow(/valid boolean/);
+		expect(fromFormText('false', bool)).toEqual({ ...bool, '@value': false });
+		const text = { '@value': 'a', '@language': 'en' };
+		expect(fromFormText('abc', text)).toEqual({ ...text, '@value': 'abc' });
+	});
+
 	it('rejects text that is not JSON of the stored shape', () => {
 		expect(() => fromFormText('{a:', { a: 1 }, 'Property Value')).toThrow(
 			/Property Value must be a JSON record/
@@ -75,5 +95,29 @@ describe('updateNode request (FE-19)', () => {
 		const body = JSON.parse(fetchMock.mock.calls[0][1].body);
 		expect(body).toHaveProperty('assetDescription', null);
 		expect(body).not.toHaveProperty('assetType');
+	});
+});
+
+describe('property create requests', () => {
+	it('send a value of 0 or false and a timestamp of 0', async () => {
+		fetchMock
+			.mockReset()
+			.mockImplementation(async () => new Response(JSON.stringify({ result: true })));
+		const base = { id: 'ws/p', propertyName: 'P', description: '' };
+		await createAbstractPropertyNode({
+			...base,
+			nodeType: 'AbstractAssetProperty',
+			propertyValue: false,
+			propertyValueTimestamp: 0
+		} as AbstractAssetProperty);
+		await createDatabasePropertyNode({
+			...base,
+			nodeType: 'DatabaseProperty',
+			propertyValue: 0
+		} as DatabaseProperty);
+
+		const bodies = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body));
+		expect(bodies[0]).toMatchObject({ propertyValue: false, propertyValueTimestamp: 0 });
+		expect(bodies[1]).toMatchObject({ propertyValue: 0 });
 	});
 });

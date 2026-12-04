@@ -16,15 +16,52 @@ export function toFormText(value: unknown): string {
 	return String(value);
 }
 
+const INTEGER_TYPES = [
+	'integer',
+	'int',
+	'long',
+	'short',
+	'byte',
+	'nonnegativeinteger',
+	'positiveinteger',
+	'nonpositiveinteger',
+	'negativeinteger',
+	'unsignedlong',
+	'unsignedint',
+	'unsignedshort',
+	'unsignedbyte'
+];
+const NUMBER_TYPES = ['decimal', 'float', 'double'];
+
+/** Throws if the text is not valid for a literal's numeric or boolean XSD datatype. */
+function checkDatatype(text: string, literal: Record<string, unknown>, field: string): void {
+	const type = literal['@type'];
+	if (typeof type !== 'string') return;
+	const name = type.slice(Math.max(type.lastIndexOf('#'), type.lastIndexOf(':')) + 1).toLowerCase();
+	const t = text.trim();
+	const n = Number(t);
+	const valid = INTEGER_TYPES.includes(name)
+		? t !== '' && Number.isInteger(n)
+		: NUMBER_TYPES.includes(name)
+			? t !== '' && Number.isFinite(n)
+			: name === 'boolean'
+				? ['true', 'false', '1', '0'].includes(t.toLowerCase())
+				: true;
+	if (!valid) throw new Error(`${field} must be a valid ${name}, as the stored value is one.`);
+}
+
 /**
  * The value to send for the edited text of a field whose stored value was `original`: a
  * number, boolean, record or list again when it was one, otherwise the text; a JSON-LD literal
- * keeps its other keys (datatype, language) with the new value. Text that is not a number or
+ * keeps its other keys (datatype, language) with the new value, which must be valid for a
+ * numeric or boolean XSD datatype. Text that is not a number or
  * boolean is sent as text; text that is not a JSON record (or list) where one was stored throws.
  */
 export function fromFormText(text: string, original: unknown, field = 'The value'): unknown {
 	if (isLiteral(original)) {
-		return { ...original, '@value': fromFormText(text, original['@value'], field) };
+		const value = fromFormText(text, original['@value'], field);
+		checkDatatype(text, original, field);
+		return { ...original, '@value': value };
 	}
 	if (typeof original === 'number') {
 		const n = Number(text);
