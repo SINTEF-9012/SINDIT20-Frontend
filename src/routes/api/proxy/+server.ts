@@ -43,14 +43,20 @@ function failureResponse(kind: UpstreamFailure, method: string, path: string) {
 }
 
 /**
- * Fetches from the backend and reads the whole body within `timeoutMs`.
- * Throws UpstreamError('timeout' | 'unreachable') instead of a raw fetch error.
+ * Fetches from the backend and reads the whole body within `timeoutMs`; for a status
+ * where `skipBody` is true the body is not needed, so it is dropped unread and the answer
+ * depends on the status alone. Throws UpstreamError('timeout' | 'unreachable') instead
+ * of a raw fetch error.
  */
-async function fetchUpstream(url: string, init: RequestInit, timeoutMs: number) {
+async function fetchUpstream(url: string, init: RequestInit, timeoutMs: number, skipBody: (status: number) => boolean = () => false) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
         const res = await fetch(url, { ...init, signal: controller.signal });
+        if (skipBody(res.status)) {
+            res.body?.cancel().catch(() => {});
+            return { status: res.status, ok: res.ok, text: '' };
+        }
         const text = await res.text();
         return { status: res.status, ok: res.ok, text };
     } catch {
@@ -60,13 +66,16 @@ async function fetchUpstream(url: string, init: RequestInit, timeoutMs: number) 
     }
 }
 
+// The token endpoint's answer to credentials it does not accept.
+const isCredentialsRejection = (status: number) => status === 401 || status === 403;
+
 async function getToken(username: string, password: string) {
     const res = await fetchUpstream(`${API_BASE_URL}/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ username, password })
-    }, TOKEN_TIMEOUT_MS);
-    if (res.status === 401 || res.status === 403) throw new CredentialsRejected('Credentials rejected');
+    }, TOKEN_TIMEOUT_MS, isCredentialsRejection);
+    if (isCredentialsRejection(res.status)) throw new CredentialsRejected('Credentials rejected');
     if (!res.ok) throw new UpstreamError('error');
     let access_token: unknown;
     try {
@@ -79,7 +88,7 @@ async function getToken(username: string, password: string) {
     return access_token;
 }
 
-async function proxyToBackend({ target, method, token, body, timeoutMs = BACKEND_TIMEOUT_MS }: { target: ProxyTarget, method: string, token: string, body?: any, timeoutMs?: number }) {
+async function proxyToBackend({ target, method, token, body, timeoutMs = BACKEND_TIMEOUT_MS, withSession = false }: { target: ProxyTarget, method: string, token: string, body?: any, timeoutMs?: number, withSession?: boolean }) {
     // The path is checked by resolveProxyTarget; the query goes on as the page encoded it,
     // so values (e.g. node URIs with '?' or '&') reach the backend unchanged.
     let url = `${API_BASE_URL}/${target.path}`;
@@ -95,7 +104,8 @@ async function proxyToBackend({ target, method, token, body, timeoutMs = BACKEND
     // Log the path only: query strings and bodies can carry secrets (e.g. /vault/secret),
     // usernames, node URIs and search terms (FE-45).
     console.log(`Proxying ${method} request to: ${API_BASE_URL}/${target.path}`);
-    return fetchUpstream(url, options, timeoutMs);
+    // With a session, a 401 leads to a token renewal (or a failure) and its body is never used.
+    return fetchUpstream(url, options, timeoutMs, (status) => withSession && status === 401);
 }
 
 // Passes the backend's JSON answer (or an empty 204/205/304) to the page with its status;
@@ -152,7 +162,7 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
             }
         }
 
-        let backendRes = await proxyToBackend({ target, method, token, body });
+        let backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
 
         if (backendRes.status === 401) {
             // Token expired, renew. Only a rejection of the stored credentials ends the
@@ -166,8 +176,14 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
                 }
                 throw e;
             }
+            // The new token is kept even if the retry below fails: it was issued for the
+            // stored credentials, and the next request can use it without renewing again.
             cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-            backendRes = await proxyToBackend({ target, method, token, body });
+            backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
+            // The token service has just accepted the credentials, so a second 401 means the
+            // backend cannot check tokens right now, not that the session ended: no retry,
+            // and the page keeps its session.
+            if (backendRes.status === 401) return failureResponse('error', method, target.path);
         }
 
         return toPageResponse(backendRes, method, target.path);

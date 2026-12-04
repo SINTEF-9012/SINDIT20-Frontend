@@ -31,6 +31,9 @@ export class AuthState {
 	loading = writable<boolean>(false);
 	error = writable<string | null>(null);
 	private toastState: ReturnType<typeof getToastState>;
+	// Counts sign-ins and sign-outs, so a session check that started before one of
+	// them does not change the state afterwards.
+	private sessionChanges = 0;
 
 	constructor() {
 		this.toastState = getToastState();
@@ -66,6 +69,7 @@ export class AuthState {
 	}
 
 	async signIn(username: string, password: string) {
+		this.sessionChanges++;
 		this.loading.set(true);
 		this.error.set(null);
 		try {
@@ -108,6 +112,7 @@ export class AuthState {
 	}
 
 	async validateSession() {
+		const startedAt = this.sessionChanges;
 		let status: number | null = null;
 		try {
 			// Call a lightweight endpoint to verify the session is still valid
@@ -118,6 +123,8 @@ export class AuthState {
 		} catch {
 			// No answer (network error): the session could not be checked
 		}
+		// Signed in or out while the check was running: its answer is out of date
+		if (this.sessionChanges !== startedAt) return;
 		if (status === 401) {
 			// The proxy or the backend rejected the session: clear state
 			this.user.set(null);
@@ -134,6 +141,7 @@ export class AuthState {
 	}
 
 	async signOut() {
+		this.sessionChanges++;
 		this.user.set(null);
 		this.isAuthenticated.set(false);
 		if (browser) {

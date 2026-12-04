@@ -1,6 +1,7 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST, DELETE } from '../routes/api/proxy/+server';
 import { authenticatedFetch } from '$lib/api-client';
+import { get, type Readable } from 'svelte/store';
 
 // FE-09: backend outages, timeouts and answers that are not JSON give the page a 502/504
 // with a generic message instead of an unhandled error or a request that never ends.
@@ -19,7 +20,8 @@ vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 vi.mock('$lib/components/states/toast-state.svelte', () => ({
-	getToastState: vi.fn().mockReturnValue({ add: vi.fn() })
+	// A plain function: restoreAllMocks() in afterEach must not reset it
+	getToastState: () => ({ add: () => {} })
 }));
 
 vi.mock('svelte', async (importOriginal) => ({
@@ -67,6 +69,19 @@ function hangingFetch() {
 				);
 			})
 	);
+}
+
+// A response whose headers arrive but whose body never finishes (it fails only when
+// the request is aborted).
+function stalledBodyResponse(status: number, init?: RequestInit) {
+	const body = new ReadableStream({
+		start(controller) {
+			init?.signal?.addEventListener('abort', () =>
+				controller.error(new DOMException('This operation was aborted', 'AbortError'))
+			);
+		}
+	});
+	return new Response(body, { status, headers: { 'Content-Type': 'application/json' } });
 }
 
 const HANDLERS = { GET, POST, DELETE } as const;
@@ -300,9 +315,70 @@ describe('token renewal failures (FE-10)', () => {
 			})
 		);
 
+		const cookies = cookieJar();
+
+		const res = await callProxy('GET', '/api/proxy?endpoint=kg/nodes', cookies);
+
+		expect(res.status).toBe(502);
+		// The renewal itself succeeded: its token is kept for the next request.
+		expect(cookies.jar.get('api_token')).toBe('new-token');
+	});
+
+	it('returns 502 without another retry when the backend rejects the renewed token too', async () => {
+		const backend = vi.fn(async (url: string) =>
+			url === `${BACKEND}/token`
+				? jsonResponse({ access_token: 'new-token', token_type: 'bearer' })
+				: jsonResponse({ detail: 'Could not validate credentials' }, 401)
+		);
+		vi.stubGlobal('fetch', backend);
+
 		const res = await callProxy('GET', '/api/proxy?endpoint=kg/nodes');
 
 		expect(res.status).toBe(502);
+		expect(backend).toHaveBeenCalledTimes(3);
+	});
+
+	it('ends the session on a 403 from the token endpoint even if its body never finishes', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) =>
+				url === `${BACKEND}/token`
+					? stalledBodyResponse(403, init)
+					: jsonResponse({ detail: 'expired' }, 401)
+			)
+		);
+		const cookies = cookieJar();
+
+		const pending = callProxy('GET', '/api/proxy?endpoint=kg/nodes', cookies);
+		await vi.advanceTimersByTimeAsync(15_000);
+		const res = await pending;
+
+		expect(res.status).toBe(401);
+		expect(cookies.set).not.toHaveBeenCalled();
+	});
+
+	it('renews the token on a backend 401 even if its body never finishes', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === `${BACKEND}/token`) {
+					return jsonResponse({ access_token: 'new-token', token_type: 'bearer' });
+				}
+				const auth = new Headers(init?.headers).get('Authorization');
+				return auth === 'Bearer old-token'
+					? stalledBodyResponse(401, init)
+					: jsonResponse([{ uri: 'n1' }]);
+			})
+		);
+
+		const pending = callProxy('GET', '/api/proxy?endpoint=kg/nodes');
+		await vi.advanceTimersByTimeAsync(60_000);
+		const res = await pending;
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual([{ uri: 'n1' }]);
 	});
 
 	describe('seen from the page (authenticatedFetch through the proxy)', () => {
@@ -345,6 +421,21 @@ describe('token renewal failures (FE-10)', () => {
 			window.removeEventListener('sindit:unauthorized', unauthorized);
 		});
 
+		it('a backend that rejects the renewed token does not sign out', async () => {
+			const { unauthorized } = wire(async (url: string) =>
+				url === `${BACKEND}/token`
+					? jsonResponse({ access_token: 'new-token', token_type: 'bearer' })
+					: jsonResponse({ detail: 'Could not validate credentials' }, 401)
+			);
+
+			const res = await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
+
+			expect(res.status).toBe(502);
+			expect(unauthorized).not.toHaveBeenCalled();
+			expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+			window.removeEventListener('sindit:unauthorized', unauthorized);
+		});
+
 		it('rejected credentials during renewal still sign out', async () => {
 			const { unauthorized } = wire(
 				backendWithExpiredToken(() => Promise.resolve(jsonResponse({ detail: 'no' }, 401)))
@@ -371,17 +462,66 @@ describe('session check on page load (FE-10)', () => {
 		localStorage.clear();
 	});
 
+	// Lets pending promise callbacks (the constructor's session check) run.
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+	function read(auth: { isAuthenticated: Readable<boolean>; user: Readable<unknown> }) {
+		return { isAuthenticated: get(auth.isAuthenticated), user: get(auth.user) };
+	}
+
+	// Constructs the auth state with a saved profile; the constructor starts the check.
 	async function checkedAuthState(pageFetch: ReturnType<typeof vi.fn>) {
 		vi.stubGlobal('fetch', pageFetch);
 		const { AuthState } = await import('$lib/components/states/auth.svelte');
 		const auth = new AuthState();
-		await auth.validateSession();
-		let isAuthenticated: boolean | undefined;
-		let user: unknown;
-		auth.isAuthenticated.subscribe((v) => (isAuthenticated = v))();
-		auth.user.subscribe((v) => (user = v))();
-		return { isAuthenticated, user };
+		await settle();
+		expect(pageFetch).toHaveBeenCalledTimes(1);
+		return read(auth);
 	}
+
+	// A page fetch whose session check (ws/get) answers only when `answer` is called.
+	function deferredCheck() {
+		let answer: (res: Response | Error) => void = () => {};
+		const check = new Promise<Response>((resolve, reject) => {
+			answer = (res) => (res instanceof Error ? reject(res) : resolve(res));
+		});
+		const pageFetch = vi.fn(async (input: string) => {
+			if (input.includes('endpoint=ws/get')) return check;
+			if (input.includes('endpoint=login')) return jsonResponse({ success: true });
+			if (input.includes('endpoint=users/me')) return jsonResponse({ username: 'bob' });
+			return jsonResponse({ success: true });
+		});
+		return { pageFetch, answer: (res: Response | Error) => answer(res) };
+	}
+
+	it('a check that fails after a sign-out does not sign the user back in', async () => {
+		const { pageFetch, answer } = deferredCheck();
+		vi.stubGlobal('fetch', pageFetch);
+		const { AuthState } = await import('$lib/components/states/auth.svelte');
+		const auth = new AuthState();
+
+		// e.g. another request got a 401 and the layout signed out (sindit:unauthorized)
+		await auth.signOut();
+		answer(new TypeError('Failed to fetch'));
+		await settle();
+
+		expect(read(auth)).toEqual({ isAuthenticated: false, user: null });
+		expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+	});
+
+	it('a 401 from a check that started before a new sign-in does not sign out', async () => {
+		const { pageFetch, answer } = deferredCheck();
+		vi.stubGlobal('fetch', pageFetch);
+		const { AuthState } = await import('$lib/components/states/auth.svelte');
+		const auth = new AuthState();
+
+		await auth.signIn('bob', 'pw');
+		answer(jsonResponse({ error: 'Not authenticated' }, 401));
+		await settle();
+
+		expect(read(auth)).toEqual({ isAuthenticated: true, user: { username: 'bob' } });
+		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'bob' });
+	});
 
 	it.each([500, 502, 503, 504])('stays signed in when the check answers %i', async (status) => {
 		const state = await checkedAuthState(
