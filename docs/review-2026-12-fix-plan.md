@@ -507,7 +507,7 @@ Backend B3.10 (full pages) and B2.5 (refresh status) are merged into backend dev
 **Tests:** `npm test` passes on a fresh clone.
 
 #### CHECKPOINT DEC-15 – Dependency upgrades
-Answer decision 15; then add the upgrade item for the npm audit results (2 critical, 20 high in production dependencies, incl. nodemailer and svelte) to this list.
+Decision 15 is answered (owner, 2026-12-04: one upgrade item per repository). Still to do: add the upgrade item for the npm audit results (2 critical, 20 high in production dependencies, incl. nodemailer and svelte) to this list.
 
 #### CHECKPOINT DECISIONS – Remaining decisions
 Decisions 12–14 (X-06, X-03, FE-44) gate the remaining frontend issues. Answer them; their items are added then.
