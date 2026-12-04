@@ -19,21 +19,23 @@ export function toFormText(value: unknown): string {
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 
 // Integer datatypes with their bounds (undefined: unbounded), checked with BigInt
-const INTEGER_BOUNDS: Record<string, [bigint | undefined, bigint | undefined]> = {
-	integer: [undefined, undefined],
-	nonPositiveInteger: [undefined, 0n],
-	negativeInteger: [undefined, -1n],
-	nonNegativeInteger: [0n, undefined],
-	positiveInteger: [1n, undefined],
-	long: [-(2n ** 63n), 2n ** 63n - 1n],
-	int: [-(2n ** 31n), 2n ** 31n - 1n],
-	short: [-(2n ** 15n), 2n ** 15n - 1n],
-	byte: [-128n, 127n],
-	unsignedLong: [0n, 2n ** 64n - 1n],
-	unsignedInt: [0n, 2n ** 32n - 1n],
-	unsignedShort: [0n, 65535n],
-	unsignedByte: [0n, 255n]
-};
+const INTEGER_BOUNDS = new Map<string, [bigint | undefined, bigint | undefined]>(
+	Object.entries({
+		integer: [undefined, undefined],
+		nonPositiveInteger: [undefined, 0n],
+		negativeInteger: [undefined, -1n],
+		nonNegativeInteger: [0n, undefined],
+		positiveInteger: [1n, undefined],
+		long: [-(2n ** 63n), 2n ** 63n - 1n],
+		int: [-(2n ** 31n), 2n ** 31n - 1n],
+		short: [-(2n ** 15n), 2n ** 15n - 1n],
+		byte: [-128n, 127n],
+		unsignedLong: [0n, 2n ** 64n - 1n],
+		unsignedInt: [0n, 2n ** 32n - 1n],
+		unsignedShort: [0n, 65535n],
+		unsignedByte: [0n, 255n]
+	})
+);
 // Lexical forms of XML Schema 1.1, after whitespace is collapsed
 const INTEGER = /^[+-]?\d+$/;
 const DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
@@ -53,10 +55,11 @@ function xsdName(type: unknown): string | undefined {
  * other datatypes are not checked.
  */
 function validForDatatype(text: string, name: string): boolean {
-	if (name in INTEGER_BOUNDS) {
+	const bounds = INTEGER_BOUNDS.get(name);
+	if (bounds) {
 		if (!INTEGER.test(text)) return false;
 		const n = BigInt(text);
-		const [min, max] = INTEGER_BOUNDS[name];
+		const [min, max] = bounds;
 		return (min === undefined || n >= min) && (max === undefined || n <= max);
 	}
 	if (name === 'decimal') return DECIMAL.test(text);
@@ -82,8 +85,11 @@ export function fromFormText(text: string, original: unknown, field = 'The value
 		return { ...original, '@value': fromFormText(text, original['@value'], field) };
 	}
 	if (typeof original === 'number') {
-		const n = Number(text);
-		return text.trim() !== '' && Number.isFinite(n) ? n : text;
+		const t = text.trim();
+		const n = Number(t);
+		// An integer JSON can't carry exactly (beyond 2^53) stays text, as it was typed
+		if (INTEGER.test(t) && !Number.isSafeInteger(n)) return text;
+		return t !== '' && Number.isFinite(n) ? n : text;
 	}
 	if (typeof original === 'boolean') {
 		const lower = text.trim().toLowerCase();

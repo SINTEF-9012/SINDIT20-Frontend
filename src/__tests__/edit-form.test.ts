@@ -85,9 +85,26 @@ describe('fromFormText', () => {
 		expect(() => fromFormText('TRUE', xsd('boolean', 'false'))).toThrow(/xsd:boolean/);
 	});
 
+	it('keeps an integer JSON cannot carry exactly as text', () => {
+		const long = {
+			'@value': 1,
+			'@type': 'http://www.w3.org/2001/XMLSchema#long'
+		};
+		const sent = fromFormText('9223372036854775807', long);
+		expect(sent).toEqual({ ...long, '@value': '9223372036854775807' });
+		expect(JSON.stringify(sent)).toContain('"9223372036854775807"');
+		expect(fromFormText('9007199254740993', 42)).toBe('9007199254740993');
+		expect(fromFormText('9007199254740991', 42)).toBe(9007199254740991);
+	});
+
 	it('leaves other literals unchecked', () => {
 		const custom = { '@value': '5', '@type': 'urn:example:int' };
 		expect(fromFormText('abc', custom)).toEqual({ ...custom, '@value': 'abc' });
+		for (const name of ['constructor', 'toString', '__proto__']) {
+			const odd = { '@value': 1, '@type': `xsd:${name}` };
+			expect(fromFormText('abc', odd)).toEqual({ ...odd, '@value': 'abc' });
+			expect(fromFormText('2', odd)).toEqual({ ...odd, '@value': 2 });
+		}
 		const date = { '@value': '2024-01-01', '@type': 'xsd:date' };
 		expect(fromFormText('soon', date)).toEqual({ ...date, '@value': 'soon' });
 		const text = { '@value': 'a', '@language': 'en' };

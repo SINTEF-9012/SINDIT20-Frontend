@@ -433,6 +433,17 @@ describe('relationship edit value (FE-18)', () => {
 		expect(backend.createRelationship).not.toHaveBeenCalled();
 	});
 
+	it('sends an xsd:long beyond 2^53 exactly', async () => {
+		const long = { '@value': 1, '@type': 'http://www.w3.org/2001/XMLSchema#long' };
+		await editRelationship(long, { 'rp-rel-value': '9223372036854775807' });
+		await waitFor(() => expect(backend.createRelationship).toHaveBeenCalledTimes(1));
+		const body = JSON.stringify(backend.createRelationship.mock.calls[0][0]);
+		expect(JSON.parse(body).relationshipValue).toEqual({
+			...long,
+			'@value': '9223372036854775807'
+		});
+	});
+
 	it('keeps the relationship when the edited value is not a record', async () => {
 		const button = await editRelationship({ a: 1 }, { 'rp-rel-value': '[1]' });
 		await waitFor(() => expect(button.disabled).toBe(false));
