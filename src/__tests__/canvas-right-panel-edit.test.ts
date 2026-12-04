@@ -78,7 +78,17 @@ const flow = {
 	class_uri: nodeClasses.TimeseriesProperty,
 	label: 'flow',
 	propertyName: 'Flow',
-	propertyConnection: { uri: uri('ws/influx') }
+	propertyConnection: { uri: uri('ws/influx') },
+	timeseriesTags: { site: 'north' }
+};
+// A streaming property saved without a connection
+const level = {
+	uri: uri('ws/level'),
+	class_uri: nodeClasses.StreamingProperty,
+	label: 'level',
+	propertyName: 'Level',
+	streamingTopic: 'tank/level',
+	streamingPath: 'value'
 };
 
 let container: HTMLElement;
@@ -93,7 +103,7 @@ beforeEach(async () => {
 	rightPanelState.set({ type: null, mode: 'create' });
 	({ container } = render(RightPanelHarness, { props: { onStates: (s) => (states = s) } }));
 	await addNodesToStates(
-		[pump, speed, settings, running, flow],
+		[pump, speed, settings, running, flow, level],
 		states.nodesState,
 		states.propertiesState,
 		states.connectionsState
@@ -132,11 +142,16 @@ async function type(id: string, value: string) {
 	await fireEvent.input(input);
 }
 
-async function save() {
+async function clickSave() {
 	const button = Array.from(container.querySelectorAll('button')).find(
 		(b) => b.textContent?.trim() === 'Save Changes'
 	)!;
 	await fireEvent.click(button);
+	return button;
+}
+
+async function save() {
+	await clickSave();
 	await waitFor(() => expect(backend.updateNode).toHaveBeenCalledTimes(1));
 	return backend.updateNode.mock.calls[0][0] as Record<string, unknown>;
 }
@@ -148,13 +163,57 @@ describe('edit form payload (FE-18, FE-19)', () => {
 		await type('rp-asset-desc', '');
 
 		const payload = await save();
-		expect(payload).toEqual({
-			uri: 'ws/pump',
-			assetDescription: null,
-			assetProperties: [{ uri: uri('ws/speed') }]
-		});
+		// Linked properties unchanged: not sent, so a link added elsewhere meanwhile stays
+		expect(payload).toEqual({ uri: 'ws/pump', assetDescription: null });
 		// JSON drops undefined; null must reach the backend
 		expect(JSON.parse(JSON.stringify(payload))).toHaveProperty('assetDescription', null);
+	});
+
+	it('sends the linked properties only when their members changed', async () => {
+		await edit('ws/pump');
+		const box = Array.from(container.querySelectorAll('.prop-list-item'))
+			.find((el) => el.querySelector('.prop-list-name')?.textContent === 'Settings')!
+			.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+		await fireEvent.click(box);
+
+		const payload = await save();
+		expect(payload).toEqual({
+			uri: 'ws/pump',
+			assetProperties: [{ uri: uri('ws/speed') }, { uri: uri('ws/settings') }]
+		});
+	});
+
+	it('clears the connection of a timeseries property with null', async () => {
+		await edit('ws/flow');
+		const conn = field<HTMLSelectElement>('rp-prop-conn');
+		conn.value = '';
+		await fireEvent.change(conn);
+
+		const payload = await save();
+		expect(payload).toEqual({ uri: 'ws/flow', propertyConnection: null });
+	});
+
+	it('saves a streaming property that has no connection', async () => {
+		await edit('ws/level');
+		await type('rp-prop-desc', 'Tank level');
+
+		const payload = await save();
+		expect(payload).toEqual({ uri: 'ws/level', propertyDescription: 'Tank level' });
+	});
+
+	it('sends null for timeseries tags erased after an invalid entry', async () => {
+		await edit('ws/flow');
+		const tags = field<HTMLTextAreaElement>('rp-ts-tags');
+		tags.value = '{site:';
+		await fireEvent.input(tags);
+		await clickSave();
+		await waitFor(() => expect(container.querySelector('.error-hint')).not.toBeNull());
+		expect(backend.updateNode).not.toHaveBeenCalled();
+
+		tags.value = '';
+		await fireEvent.input(tags);
+		const payload = await save();
+		expect(payload).toEqual({ uri: 'ws/flow', timeseriesTags: null });
 	});
 
 	it('sends null for a cleared connection', async () => {
@@ -231,6 +290,16 @@ describe('edit form payload (FE-18, FE-19)', () => {
 		await waitFor(() => expect(button.disabled).toBe(false));
 		expect(backend.updateNode).not.toHaveBeenCalled();
 	});
+
+	it('rejects valid JSON of another shape for a record value', async () => {
+		await edit('ws/settings');
+		for (const text of ['42', 'null', '[1]']) {
+			await type('rp-prop-val', text);
+			const button = await clickSave();
+			await waitFor(() => expect(button.disabled).toBe(false));
+		}
+		expect(backend.updateNode).not.toHaveBeenCalled();
+	});
 });
 
 describe('edit form type and URI (FE-24)', () => {
@@ -244,14 +313,23 @@ describe('edit form type and URI (FE-24)', () => {
 		expect(field('rp-uri').disabled).toBe(false);
 	});
 
-	it('keeps the type when another kind of connection is chosen', async () => {
+	it('offers a timeseries property only connections of its kind', async () => {
 		await edit('ws/flow');
+		const options = Array.from(field<HTMLSelectElement>('rp-prop-conn').options, (o) => o.value);
+		expect(options).toEqual(['', 'ws/influx']);
+		expect(field<HTMLSelectElement>('rp-node-type').value).toBe('TimeseriesProperty');
+	});
+
+	it('keeps a generic property its type when a connection is chosen', async () => {
+		await edit('ws/speed');
 		const conn = field<HTMLSelectElement>('rp-prop-conn');
 		conn.value = 'ws/mqtt';
 		await fireEvent.change(conn);
-
-		expect(field<HTMLSelectElement>('rp-node-type').value).toBe('TimeseriesProperty');
+		expect(field<HTMLSelectElement>('rp-node-type').value).toBe('AbstractAssetProperty');
 		expect(field('rp-stream-topic')).toBeNull();
+
+		const payload = await save();
+		expect(payload).toEqual({ uri: 'ws/speed', propertyConnection: { uri: uri('ws/mqtt') } });
 	});
 });
 
@@ -302,27 +380,44 @@ describe('nodes store after an edit (FE-48)', () => {
 });
 
 describe('relationship edit value (FE-18)', () => {
-	it('recreates the relationship with its value in the stored type', async () => {
-		const rel = {
-			id: 'rel-1',
-			nodeType: 'ConsistOfRelationship',
-			relationshipType: 'consistsOf',
-			relationshipValue: 7,
-			relationshipSource: { uri: uri('ws/pump') },
-			relationshipTarget: { uri: uri('ws/speed') }
-		};
-		rightPanelState.set({ type: 'relationship', mode: 'update', data: rel });
-		await waitFor(() => expect(field('rp-rel-desc')).not.toBeNull());
-		await type('rp-rel-desc', 'Shaft');
-		const button = Array.from(container.querySelectorAll('button')).find(
-			(b) => b.textContent?.trim() === 'Save Changes'
-		)!;
-		await fireEvent.click(button);
+	const rel = (relationshipValue: unknown) => ({
+		id: 'rel-1',
+		nodeType: 'ConsistOfRelationship',
+		relationshipType: 'consistsOf',
+		relationshipValue,
+		relationshipSource: { uri: uri('ws/pump') },
+		relationshipTarget: { uri: uri('ws/speed') }
+	});
 
+	async function editRelationship(value: unknown, edits: Record<string, string>) {
+		rightPanelState.set({ type: 'relationship', mode: 'update', data: rel(value) });
+		await waitFor(() => expect(field('rp-rel-desc')).not.toBeNull());
+		for (const [id, text] of Object.entries(edits)) await type(id, text);
+		return clickSave();
+	}
+
+	it('keeps an untouched value exactly as stored', async () => {
+		for (const value of [7, ' spaced ', '', { '@value': '5', '@type': 'xsd:int' }]) {
+			backend.createRelationship.mockClear();
+			await editRelationship(value, { 'rp-rel-desc': 'Shaft' });
+			await waitFor(() => expect(backend.createRelationship).toHaveBeenCalledTimes(1));
+			expect(backend.createRelationship.mock.calls[0][0]).toMatchObject({
+				relationshipDescription: 'Shaft',
+				relationshipValue: value
+			});
+		}
+	});
+
+	it('sends an edited value in the stored type', async () => {
+		await editRelationship(7, { 'rp-rel-value': '8' });
 		await waitFor(() => expect(backend.createRelationship).toHaveBeenCalledTimes(1));
-		expect(backend.createRelationship.mock.calls[0][0]).toMatchObject({
-			relationshipDescription: 'Shaft',
-			relationshipValue: 7
-		});
+		expect(backend.createRelationship.mock.calls[0][0].relationshipValue).toBe(8);
+	});
+
+	it('keeps the relationship when the edited value is not a record', async () => {
+		const button = await editRelationship({ a: 1 }, { 'rp-rel-value': '[1]' });
+		await waitFor(() => expect(button.disabled).toBe(false));
+		expect(backend.deleteRelationship).not.toHaveBeenCalled();
+		expect(backend.createRelationship).not.toHaveBeenCalled();
 	});
 });

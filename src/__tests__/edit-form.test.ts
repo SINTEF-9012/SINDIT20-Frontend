@@ -28,7 +28,10 @@ describe('fromFormText', () => {
 		expect(fromFormText('true', false)).toBe(true);
 		expect(fromFormText('{"a":[1]}', { a: 1 })).toEqual({ a: [1] });
 		expect(fromFormText('[2]', [1])).toEqual([2]);
-		expect(fromFormText('7', { '@value': 5 })).toBe(7);
+		expect(fromFormText('7', { '@value': 5, '@type': 'xsd:int' })).toEqual({
+			'@value': 7,
+			'@type': 'xsd:int'
+		});
 	});
 
 	it('sends text otherwise', () => {
@@ -39,10 +42,16 @@ describe('fromFormText', () => {
 		expect(fromFormText('42', undefined)).toBe('42');
 	});
 
-	it('rejects text that is not JSON for a record', () => {
+	it('rejects text that is not JSON of the stored shape', () => {
 		expect(() => fromFormText('{a:', { a: 1 }, 'Property Value')).toThrow(
-			/Property Value must be valid JSON/
+			/Property Value must be a JSON record/
 		);
+		for (const text of ['42', 'null', '"x"', '[1]']) {
+			expect(() => fromFormText(text, { a: 1 })).toThrow(/must be a JSON record/);
+		}
+		for (const text of ['{}', 'null', '3']) {
+			expect(() => fromFormText(text, [1])).toThrow(/must be a JSON list/);
+		}
 	});
 });
 

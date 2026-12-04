@@ -9,7 +9,8 @@ import type {
 	PropertyCollection,
 	NodeUri,
 	Relationship,
-	RelationshipNodeType
+	RelationshipNodeType,
+	StoredValue
 } from '$lib/types';
 import {
 	getBackendUri,
@@ -188,8 +189,8 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		label: string;
 		propertyName: string;
 		propertyDescription: string;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -246,8 +247,8 @@ export async function createStreamingPropertyNode(
 		propertyConnection: { uri: string };
 		streamingPath: string;
 		streamingTopic: string;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -305,8 +306,8 @@ export async function createTimeseriesPropertyNode(
 		timeseriesIdentifiers?: Record<string, any>;
 		timeseriesRetrievalMethod?: string;
 		timeseriesTags?: Record<string, any>;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -369,8 +370,8 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		query?: string;
 		propertyIdentifiers?: Record<string, any>;
 		propertyConnection?: { uri: string };
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -416,8 +417,8 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		key: string;
 		urlMode?: string;
 		propertyConnection?: { uri: string };
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -487,8 +488,8 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		propertyName: string;
 		propertyDescription: string;
 		collectionProperties: any[];
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };

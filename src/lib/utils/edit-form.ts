@@ -18,11 +18,14 @@ export function toFormText(value: unknown): string {
 
 /**
  * The value to send for the edited text of a field whose stored value was `original`: a
- * number, boolean, record or list again when it was one, otherwise the text. Text that is not
- * a number or boolean is sent as text; text that is not valid JSON for a record or list throws.
+ * number, boolean, record or list again when it was one, otherwise the text; a JSON-LD literal
+ * keeps its other keys (datatype, language) with the new value. Text that is not a number or
+ * boolean is sent as text; text that is not a JSON record (or list) where one was stored throws.
  */
 export function fromFormText(text: string, original: unknown, field = 'The value'): unknown {
-	if (isLiteral(original)) return fromFormText(text, original['@value'], field);
+	if (isLiteral(original)) {
+		return { ...original, '@value': fromFormText(text, original['@value'], field) };
+	}
 	if (typeof original === 'number') {
 		const n = Number(text);
 		return text.trim() !== '' && Number.isFinite(n) ? n : text;
@@ -32,11 +35,19 @@ export function fromFormText(text: string, original: unknown, field = 'The value
 		return lower === 'true' ? true : lower === 'false' ? false : text;
 	}
 	if (typeof original === 'object' && original !== null) {
+		const list = Array.isArray(original);
+		const kind = list ? 'list' : 'record';
+		let parsed: unknown;
 		try {
-			return JSON.parse(text);
+			parsed = JSON.parse(text);
 		} catch {
-			throw new Error(`${field} must be valid JSON, as the stored value is a record or list.`);
+			throw new Error(`${field} must be a JSON ${kind}, as the stored value is one.`);
 		}
+		const sameShape = list
+			? Array.isArray(parsed)
+			: typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+		if (!sameShape) throw new Error(`${field} must be a JSON ${kind}, as the stored value is one.`);
+		return parsed;
 	}
 	return text;
 }

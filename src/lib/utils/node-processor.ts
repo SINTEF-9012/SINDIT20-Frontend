@@ -4,8 +4,10 @@ import type { getConnectionsState } from '$lib/components/states/connections.sve
 import type {
 	AbstractAsset,
 	NodeUri,
+	Property,
 	PropertyNodeType,
 	SINDITKG,
+	StoredValue,
 	VisualizableNode
 } from '$lib/types';
 import { getNodeIdFromBackendUri, getNodeClassTypeFromUri } from '$lib/utils/uri';
@@ -57,7 +59,7 @@ export function toVisualizableNode(node: BackendNode): VisualizableNode | null {
 	if (isAssetNodeType(classType)) return assetNodeObject(node, nodeId);
 	if (classType === 'SINDITKG') return sinditKGNodeObject(node, nodeId);
 	if (isPropertyNodeType(classType) && isVisualizablePropertyType(classType)) {
-		return createPropertyNodeObject(node, nodeId, classType) as unknown as VisualizableNode;
+		return createPropertyNodeObject(node, nodeId, classType);
 	}
 	return null;
 }
@@ -173,26 +175,28 @@ function createPropertyNodeObject(
 	node: BackendNode,
 	nodeId: string,
 	classType: PropertyNodeType
-): Record<string, unknown> {
+): VisualizableNode {
 	// Ensure we always have a propertyName
 	const propertyName =
-		getNodeProperty(node, 'propertyName') ||
+		getNodeProperty<string>(node, 'propertyName') ||
 		node.label ||
 		nodeId.split('/').pop() ||
 		'Unknown Property';
 
-	const propertyNode: Record<string, unknown> = {
+	// The fields every property has, in their declared types (values as the backend stores
+	// them: text, numbers, booleans or records), and the type-specific ones below
+	const propertyNode: Property & Record<string, unknown> = {
 		id: nodeId,
 		nodeType: classType,
 		propertyName,
-		description: getNodeProperty(node, 'propertyDescription') ||
-		             getNodeProperty(node, 'description', ''),
-		propertyDataType: getNodeProperty(node, 'propertyDataType'),
-		propertyUnit: getNodeProperty(node, 'propertyUnit'),
-		propertySemanticID: getNodeProperty(node, 'propertySemanticID'),
-		propertyValue: getNodeProperty(node, 'propertyValue'),
-		propertyValueTimestamp: getNodeProperty(node, 'propertyValueTimestamp'),
-		propertyConnection: getNodeProperty(node, 'propertyConnection')
+		description: getNodeProperty<string>(node, 'propertyDescription') ||
+		             getNodeProperty<string>(node, 'description', '') || '',
+		propertyDataType: getNodeProperty<NodeUri>(node, 'propertyDataType'),
+		propertyUnit: getNodeProperty<NodeUri>(node, 'propertyUnit'),
+		propertySemanticID: getNodeProperty<NodeUri | string>(node, 'propertySemanticID'),
+		propertyValue: getNodeProperty<StoredValue>(node, 'propertyValue'),
+		propertyValueTimestamp: getNodeProperty<string | number>(node, 'propertyValueTimestamp'),
+		propertyConnection: getNodeProperty<NodeUri>(node, 'propertyConnection')
 	};
 
 	// Add type-specific fields
@@ -215,10 +219,11 @@ function createPropertyNodeObject(
 	} else if (classType === 'PropertyCollection') {
 		propertyNode.collectionProperties = getNodeProperty(node, 'collectionProperties');
 	} else if (classType === 'AbstractAssetProperty') {
-		propertyNode.propertyValue = getNodeProperty(node, 'propertyValue', '');
+		propertyNode.propertyValue = getNodeProperty<StoredValue>(node, 'propertyValue', '');
 	}
 
-	return propertyNode;
+	// classType is a drawable property type (checked by the callers)
+	return propertyNode as VisualizableNode;
 }
 
 /**

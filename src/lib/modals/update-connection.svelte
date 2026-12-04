@@ -67,7 +67,7 @@
 	}
 
 	function validateConfigJson(value: string): boolean {
-		if (!value.trim()) return true;
+		if (!value.trim()) { configJsonError = ''; return true; }
 		try { JSON.parse(value); configJsonError = ''; return true; }
 		catch { configJsonError = 'Invalid JSON'; return false; }
 	}
@@ -106,18 +106,15 @@
 		if (form.configuration.trim()) {
 			try { JSON.parse(form.configuration); } catch { return; }
 		}
-		const updatedNode: Record<string, unknown> = {
-			uri: connection.id,
-			label: form.label.trim(),
-			host: form.host.trim(),
-			port: parseInt(form.port, 10),
-			type: form.connectionType,
-			isConnected: connection.isConnected
-		};
-		// Optional fields only when changed; a cleared one is sent as null, which the backend's
-		// update needs to remove it (a missing key is left as stored)
+		// Only the fields the user changed (the backend's update leaves a missing key as stored,
+		// so a change made elsewhere meanwhile is kept); a cleared one is sent as null, which the
+		// update needs to remove it. Type and connection status aren't edited here.
+		const updatedNode: Record<string, unknown> = { uri: connection.id };
 		const put = (key: string, field: keyof typeof form, toValue?: (text: string) => unknown) =>
 			putIfChanged(updatedNode, key, String(form[field]), String(initialForm[field]), toValue);
+		put('label', 'label');
+		put('host', 'host');
+		put('port', 'port', (t) => parseInt(t, 10));
 		put('connectionDescription', 'description');
 		put('username', 'username');
 		put('passwordPath', 'passwordPath');

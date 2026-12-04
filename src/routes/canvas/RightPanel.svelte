@@ -225,6 +225,19 @@
 		PostgreSQL: 'DatabaseProperty'
 	};
 
+	// In edit mode a connector-specific property keeps its type, so only connections of its
+	// kind can be chosen (and the one it has, whatever its kind)
+	$: connectionChoices = (() => {
+		if (!isEditMode) return allConnections;
+		const kind = Object.keys(CONNECTION_TYPE_TO_NODE_TYPE).find(
+			(type) => CONNECTION_TYPE_TO_NODE_TYPE[type] === selectedNodeType
+		);
+		if (!kind) return allConnections;
+		return allConnections.filter(
+			(c) => c.connectionType === kind || c.id === initialForm.propertyConnectionId
+		);
+	})();
+
 	function onConnectionChange() {
 		// The type of an existing node can't be changed (the update keeps the stored class)
 		if (isEditMode || !propertyConnectionId) return;
@@ -250,6 +263,18 @@
 
 	// The text of the edit form's fields as prefilled, to send only the fields the user changed
 	let initialForm: ReturnType<typeof formFields> = formFields();
+	// The linked nodes as prefilled: a list is sent only if its members changed, so a link
+	// added elsewhere meanwhile isn't removed by an edit of another field
+	let initialLinks = linkSelections();
+
+	function linkSelections() {
+		const key = (ids: string[]) => [...ids].sort().join('\n');
+		return {
+			assets: key(kgLinkedAssetIds),
+			assetProperties: key(assetLinkedPropertyIds),
+			collectionProperties: key(collectionLinkedPropertyIds)
+		};
+	}
 
 	function formFields() {
 		return {
@@ -340,6 +365,7 @@
 			s3UrlMode = node.urlMode ?? '';
 		}
 		initialForm = formFields();
+		initialLinks = linkSelections();
 	}
 
 	function prefillRelationshipFromData(rel: any) {
@@ -389,8 +415,10 @@
 	$: isPropertyType = selectedNodeType !== 'AbstractAsset';
 	// Type and URI of an existing node are fixed: the update can apply neither
 	$: isEditMode = $rightPanelState.mode === 'update';
+	// Required when creating; an existing property may have none, or have it removed
 	$: requiresConnection =
-		selectedNodeType === 'StreamingProperty' || selectedNodeType === 'TimeseriesProperty';
+		!isEditMode &&
+		(selectedNodeType === 'StreamingProperty' || selectedNodeType === 'TimeseriesProperty');
 
 	$: isNodeFormValid = (() => {
 		if (!formUri.trim()) return false;
@@ -401,10 +429,12 @@
 			return (
 				streamingTopic.trim().length > 0 &&
 				streamingPath.trim().length > 0 &&
-				propertyConnectionId.length > 0
+				(!requiresConnection || propertyConnectionId.length > 0)
 			);
 		}
-		if (selectedNodeType === 'TimeseriesProperty') return propertyConnectionId.length > 0;
+		if (selectedNodeType === 'TimeseriesProperty') {
+			return !requiresConnection || propertyConnectionId.length > 0;
+		}
 		if (selectedNodeType === 'S3ObjectProperty') {
 			return s3Bucket.trim().length > 0 && s3Key.trim().length > 0;
 		}
@@ -412,7 +442,11 @@
 	})();
 
 	function parseJsonField(value: string, errorVar: 'tsIdentifiersError' | 'tsTagsError'): Record<string, any> | undefined {
-		if (!value.trim()) return undefined;
+		if (!value.trim()) {
+			if (errorVar === 'tsIdentifiersError') tsIdentifiersError = '';
+			else tsTagsError = '';
+			return undefined;
+		}
 		try {
 			const parsed = JSON.parse(value);
 			if (errorVar === 'tsIdentifiersError') tsIdentifiersError = '';
@@ -716,18 +750,21 @@
 				toValue?: (text: string) => unknown
 			) => putIfChanged(updatedNode, key, form[field], initialForm[field], toValue);
 			const uriRef = (uri: string) => ({ uri });
+			const links = linkSelections();
+			const linkList = (ids: string[]) =>
+				ids.length > 0 ? ids.map((id) => ({ uri: getBackendUri(id) })) : null;
 
 			if (selectedNodeType === 'SINDITKG') {
 				put('label', 'kgLabel');
-				updatedNode.assets = kgLinkedAssetIds.length > 0
-					? kgLinkedAssetIds.map((id) => ({ uri: getBackendUri(id) }))
-					: null;
+				if (links.assets !== initialLinks.assets) updatedNode.assets = linkList(kgLinkedAssetIds);
 			} else if (selectedNodeType === 'AbstractAsset') {
 				// Only backend-accepted fields (extra="forbid" on model)
 				put('label', 'assetLabel');
 				put('assetDescription', 'assetDescription');
 				put('assetType', 'assetType');
-				updatedNode.assetProperties = assetLinkedPropertyIds.map((id) => ({ uri: getBackendUri(id) }));
+				if (links.assetProperties !== initialLinks.assetProperties) {
+					updatedNode.assetProperties = linkList(assetLinkedPropertyIds);
+				}
 			} else {
 				// Not the original node's fields: it holds frontend-only ones (position, description, ...)
 				if (form.propertyName.trim() !== initialForm.propertyName.trim()) {
@@ -767,10 +804,11 @@
 					put('bucket', 's3Bucket');
 					put('key', 's3Key');
 					put('urlMode', 's3UrlMode');
-				} else if (selectedNodeType === 'PropertyCollection') {
-					updatedNode.collectionProperties = collectionLinkedPropertyIds.length > 0
-						? collectionLinkedPropertyIds.map((id) => ({ uri: getBackendUri(id) }))
-						: null;
+				} else if (
+					selectedNodeType === 'PropertyCollection' &&
+					links.collectionProperties !== initialLinks.collectionProperties
+				) {
+					updatedNode.collectionProperties = linkList(collectionLinkedPropertyIds);
 				}
 			}
 
@@ -823,10 +861,14 @@
 			const originalRel = $rightPanelState.data;
 			const sourceUri = getBackendUri(relSourceId);
 			const targetUri = getBackendUri(relTargetId);
-			// In the stored value's type; before the delete, so invalid input changes nothing
-			const relationshipValue = relValue.trim()
-				? fromFormText(relValue.trim(), originalRel.relationshipValue, 'Value')
-				: undefined;
+			// The stored value as it is when untouched, else in its type; before the delete, so
+			// invalid input changes nothing
+			const relationshipValue =
+				relValue === toFormText(originalRel.relationshipValue)
+					? (originalRel.relationshipValue ?? undefined)
+					: relValue.trim()
+						? fromFormText(relValue.trim(), originalRel.relationshipValue, 'Value')
+						: undefined;
 			// Delete old relationship first, then recreate with a new UUID to avoid
 			// any URI collision in the triple store (same URI with different class)
 			await deleteRelationship(originalRel.id);
@@ -1251,7 +1293,7 @@
 									class="field-select"
 								>
 									<option value="">— None —</option>
-									{#each allConnections as conn}
+									{#each connectionChoices as conn}
 										<option value={conn.id}>{conn.connectionName} ({conn.connectionType})</option>
 									{/each}
 								</select>
