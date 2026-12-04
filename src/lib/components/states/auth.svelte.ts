@@ -108,24 +108,29 @@ export class AuthState {
 	}
 
 	async validateSession() {
+		let status: number | null = null;
 		try {
-			// Call a lightweight endpoint to verify the token is still valid
+			// Call a lightweight endpoint to verify the session is still valid
 			const res = await fetch('/api/proxy?endpoint=ws/get', {
 				method: 'GET'
 			});
-			if (res.ok) {
-				this.isAuthenticated.set(true);
-			} else {
-				throw new Error('Session invalid');
-			}
+			status = res.status;
 		} catch {
-			// Token invalid, clear state
+			// No answer (network error): the session could not be checked
+		}
+		if (status === 401) {
+			// The proxy or the backend rejected the session: clear state
 			this.user.set(null);
 			this.isAuthenticated.set(false);
 			if (browser) {
 				localStorage.removeItem(STORAGE_KEY);
 			}
+			return;
 		}
+		// Valid, or not checkable right now (backend or token service down, 5xx,
+		// timeout): keep the session. Only a 401 signs out (FE-10); a later API call
+		// that gets one signs out through authenticatedFetch.
+		this.isAuthenticated.set(true);
 	}
 
 	async signOut() {
