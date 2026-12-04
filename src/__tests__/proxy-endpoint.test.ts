@@ -104,6 +104,41 @@ describe('proxy allowlist (FE-08)', () => {
 		expect(backendUrl(backendFetch)).toBe(`${BACKEND}/${path}`);
 	});
 
+	it('forwards GET openapi.json without a session (backend version before sign-in)', async () => {
+		const [{ url }] = await pageRequests(() => connection.getBackendVersion());
+		const backendFetch = vi.fn().mockResolvedValue(jsonResponse({ info: { version: '9.8.7' } }));
+		vi.stubGlobal('fetch', backendFetch);
+		const proxyUrl = new URL(url, 'http://frontend.test');
+		const res = await GET({
+			request: new Request(proxyUrl),
+			cookies: signedOutCookies(),
+			url: proxyUrl
+		} as never);
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ info: { version: '9.8.7' } });
+		expect(backendUrl(backendFetch)).toBe(`${BACKEND}/openapi.json`);
+	});
+
+	// SvelteKit answers HEAD with the GET handler when no HEAD handler is exported.
+	it.each([
+		[false, 'openapi.json'],
+		[false, 'health/live'],
+		[true, 'kg/nodes']
+	])('rejects HEAD (signed in: %s) for %s without calling the backend', async (signedIn, path) => {
+		const backendFetch = vi.fn().mockResolvedValue(jsonResponse({}));
+		vi.stubGlobal('fetch', backendFetch);
+		const url = new URL(`/api/proxy?endpoint=${path}`, 'http://frontend.test');
+		const res = await GET({
+			request: new Request(url, { method: 'HEAD' }),
+			cookies: signedIn ? signedInCookies() : signedOutCookies(),
+			url
+		} as never);
+
+		expect(res.status).toBe(403);
+		expect(backendFetch).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		'health/../kg/nodes',
 		'health%2F..%2Fkg%2Fnodes',
@@ -242,6 +277,16 @@ describe('proxy forwards every call the frontend makes (FE-08)', () => {
 		['workspace.listWorkspaces', () => workspace.listWorkspaces()],
 		['workspace.switchWorkspace', () => workspace.switchWorkspace(NODE_URI)]
 	];
+
+	it('covers every exported API client function', () => {
+		const modules = { kg, connection, dataspace, metamodel, vault, workspace };
+		const exported = Object.entries(modules).flatMap(([name, mod]) =>
+			Object.entries(mod)
+				.filter(([, value]) => typeof value === 'function')
+				.map(([fn]) => `${name}.${fn}`)
+		);
+		expect(clientCalls.map(([name]) => name).sort()).toEqual(exported.sort());
+	});
 
 	it.each(clientCalls)('%s', async (_, call) => {
 		const requests = await pageRequests(call);

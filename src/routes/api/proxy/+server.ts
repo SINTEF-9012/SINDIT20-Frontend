@@ -43,7 +43,8 @@ async function proxyToBackend({ target, method, token, body }: { target: ProxyTa
 
 async function handleProxy({ request, cookies, url, method }: { request: Request, cookies: any, url: URL, method: string }) {
     // Only known backend paths and methods are forwarded (see $lib/server/proxy-endpoint).
-    const target = resolveProxyTarget(url, method);
+    // The check uses the incoming method: SvelteKit also runs GET for HEAD requests.
+    const target = resolveProxyTarget(url, request.method);
     if ('error' in target) return json({ error: target.error }, { status: target.status });
 
     // Health checks don't require authentication (only these two paths: the resolver
