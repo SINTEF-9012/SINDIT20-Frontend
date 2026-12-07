@@ -1355,18 +1355,21 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				.on('dblclick', (event: MouseEvent, d: D3Node) => {
 					event.stopPropagation(); // Prevent canvas double-click
 
-					// Toggle pinned state
-					if (d.fx !== null && d.fy !== null) {
-						// If pinned, unpin
-						d.fx = null;
-						d.fy = null;
+					// Toggle the user's pin, not fx/fy: d3 leaves them undefined on a node it never
+					// fixed, and a fixed layout sets them on every node (FE-30). The marker goes on
+					// the node's group, not the shape under the pointer
+					const nodeElement = d3.select(event.currentTarget as SVGGElement);
+					if (d.isPinned) {
+						// If pinned, unpin; a fixed layout keeps holding the node where it is
+						if ((drawnLayout ?? layoutType) === 'force') {
+							d.fx = null;
+							d.fy = null;
+						}
 						d.isPinned = false;
 						d.pin = null;
 
 						// Update appearance to show unpinned state
-						d3.select(event.target as Element)
-							.select('.pin-indicator')
-							.remove();
+						nodeElement.select('.pin-indicator').remove();
 					} else {
 						// If not pinned, pin at current position
 						d.fx = d.x;
@@ -1375,7 +1378,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						d.pin = { fx: d.x!, fy: d.y! };
 
 						// Update appearance to show pinned state
-						d3.select(event.target as Element)
+						nodeElement
 							.append('text')
 							.attr('class', 'pin-indicator')
 							.attr('text-anchor', 'middle')
@@ -1392,8 +1395,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						const nodeUpdate = {
 							x: d.x,
 							y: d.y,
-							fx: d.fx,
-							fy: d.fy
+							fx: d.isPinned ? d.x : null,
+							fy: d.isPinned ? d.y : null
 						};
 
 						// Update store position
@@ -1654,7 +1657,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 					const nodeRadius = getNodeRadius(d);
 
 					// Only bound non-fixed nodes
-					if (d.fx === null || d.fy === null) {
+					if (d.fx == null || d.fy == null) {
 						// Apply asymmetric padding plus node radius to ensure even large nodes stay fully within bounds
 						d.x = Math.max(leftPadding + nodeRadius, Math.min(width - rightPadding - nodeRadius, d.x));
 						d.y = Math.max(topPadding + nodeRadius, Math.min(height - bottomPadding - nodeRadius, d.y));
@@ -1844,7 +1847,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 				// Get all nodes from the simulation
 				simulation.nodes().forEach(node => {
-					if (node.fx !== null || node.fy !== null) {
+					if (node.fx != null || node.fy != null) {
 						// Unpin this node
 						node.fx = null;
 						node.fy = null;

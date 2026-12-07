@@ -115,11 +115,7 @@
         } catch (err) {
             // Signed out or switched workspace meanwhile: nothing more to show (FE-05)
             if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-            if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
-                toastState.add('Authentication Required', 'You must sign in to refresh connections.', 'error');
-            } else {
-                toastState.add('Error', 'Failed to refresh connections.', 'error');
-            }
+            toastState.add('Error', 'Failed to refresh connections.', 'error');
             console.error('Error refreshing connections:', err);
         }
     }

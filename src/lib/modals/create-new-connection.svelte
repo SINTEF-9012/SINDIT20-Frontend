@@ -91,12 +91,15 @@
 	}
 
 	function validateConfigJson(value: string): boolean {
-		if (!value.trim()) return true;
+		// An erased (optional) configuration is valid again (FE-39)
+		if (!value.trim()) { configJsonError = ''; return true; }
 		try { JSON.parse(value); configJsonError = ''; return true; }
 		catch { configJsonError = 'Invalid JSON'; return false; }
 	}
 
-	$: if (form.configuration !== undefined) validateConfigJson(form.configuration);
+	// Checked only while the chosen type shows it (FE-38)
+	$: if (showsConfiguration) validateConfigJson(form.configuration);
+	else configJsonError = '';
 
 	const configExamples: Record<string, { placeholder: string; hint: string; required: boolean }> = {
 		MQTT: { placeholder: '', hint: 'No extra configuration needed for MQTT.', required: false },
@@ -115,6 +118,10 @@
 
 	$: configMeta = configExamples[form.connectionType as string] ?? { placeholder: '{"key": "value"}', hint: '', required: false };
 
+	// The fields the selected type shows; a hidden one is neither checked nor sent (FE-38)
+	$: showsTokenPath = form.connectionType === 'InfluxDB';
+	$: showsConfiguration = form.connectionType !== 'MQTT' && form.connectionType !== 'InfluxDB';
+
 	$: isConfigRequiredAndMissing = configMeta.required && !form.configuration.trim();
 
 	$: isFormValid =
@@ -123,14 +130,13 @@
 		form.host.trim().length > 0 &&
 		isValidPort(form.port) &&
 		form.connectionType !== '' &&
-		!configJsonError &&
-		!isConfigRequiredAndMissing;
+		(!showsConfiguration || (!configJsonError && !isConfigRequiredAndMissing));
 
 	async function handleCreate() {
 		if (!isFormValid) return;
 		const fullUri = form.uri.trim();
 		let parsedConfig: Record<string, unknown> | undefined;
-		if (form.configuration.trim()) {
+		if (showsConfiguration && form.configuration.trim()) {
 			try { parsedConfig = JSON.parse(form.configuration); } catch { return; }
 		}
 		const scope = currentScope();
@@ -144,7 +150,7 @@
 				fullUri,
 				form.username.trim() || undefined,
 				form.passwordPath.trim() || undefined,
-				form.tokenPath.trim() || undefined,
+				(showsTokenPath && form.tokenPath.trim()) || undefined,
 				parsedConfig
 			);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
@@ -322,7 +328,7 @@
 			</div>
 
 			<!-- Token Path -->
-			{#if form.connectionType === 'InfluxDB'}
+			{#if showsTokenPath}
 			<div>
 				<label for="conn-token-path" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
 					Token Path
@@ -354,7 +360,7 @@
 			{/if}
 
 			<!-- Configuration -->
-			{#if !form.connectionType || (form.connectionType !== 'MQTT' && form.connectionType !== 'InfluxDB')}
+			{#if showsConfiguration}
 			<div>
 				<label for="conn-configuration" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
 					Configuration

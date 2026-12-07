@@ -836,3 +836,89 @@ describe('canvas page switching back to the force layout', () => {
 		expect(nodeDatum('a')).toMatchObject({ ...pinned, x: pinned.fx, y: pinned.fy });
 	});
 });
+
+describe('canvas page pins by double-click (FE-30)', () => {
+	beforeEach(async () => {
+		await mountCanvas();
+		await addNodes('a', 'b');
+		await sleep(50);
+	});
+
+	/** Double-clicks the shape of a drawn node (the event bubbles to the node's group). */
+	function doubleClick(id: string) {
+		const shape = drawnNode(id).querySelector('circle, rect')!;
+		shape.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+	}
+
+	it('pins a node on its first double-click and unpins it on the next', async () => {
+		doubleClick('a');
+		const { x, y } = nodeDatum('a');
+		expect(nodeDatum('a')).toMatchObject({ fx: x, fy: y, isPinned: true });
+		expect(storedNode('a')).toMatchObject({ fx: x, fy: y });
+		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
+
+		doubleClick('a');
+		expect(nodeDatum('a')).toMatchObject({ fx: null, fy: null, isPinned: false });
+		expect(storedNode('a')).toMatchObject({ fx: null, fy: null });
+		expect(drawnNode('a').querySelector('.pin-indicator')).toBeNull();
+	});
+
+	it('keeps a node pinned by double-click after a reload of the graph', async () => {
+		doubleClick('a');
+		const pinned = { fx: nodeDatum('a').fx, fy: nodeDatum('a').fy };
+
+		await refreshWith([asset('a'), asset('b')], [relationship('r1', 'a', 'b')]);
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+
+		expect(storedNode('a')).toMatchObject(pinned);
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
+		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
+		expect(nodeDatum('b').fx ?? null).toBeNull();
+	});
+
+	it('restores a pinned node when the page is opened again', async () => {
+		doubleClick('a');
+		const kept = get(states.nodesState.visualizableNodes);
+		const pinned = { fx: storedNode('a')!.fx, fy: storedNode('a')!.fy };
+		cleanup();
+
+		// The states outlive the page (the root layout holds them): open it on the same nodes
+		({ container } = render(CanvasPageHarness, {
+			props: {
+				onStates: (s: States) => {
+					states = s;
+					s.nodesState.visualizableNodes.set(kept);
+				}
+			}
+		}));
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['a', 'b']));
+
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
+		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
+	});
+
+	it('pins a node a fixed layout holds and keeps the pin under force', async () => {
+		chooseLayout('grid');
+		await sleep(50);
+		doubleClick('a');
+		const pinned = { fx: nodeDatum('a').fx, fy: nodeDatum('a').fy };
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
+		expect(storedNode('a')).toMatchObject(pinned);
+		expect(storedNode('b')?.fx ?? null).toBeNull();
+
+		chooseLayout('force');
+		await waitFor(() => expect(nodeDatum('b').fx ?? null).toBeNull());
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
+	});
+
+	it('unpins a node in a fixed layout without letting the layout go', async () => {
+		chooseLayout('grid');
+		await sleep(50);
+		doubleClick('a');
+		const held = { fx: nodeDatum('a').fx, fy: nodeDatum('a').fy };
+		doubleClick('a');
+
+		expect(nodeDatum('a')).toMatchObject({ ...held, isPinned: false });
+		expect(storedNode('a')).toMatchObject({ fx: null, fy: null });
+	});
+});

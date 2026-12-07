@@ -80,11 +80,7 @@
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			if (run === loadRuns) loadFailed = true;
-			if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
-				toastState.add('Authentication Required', 'You must sign in to load dataspaces.', 'error');
-			} else {
-				toastState.add('Error', 'Failed to load dataspaces.', 'error');
-			}
+			toastState.add('Error', 'Failed to load dataspaces.', 'error');
 		} finally {
 			if (run === loadRuns) loading = false;
 		}

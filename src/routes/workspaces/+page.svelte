@@ -16,7 +16,7 @@
         sessionScope,
         setWorkspaceUnconfirmed,
     } from '$lib/session-state';
-    import { isStaleResponse } from '$lib/errors';
+    import { AuthError, isStaleResponse } from '$lib/errors';
     import { get } from 'svelte/store';
 	import { onMount } from 'svelte';
     import { goto } from '$app/navigation';
@@ -106,8 +106,6 @@
             if (active === workspace.name) {
                 // Switched, with the answer lost
                 toastState.add('Workspace Switched', `Switched to workspace: ${workspace.name}`, 'info');
-            } else if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
-                toastState.add('Authentication Required', 'You must sign in to switch workspaces.', 'error');
             } else {
                 toastState.add('Error', 'Failed to switch workspace.', 'error');
             }
@@ -224,11 +222,7 @@
                 toastState.add('Workspace Active', `Workspace "${active}" is now active.`, 'info');
                 return true;
             }
-            if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
-                toastState.add('Authentication Required', 'You must sign in to create a workspace.', 'error');
-            } else {
-                toastState.add('Error', 'Failed to create workspace.', 'error');
-            }
+            toastState.add('Error', 'Failed to create workspace.', 'error');
             return false;
         } finally {
             endWorkspaceSwitch(token);
@@ -286,11 +280,7 @@
             if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             if (run === loadRuns) loadFailed = true;
             if (err) console.error('Error listing workspaces:', err);
-            if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
-                toastState.add('Authentication Required', 'You must sign in to view workspaces.', 'error');
-            } else {
-                toastState.add('Error', 'Failed to load workspaces.', 'error');
-            }
+            toastState.add('Error', 'Failed to load workspaces.', 'error');
             return;
         } finally {
             if (run === loadRuns) loading = false;
@@ -306,12 +296,10 @@
         try {
             await getCurrentWorkspace();
         } catch (err) {
+            // Ended sign-in, or this request's 401 signed the user out (the layout says so) (FE-47)
+            if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
             if (err) console.error('Error getting current workspace:', err);
-            if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
-                toastState.add('Authentication Required', 'You must sign in to view the current workspace.', 'error');
-            } else {
-                toastState.add('Error', 'Failed to get current workspace.', 'error');
-            }
+            toastState.add('Error', 'Failed to get current workspace.', 'error');
         }
     });
 

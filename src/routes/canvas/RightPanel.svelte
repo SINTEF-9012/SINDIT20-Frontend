@@ -179,13 +179,17 @@
 		}
 	}
 
+	// A metamodel item may come without a label (or name): its URI stands in for it
+	const labelOrUri = (label: unknown, uri: string) =>
+		typeof label === 'string' && label.trim() ? label : uri;
+
 	// Adapter: data type items for UriCombobox
-	$: dataTypeItems = availableDataTypes.map((dt) => ({ uri: dt.uri, label: dt.label }));
+	$: dataTypeItems = availableDataTypes.map((dt) => ({ uri: dt.uri, label: labelOrUri(dt.label, dt.uri) }));
 
 	// Adapter: unit items for UriCombobox initial/fallback list
 	$: unitItems = availableUnits.map((u) => ({
 		uri: u.uri,
-		label: `${u.prefName}${u.code ? ' [' + u.code + ']' : ''}`
+		label: `${labelOrUri(u.prefName, u.uri)}${u.code ? ' [' + u.code + ']' : ''}`
 	}));
 
 	// Adapter: unit search function for UriCombobox (uses backend search endpoint)
@@ -193,7 +197,7 @@
 		const results = await searchUnits(q);
 		return results.map((u) => ({
 			uri: u.uri,
-			label: `${u.prefName}${u.symbol ? ' (' + u.symbol + ')' : u.code ? ' [' + u.code + ']' : ''}`
+			label: `${labelOrUri(u.prefName, u.uri)}${u.symbol ? ' (' + u.symbol + ')' : u.code ? ' [' + u.code + ']' : ''}`
 		}));
 	}
 

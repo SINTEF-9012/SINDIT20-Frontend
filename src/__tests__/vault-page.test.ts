@@ -3,7 +3,7 @@ import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import type { SessionState } from '$lib/session-state';
-import { AuthError } from '$lib/errors';
+import { AuthError, StaleResponseError } from '$lib/errors';
 
 // The vault page keeps spaces in a secret value (FE-32), asks before replacing a stored path
 // (FE-33), masks the next secret after a save (FE-49) and drops an older list response (FE-50).
@@ -21,14 +21,20 @@ import VaultPage from '../routes/vault/+page.svelte';
 let container: HTMLElement;
 let modalStore: ModalStore;
 let session: SessionState;
+let toastTitles: () => string[];
 
 function open() {
 	({ container } = render(SessionHarness, {
 		props: {
 			page: VaultPage,
-			onStates: (s: { modalStore: ModalStore; session: SessionState }) => {
+			onStates: (s: {
+				modalStore: ModalStore;
+				session: SessionState;
+				toastState: { toasts: import('svelte/store').Readable<Array<{ title: string }>> };
+			}) => {
 				modalStore = s.modalStore;
 				session = s.session;
+				toastTitles = () => get(s.toastState.toasts).map((t) => t.title);
 			}
 		}
 	}));
@@ -292,5 +298,21 @@ describe('vault page', () => {
 		expect((container.querySelector('#secret-path') as HTMLInputElement).value).toBe(
 			'opcua/server'
 		);
+	});
+
+	it.each([
+		[
+			'a sign-in (401, the layout signs out and says so)',
+			new AuthError('Authentication required.')
+		],
+		['a sign-in that ended (409)', new StaleResponseError('/api/proxy?endpoint=vault/list')]
+	])('reports no failed load when listing the paths needs %s (FE-47)', async (_, error) => {
+		api.listSecretPaths.mockRejectedValue(error);
+		open();
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalled());
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(toastTitles()).toEqual([]);
+		expect(container.textContent).not.toContain('could not be loaded');
 	});
 });
