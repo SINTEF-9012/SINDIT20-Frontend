@@ -210,8 +210,9 @@ export class Connections {
 			if (isStaleResponse(error) || !isCurrentScope(scope)) {
 				throw isStaleResponse(error) ? error : new StaleResponseError('connection create');
 			}
-			this.deleteConnection(newNode.id);
-			// The caller reports the failure; it must not announce a connection not created
+			// Nothing was added before the request succeeded, so nothing to roll back (an
+			// existing connection with the same URI stays). The caller reports the failure; it
+			// must not announce a connection not created
 			throw error;
 		}
 	}

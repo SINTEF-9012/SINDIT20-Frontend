@@ -211,6 +211,21 @@ describe('loaders and the edit panel', () => {
 		});
 	});
 
+	it('keeps a loaded connection when a create under the same URI fails', async () => {
+		backend.createConnectionNode.mockRejectedValue(new Error('Conflict'));
+		await expect(
+			states.connectionsState.createConnectionNode(
+				'Broker',
+				'',
+				'h',
+				1883,
+				'MQTT',
+				getNodeIdFromBackendUri(broker.uri)
+			)
+		).rejects.toThrow('Conflict');
+		expect(states.connectionsState.getAllConnectionNodes().map((c) => c.id)).toEqual([broker.uri]);
+	});
+
 	it('does not give a property stored under a short id for a reference with another scheme', () => {
 		// With the base http://, the short id example.org/p denotes http://example.org/p
 		useBase('http://');
