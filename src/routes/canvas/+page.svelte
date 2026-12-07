@@ -34,6 +34,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		drawableLinks,
 		graphSnapshot,
 		keepDrawnPositions,
+		simulationWasRunning,
 		storedPin,
 		withDrawnPositions,
 		type RedrawKind
@@ -2060,7 +2061,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			const containerHeight = svg.node()?.clientHeight || 800;
 
 			// Pause the simulation first for more accurate bounds calculation
-			const wasRunning = Number(!simulation.alpha()) <= simulation.alphaMin(); // as before: true unless alpha is 0
+			const wasRunning = simulationWasRunning(simulation.alpha(), simulation.alphaMin(), isStable);
 			const currentAlpha = simulation.alpha();
 			simulation.stop();
 

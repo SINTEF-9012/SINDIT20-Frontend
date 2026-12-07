@@ -11,7 +11,7 @@
 	import type {
 		AbstractAssetProperty,
 		Node as NodeType,
-		NodeUri,
+		Property,
 		S3ObjectProperty,
 		StreamingProperty
 	} from '$lib/types';
@@ -28,6 +28,14 @@
 
 	// The property kinds this drawer shows, told apart by nodeType
 	type DrawerProperty = AbstractAssetProperty | StreamingProperty | S3ObjectProperty;
+
+	function isDrawerProperty(property: Property): property is DrawerProperty {
+		return (
+			property.nodeType === 'AbstractAssetProperty' ||
+			property.nodeType === 'StreamingProperty' ||
+			property.nodeType === 'S3ObjectProperty'
+		);
+	}
 
 	let properties: DrawerProperty[] = [];
 	$: properties = properties;
@@ -76,9 +84,10 @@
 	}
 
 	onMount(() => {
-		const property_uris = nodesState.getAbstractAssetNode(node.id)?.assetProperties;
+		// The backend leaves out assetProperties when an asset has none
+		const property_uris = nodesState.getAbstractAssetNode(node.id)?.assetProperties ?? [];
 		const unsubscribe = propertiesState.properties.subscribe((updatedProperties) => {
-			properties = propertiesState.getProperties(property_uris as NodeUri[]) as DrawerProperty[];
+			properties = propertiesState.getProperties(property_uris).filter(isDrawerProperty);
 		});
 
 		console.log('properties', properties);

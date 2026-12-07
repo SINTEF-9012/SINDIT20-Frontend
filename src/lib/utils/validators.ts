@@ -4,8 +4,10 @@ import type {
 	PropertyNodeType,
 	KGNodeType,
 	AllBackendNodeTypes,
+	ConnectionType,
 	NodeUri
 } from '$lib/types';
+import { connectionTypes } from '$lib/stores';
 
 /**
  * Type guard to check if a value is a NodeUri
@@ -104,6 +106,47 @@ export function isBackendNode(value: unknown): value is BackendNode {
 		typeof (value as BackendNode).class_uri === 'string' &&
 		((value as BackendNode).label == null || typeof (value as BackendNode).label === 'string')
 	);
+}
+
+/** A connection type the connection forms offer */
+export function isConnectionType(value: unknown): value is ConnectionType {
+	return typeof value === 'string' && (connectionTypes as string[]).includes(value);
+}
+
+/** A connection's fields as both connection loaders keep them */
+export interface ConnectionFields {
+	description: string;
+	host: string;
+	port: number;
+	type: ConnectionType;
+	isConnected: boolean;
+}
+
+function readPort(value: unknown): number {
+	if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+	if (typeof value === 'string' && value.trim() !== '') {
+		const port = Number(value);
+		return Number.isFinite(port) ? port : 0;
+	}
+	return 0;
+}
+
+/**
+ * Reads a connection's fields from a backend node. A field of the wrong kind gets its default
+ * (text '', port 0, isConnected false); a port given as numeric text is read as a number; valid
+ * 0 and false are kept. A type the forms don't offer is kept as the backend stored it, so the
+ * connection stays listed with its type shown; a missing type is ''.
+ */
+export function readConnectionFields(node: Record<string, unknown>): ConnectionFields {
+	const text = (value: unknown) => (typeof value === 'string' ? value : '');
+	return {
+		description: text(node.connectionDescription),
+		host: text(node.host),
+		port: readPort(node.port),
+		// Unknown or missing types stay as stored (see above); ConnectionType names only the known ones
+		type: text(node.type) as ConnectionType,
+		isConnected: typeof node.isConnected === 'boolean' ? node.isConnected : false
+	};
 }
 
 /**

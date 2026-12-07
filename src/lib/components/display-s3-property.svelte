@@ -125,8 +125,9 @@
 	}
 
 	function handleFileChange(event: Event) {
-		uploadFile = ((event.target as HTMLInputElement).files as FileList)[0];
-		isFileReady = true;
+		// An emptied choice (e.g. a cancelled browse) leaves nothing to upload
+		uploadFile = (event.target as HTMLInputElement).files?.item(0) ?? null;
+		isFileReady = uploadFile !== null;
 	}
 
 	function handleUploadFile() {

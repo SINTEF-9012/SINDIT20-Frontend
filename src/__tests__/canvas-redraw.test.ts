@@ -5,6 +5,7 @@ import {
 	graphSnapshot,
 	keepDrawnPositions,
 	redrawKind,
+	simulationWasRunning,
 	storedPin,
 	withDrawnPositions,
 	type PositionedNode,
@@ -350,5 +351,27 @@ describe('storedPin', () => {
 		expect(storedPin({ id: 'a' })).toBeNull();
 		expect(storedPin({ id: 'a', fx: null, fy: null })).toBeNull();
 		expect(storedPin({ id: 'a', fx: 5 })).toBeNull();
+	});
+});
+
+// F5.1 review finding 4: fit-to-view restarts the simulation only if it was still running
+describe('simulationWasRunning', () => {
+	const ALPHA_MIN = 0.001;
+
+	it('is true while alpha is above alphaMin and the layout is not stable', () => {
+		expect(simulationWasRunning(0.3, ALPHA_MIN, false)).toBe(true);
+	});
+
+	it('is false once alpha has cooled to alphaMin or below, but not to 0', () => {
+		expect(simulationWasRunning(0.0005, ALPHA_MIN, false)).toBe(false);
+		expect(simulationWasRunning(ALPHA_MIN, ALPHA_MIN, false)).toBe(false);
+	});
+
+	it('is false at alpha 0', () => {
+		expect(simulationWasRunning(0, ALPHA_MIN, false)).toBe(false);
+	});
+
+	it('is false when the simulation was stopped as stable', () => {
+		expect(simulationWasRunning(0.3, ALPHA_MIN, true)).toBe(false);
 	});
 });

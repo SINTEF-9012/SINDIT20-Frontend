@@ -213,3 +213,11 @@ export function withDrawnPositions<N extends StoredNode>(
 		return kept;
 	});
 }
+
+/**
+ * Whether the force simulation was still running when fit-to-view paused it, so fit-to-view
+ * restarts it afterwards: not once it has cooled to `alphaMin`, nor when it was stopped as stable.
+ */
+export function simulationWasRunning(alpha: number, alphaMin: number, isStable: boolean): boolean {
+	return !isStable && alpha > alphaMin;
+}

@@ -10,6 +10,7 @@ import {
 	createConnectionNode as createConnectionNodeQuery
 } from '$apis/sindit-backend/kg';
 import { getBackendUri, getNodeDisplayName } from '$lib/utils/uri';
+import { readConnectionFields } from '$lib/utils/validators';
 
 export class Connections {
 	connections = writable<Connection[]>([]); // ConnectionNodes
@@ -93,11 +94,7 @@ export class Connections {
 		backendNodes.forEach((node: any) => {
 			if (node.uri) {
 				const nodeId = node.uri;
-				const description = node.connectionDescription || '';
-				const host = node.host || '';
-				const port = node.port || 0;
-				const type = node.type || '';
-				const isConnected = node.isConnected || false;
+				const { description, host, port, type, isConnected } = readConnectionFields(node);
 
 				this.addConnectionNode(
 					nodeId,
