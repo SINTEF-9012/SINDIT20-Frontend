@@ -523,7 +523,12 @@ export async function createSINDITKGNode(
 	return response.json();
 }
 
-export async function createPropertyCollectionNode(newProperty: PropertyCollection) {
+/** A collection to create; an entry is a reference, a property, or a plain id or URI string. */
+export type NewPropertyCollection = Omit<PropertyCollection, 'collectionProperties'> & {
+	collectionProperties?: (Property | NodeUri | string)[];
+};
+
+export async function createPropertyCollectionNode(newProperty: NewPropertyCollection) {
 	const endpoint = 'property_collection';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const data: {
@@ -543,8 +548,12 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description,
 		collectionProperties: newProperty.collectionProperties
-			? (newProperty.collectionProperties as (Property | NodeUri)[]).map((p) =>
-					'uri' in p ? p : { uri: getBackendUri(p.id ?? p) }
+			? newProperty.collectionProperties.map((p) =>
+					typeof p === 'string'
+						? { uri: getBackendUri(p) }
+						: 'uri' in p
+							? p
+							: { uri: getBackendUri(p.id) }
 				)
 			: []
 	};
