@@ -20,6 +20,7 @@ import {
 	isConnectionNodeType,
 	isPropertyNodeType,
 	isVisualizablePropertyType,
+	readConnectionFields,
 	type BackendNode
 } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
@@ -99,11 +100,7 @@ function processConnectionNode(
 	nodeId: string,
 	connectionsState: ReturnType<typeof getConnectionsState>
 ): void {
-	const description = getNodeProperty(node, 'connectionDescription', '');
-	const host = getNodeProperty(node, 'host', '');
-	const port = getNodeProperty(node, 'port', 0);
-	const type = getNodeProperty(node, 'type', '');
-	const isConnected = getNodeProperty(node, 'isConnected', false);
+	const { description, host, port, type, isConnected } = readConnectionFields(node);
 
 	connectionsState.addConnectionNode(
 		nodeId,

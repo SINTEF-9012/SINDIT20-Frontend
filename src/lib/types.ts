@@ -138,7 +138,9 @@ export interface Connection {
 	description: string;
 	host: string;
 	port: number;
-	connectionType: ConnectionType;
+	// As the backend stores it: one of the ConnectionTypes the forms offer, or another type
+	// (or '') a connection was stored with, kept so the connection stays listed
+	connectionType: string;
 	isConnected: boolean;
 	username?: string;
 	passwordPath?: string;

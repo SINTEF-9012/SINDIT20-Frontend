@@ -13,5 +13,7 @@ it('Toasts', () => {
 
 	const { getByText } = render(Component, { props: { toast } });
 
-	expect(getByText('Close toast'), getByText(toast.title), getByText(toast.message));
+	expect(getByText('Close toast')).toBeTruthy();
+	expect(getByText(toast.title)).toBeTruthy();
+	expect(getByText(toast.message)).toBeTruthy();
 });

@@ -21,7 +21,7 @@
 	import { addNodesToStates, getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte.ts';
+	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte';
 	import { setSessionState, currentScope, isCurrentScope } from '$lib/session-state';
 	import { BriefcaseIcon, LinkIcon, Share2Icon, InfoIcon, GlobeIcon, KeyIcon } from 'svelte-feather-icons';
 	import { page } from '$app/stores';

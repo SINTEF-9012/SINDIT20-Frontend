@@ -13,6 +13,9 @@ import { getNodeIdFromBackendUri as utilsGetNodeIdFromBackendUri } from '$lib/ut
 import { isVisualizablePropertyType } from '$lib/utils/validators';
 import { createAbstractNode as createAbstractNodeQuery } from '$apis/sindit-backend/kg';
 
+// A stored node may also carry the pin the canvas wrote back (`fx`, `fy`)
+type StoredNode = VisualizableNode & { fx?: number | null; fy?: number | null };
+
 export class Nodes {
 	// Store for all visualizable nodes (excludes Connection)
 	visualizableNodes = writable<VisualizableNode[]>([]);
@@ -195,13 +198,15 @@ export class Nodes {
 			this.visualizableNodes.update((nodes) => {
 				const index = nodes.findIndex((n) => n.id === id);
 				if (index !== -1) {
-					nodes[index] = {
-						...nodes[index],
+					const current: StoredNode = nodes[index];
+					const updated: StoredNode = {
+						...current,
 						position: { x: position.x, y: position.y },
 						// If fx/fy are provided, store them as well to remember pinned state
-						fx: position.fx !== undefined ? position.fx : nodes[index].fx,
-						fy: position.fy !== undefined ? position.fy : nodes[index].fy
+						fx: position.fx !== undefined ? position.fx : current.fx,
+						fy: position.fy !== undefined ? position.fy : current.fy
 					};
+					nodes[index] = updated;
 				}
 				return [...nodes];
 			});
@@ -531,7 +536,7 @@ export class Nodes {
 		let hasChanges = false;
 
 		// Only set initial positions for nodes that don't have one
-		nodes.forEach((node) => {
+		nodes.forEach((node: StoredNode) => {
 			if (
 				!node.position ||
 				node.position.x === undefined ||

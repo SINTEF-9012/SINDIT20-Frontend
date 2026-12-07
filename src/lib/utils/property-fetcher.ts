@@ -146,7 +146,7 @@ export class PropertyFetcher {
 					});
 				}
 			} catch (error) {
-				logger.warn('Error collecting property URIs', error, { nodeUri: node.uri });
+				logger.warn('Error collecting property URIs', { nodeUri: node.uri, error: String(error) });
 			}
 		});
 

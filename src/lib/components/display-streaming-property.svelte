@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { StreamingProperty } from '$lib/types';
+	import type { StoredValue, StreamingProperty } from '$lib/types';
 
 	export let property: StreamingProperty;
-	export let streamingValue: string;
-	export let streamingTimestamp: string;
+	export let streamingValue: StoredValue | undefined;
+	export let streamingTimestamp: string | number | undefined;
 
 	const inputForm = {
 		propertyName: property.propertyName,

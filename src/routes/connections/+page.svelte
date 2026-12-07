@@ -111,7 +111,7 @@
             // A failed list read is shown as the page's load error, not as a failed refresh
             if (!(await loadConnections())) return;
             connections = connectionsState.connections;
-            toastState.add('Connections Refreshed', 'Connections list has been updated.', 'success');
+            toastState.add('Connections Refreshed', 'Connections list has been updated.', 'info');
         } catch (err) {
             // Signed out or switched workspace meanwhile: nothing more to show (FE-05)
             if (isStaleResponse(err) || !isCurrentScope(scope)) return;

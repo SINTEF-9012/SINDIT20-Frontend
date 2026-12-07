@@ -2,7 +2,6 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { env } from '$env/dynamic/private';
 import nodemailer from 'nodemailer';
-import { lookup } from 'node:dns';
 import {
 	CONTACT_MAX_BODY_BYTES,
 	buildContactMail,
@@ -61,7 +60,6 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		host: 'smtp.gmail.com',
 		port: 587,
 		secure: false,
-		lookup: (hostname, options, callback) => lookup(hostname, { ...options, family: 4 }, callback),
 		auth: {
 			user: gmailUser,
 			pass: gmailAppPass

@@ -106,6 +106,41 @@ export function isBackendNode(value: unknown): value is BackendNode {
 	);
 }
 
+/** A connection's fields as both connection loaders keep them */
+export interface ConnectionFields {
+	description: string;
+	host: string;
+	port: number;
+	type: string;
+	isConnected: boolean;
+}
+
+function readPort(value: unknown): number {
+	if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+	if (typeof value === 'string' && value.trim() !== '') {
+		const port = Number(value);
+		return Number.isFinite(port) ? port : 0;
+	}
+	return 0;
+}
+
+/**
+ * Reads a connection's fields from a backend node. A field of the wrong kind gets its default
+ * (text '', port 0, isConnected false); a port given as numeric text is read as a number; valid
+ * 0 and false are kept. A type the forms don't offer is kept as the backend stored it, so the
+ * connection stays listed with its type shown; a missing type is ''.
+ */
+export function readConnectionFields(node: Record<string, unknown>): ConnectionFields {
+	const text = (value: unknown) => (typeof value === 'string' ? value : '');
+	return {
+		description: text(node.connectionDescription),
+		host: text(node.host),
+		port: readPort(node.port),
+		type: text(node.type),
+		isConnected: typeof node.isConnected === 'boolean' ? node.isConnected : false
+	};
+}
+
 /**
  * Validate if a string is a valid URI format
  */
