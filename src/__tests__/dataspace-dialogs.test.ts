@@ -309,10 +309,10 @@ describe('Push, not Sync (FE-51)', () => {
 		expect(push.title).toMatch(/remov/i);
 		await fireEvent.click(push);
 
-		await waitFor(() => expect(titles()).toContain('Pushed'));
-		const message = get(states.toastState.toasts).find((t) => t.title === 'Pushed')!.message;
+		await waitFor(() => expect(titles()).toContain('Push Finished'));
+		const message = get(states.toastState.toasts).find((t) => t.title === 'Push Finished')!.message;
 		expect(message).toContain('2 of 2');
-		expect(message).toContain('1 offer');
+		expect(message).toContain('1 no longer listed removed');
 	});
 
 	async function push(answer: unknown) {
@@ -327,6 +327,15 @@ describe('Push, not Sync (FE-51)', () => {
 	it('an offer left that the dataspace no longer lists is an incomplete push', async () => {
 		await push({ local: 0, remote: 1, published: 0, removed: 0 });
 		await waitFor(() => expect(titles()).toContain('Push Incomplete'));
+		expect(titles()).not.toContain('Push Finished');
+	});
+
+	it('counts that cannot tell an offer left are reported as counts only', async () => {
+		// The connector held B while the dataspace lists A: A offered, B possibly left
+		await push({ local: 1, remote: 1, published: 1, removed: 0 });
+		await waitFor(() => expect(titles()).toContain('Push Finished'));
+		const toast = get(states.toastState.toasts).find((t) => t.title === 'Push Finished')!;
+		expect(toast.message).toContain('held 1 offer(s), 0 no longer listed removed');
 		expect(titles()).not.toContain('Pushed');
 	});
 
@@ -338,7 +347,7 @@ describe('Push, not Sync (FE-51)', () => {
 	it('an answer without the counts is not a confirmed push', async () => {
 		await push({});
 		await waitFor(() => expect(titles()).toContain('Push Not Confirmed'));
-		expect(titles()).not.toContain('Pushed');
+		expect(titles()).not.toContain('Push Finished');
 	});
 });
 

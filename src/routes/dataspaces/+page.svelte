@@ -143,14 +143,15 @@
 				);
 				return;
 			}
-			const counts = `${result.published} of ${result.local} published node(s) offered again, ${result.removed} offer(s) no longer listed removed`;
+			const counts = `${result.published} of ${result.local} published node(s) offered again; the connector held ${result.remote} offer(s), ${result.removed} no longer listed removed`;
 			// Offers the connector held beyond the nodes listed, at least: fewer removed means some are left
 			const unlisted = Math.max(0, result.remote - result.local);
 			if (result.published < result.local || result.removed < unlisted) {
 				toastState.add('Push Incomplete', `"${dataspace.endpoint}": ${counts}.`, 'error');
 				return;
 			}
-			toastState.add('Pushed', `"${dataspace.endpoint}": ${counts}.`, 'info');
+			// The counts don't show whether every offer left is listed: no claim that all is in order
+			toastState.add('Push Finished', `"${dataspace.endpoint}": ${counts}.`, 'info');
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
