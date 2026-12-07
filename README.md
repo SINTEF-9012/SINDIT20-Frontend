@@ -41,6 +41,15 @@ The contact form on the About page (`POST /api/contact`) sends mail through Gmai
 
 Limits (constants in `src/lib/contact-form.ts` and `src/lib/server/contact.ts`): name 100, email 254 and message 5000 characters (`400` above that), request body 64 KiB (`413`), and 5 messages per client address per 10 minutes (`429` with `Retry-After`). The rate limit is kept in memory: each server process counts on its own and a restart resets it. The client address is what SvelteKit's `getClientAddress()` reports. Behind a reverse proxy, set adapter-node's `ADDRESS_HEADER` (for example `X-Forwarded-For`, with `XFF_DEPTH` equal to the number of trusted proxies in front of the frontend), or every client shares the proxy's address and one limit. Only do so when the frontend is reachable through those proxies alone and the outermost one sets or cleans the forwarded-address header; otherwise a caller can choose the address it is counted under.
 
+## Data kept in the browser
+
+Canvas pins (a node fixed by Shift-drag or double-click) are kept in the browser's `localStorage`, so they survive a reload; nothing is sent to the backend. One entry per user and workspace (node ids repeat across workspaces):
+
+- key: `sindit_canvas_pins:<username>:<workspace>`, both parts URI-encoded;
+- value: `{"version":1,"pins":{"<node id>":{"fx":<number>,"fy":<number>}}}`, the canvas coordinates of each pinned node.
+
+The entry is rewritten when the user pins, unpins or moves a pinned node, and when the workspace's graph loads (pins of nodes that no longer exist are dropped); a workspace without pins has no entry. Signing out (also a forced sign-out) removes every user's entries. Storage that is disabled, full or holds another shape counts as no stored pins. Code: `src/lib/utils/canvas-pins.ts`.
+
 ## Developing
 
 Use Node.js 22, as the Docker image does (20.9 or newer works; CI uses 23): `.npmrc` sets `engine-strict`, so `npm install` stops on an older version.

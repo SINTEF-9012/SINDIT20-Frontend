@@ -54,6 +54,8 @@
 		withDrawnPositions,
 		type RedrawKind
 	} from '$lib/utils/canvas-redraw';
+	import { pinsOf, readStoredPins, withStoredPins, writeStoredPins } from '$lib/utils/canvas-pins';
+	import { getAuthState } from '$lib/components/states/auth.svelte';
 	import * as d3 from 'd3';
 
 	// Define types for D3 visualization
@@ -168,6 +170,23 @@
 	let canvasDestroyed = false;
 	let isLoadingGraph = false; // a load or refresh is filling the stores
 	let drawnScope = currentScope(); // the session scope the drawn graph belongs to
+	let drawnWorkspace: string | null = null; // the workspace whose graph is drawn
+	// The signed-in user, whose pins the browser keeps per workspace
+	const authUser = getAuthState().user;
+
+	/**
+	 * Stores the drawn graph's pins in the browser after the user pins, unpins or releases a
+	 * node; not once the drawing belongs to an earlier session scope or another workspace.
+	 */
+	function saveDrawnPins() {
+		const user = get(authUser)?.username;
+		const workspace = get(selectedWorkspace);
+		if (!simulation || !user || !workspace) return;
+		if (drawnScope !== currentScope() || drawnWorkspace !== workspace) return;
+		const pins = new Map<string, { fx: number; fy: number }>();
+		for (const d of simulation.nodes()) if (d.isPinned && d.pin) pins.set(d.id, d.pin);
+		writeStoredPins(user, workspace, pins);
+	}
 	// Requests waiting for the running load, each noted with the session scope and workspace
 	// it was made in (null: none); one made in an earlier scope or workspace is dropped
 	let loadQueued: string | null = null; // a load, due if the workspace isn't loaded yet
@@ -598,12 +617,19 @@
 				}
 			);
 			if (!current()) return;
+			const user = get(authUser)?.username;
 			if (refresh) {
 				// Nothing is redrawn while the refresh runs, so the simulation still holds the
 				// drawn nodes, with any move or pin made meanwhile: put those into the refilled store
 				const drawn = simulation ? simulation.nodes() : [];
 				nodesState.visualizableNodes.update((loaded) => withDrawnPositions(loaded, drawn));
+			} else if (user) {
+				// The pins the user stored in the browser (a reload keeps them)
+				const stored = readStoredPins(user, workspace);
+				nodesState.visualizableNodes.update((loaded) => withStoredPins(loaded, stored));
 			}
+			// What is stored now matches the loaded graph: pins of nodes that are gone are dropped
+			if (user) writeStoredPins(user, workspace, pinsOf(get(nodesState.visualizableNodes)));
 
 			// Fetch relationships after nodes are loaded
 			let relationships: Awaited<ReturnType<typeof getAllRelationships>> = [];
@@ -1048,6 +1074,7 @@
 			forceStart?: Map<string, { x: number; y: number }>
 		) {
 			drawnScope = currentScope();
+			drawnWorkspace = storedGraphWorkspace;
 			// First ensure all nodes have valid positions
 			nodesState.ensureNodePositions();
 			const previousNodes = nodes;
@@ -1422,6 +1449,7 @@
 						// Update store position
 						nodesState.updateNodePosition(d.id, nodeUpdate);
 					}
+					saveDrawnPins();
 				});
 
 			// Add the main node shape — rounded rect for AbstractAsset, circle for others
@@ -1898,6 +1926,7 @@
 						});
 					}
 				});
+				saveDrawnPins();
 
 				if (hasPinnedNodes) {
 					// Remove pin indicators
@@ -2002,6 +2031,7 @@
 					fx: d.x,
 					fy: d.y
 				});
+				saveDrawnPins();
 			} else {
 				// Just update position without pinning
 				nodesState.updateNodePosition(d.id, { x: d.x!, y: d.y! });
