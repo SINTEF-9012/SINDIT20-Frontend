@@ -59,9 +59,7 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ??
-				(workspaceResponse as any)?.workspace_uri ??
-				'';
+				(workspaceResponse as any)?.uri ?? (workspaceResponse as any)?.workspace_uri ?? '';
 			if (wsUri) {
 				form.sinditWorkspaceUri = wsUri;
 				// Derive namespace prefix: everything up to and including the last '#' or '/'
@@ -102,7 +100,9 @@
 		saving = true;
 		try {
 			await dataspaceState.create({
-				...(form.uri.trim() ? { uri: form.uri.trim() } : {}),			label: form.label.trim(),				endpoint: form.endpoint.trim(),
+				...(form.uri.trim() ? { uri: form.uri.trim() } : {}),
+				label: form.label.trim(),
+				endpoint: form.endpoint.trim(),
 				dataspaceDescription: form.dataspaceDescription.trim() || undefined,
 				authenticationType: form.authenticationType.trim() || undefined,
 				authenticationKeyPath: form.authenticationKeyPath.trim() || undefined,
@@ -118,7 +118,11 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add('Error', `Failed to create dataspace: ${err instanceof Error ? err.message : err}`, 'error');
+			toastState.add(
+				'Error',
+				`Failed to create dataspace: ${err instanceof Error ? err.message : err}`,
+				'error'
+			);
 		} finally {
 			saving = false;
 		}
@@ -130,13 +134,18 @@
 </script>
 
 {#if $modalStore[0]}
-	<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto">
+	<div
+		class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto"
+	>
 		<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">New Dataspace</h2>
 
 		<div class="space-y-4">
 			<!-- Label -->
 			<div>
-				<label for="ds-label" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-label"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Label <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -152,7 +161,10 @@
 
 			<!-- Node URI -->
 			<div>
-				<label for="ds-uri" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-uri"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Node URI <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -168,7 +180,10 @@
 
 			<!-- Endpoint -->
 			<div>
-				<label for="ds-endpoint" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-endpoint"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Endpoint <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -183,7 +198,10 @@
 
 			<!-- Description -->
 			<div>
-				<label for="ds-description" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-description"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Description
 				</label>
 				<input
@@ -198,7 +216,10 @@
 
 			<!-- Authentication Type -->
 			<div>
-				<label for="ds-auth-type" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-auth-type"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Authentication Type
 				</label>
 				<select
@@ -221,7 +242,10 @@
 
 			<!-- Auth Key Path -->
 			<div>
-				<label for="ds-auth-key" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-auth-key"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Authentication Key Path
 				</label>
 				{#if vaultPaths.length > 0}
@@ -250,7 +274,10 @@
 
 			<!-- SINDIT API Base URL -->
 			<div>
-				<label for="ds-sindit-url" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-sindit-url"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					SINDIT API Base URL <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -265,7 +292,10 @@
 
 			<!-- SINDIT Workspace URI -->
 			<div>
-				<label for="ds-workspace-uri" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-workspace-uri"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					SINDIT Workspace URI
 				</label>
 				<input
@@ -280,7 +310,10 @@
 
 			<!-- Callback Key Path -->
 			<div>
-				<label for="ds-callback-key" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-callback-key"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					SINDIT Callback Key Path <span class="text-red-500">*</span>
 				</label>
 				{#if vaultPaths.length > 0}

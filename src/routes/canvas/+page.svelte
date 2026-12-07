@@ -9,23 +9,42 @@
 	import Node from '$lib/components/node.svelte';
 	import type { Node as NodeType, VisualizableNode } from '$lib/types';
 	import type { Link as LinkType } from '$lib/types';
-import { getNodesState } from '$lib/components/states/nodes-state.svelte';
-import { getLinksState } from '$lib/components/states/links-state.svelte';
-import { getPropertiesState } from '$lib/components/states/properties.svelte';
-import { getConnectionsState } from '$lib/components/states/connections.svelte';
-import { getDrawerStore } from '@skeletonlabs/skeleton';
+	import { getNodesState } from '$lib/components/states/nodes-state.svelte';
+	import { getLinksState } from '$lib/components/states/links-state.svelte';
+	import { getPropertiesState } from '$lib/components/states/properties.svelte';
+	import { getConnectionsState } from '$lib/components/states/connections.svelte';
+	import { getDrawerStore } from '@skeletonlabs/skeleton';
 	import Link from '$lib/components/nodes-link.svelte';
 	import { createNodeMode, createLinkMode, selectedNodes, modalMetadata } from '$lib/stores';
 	import RightPanel from './RightPanel.svelte';
 	import { rightPanelState } from '$lib/stores';
 	import { get } from 'svelte/store';
-	import { JSONEditor } from 'svelte-jsoneditor'
+	import { JSONEditor } from 'svelte-jsoneditor';
 	import { modeCurrent } from '@skeletonlabs/skeleton';
-import { backendNodesData, selectedWorkspace, canvasDataLoadedForWorkspace, kgRefreshTrigger, kgRefreshLoaded } from '$lib/stores'
-import { getNodeIdFromBackendUri, addNodesToStates, getCurrentWorkspace, workspaceLookupRunning } from '$lib/utils';
-import { isVisualizablePropertyType } from '$lib/utils/validators';
-import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
-import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '$lib/session-state';
+	import {
+		backendNodesData,
+		selectedWorkspace,
+		canvasDataLoadedForWorkspace,
+		kgRefreshTrigger,
+		kgRefreshLoaded
+	} from '$lib/stores';
+	import {
+		getNodeIdFromBackendUri,
+		addNodesToStates,
+		getCurrentWorkspace,
+		workspaceLookupRunning
+	} from '$lib/utils';
+	import { isVisualizablePropertyType } from '$lib/utils/validators';
+	import {
+		getAllNodes as getNodesBackendQuery,
+		getAllRelationships
+	} from '$apis/sindit-backend/kg';
+	import {
+		currentScope,
+		isCurrentScope,
+		sessionScope,
+		workspaceSwitching
+	} from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
@@ -63,7 +82,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		weight: number;
 		label?: string;
 		curvature: number; // perpendicular offset for parallel links
-		relType: string;   // relationship type for per-type color
+		relType: string; // relationship type for per-type color
 	}
 
 	const drawerStore = getDrawerStore();
@@ -92,7 +111,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 	let connectionsState = getConnectionsState();
 
 	// Make implicit links reactive to visualizable nodes changes and relationships
-	$: implicitLinks = $visualizableNodes.length > 0 ? nodesState.generateImplicitLinks($relationships) : [];
+	$: implicitLinks =
+		$visualizableNodes.length > 0 ? nodesState.generateImplicitLinks($relationships) : [];
 	$: allLinks = [...$explicitLinks, ...implicitLinks];
 
 	// Redraw the D3 graph when its nodes or links change (compared by id and data, not count),
@@ -111,13 +131,14 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 	let isCreateNodeMode: boolean;
 	let isCreateLinkMode: boolean;
-	let createNodeModeMetadata: {toolName: string, operationMode: string};
+	let createNodeModeMetadata: { toolName: string; operationMode: string };
 	let selectedCanvasPosition = { x: 0, y: 0 };
 	let selectedNodesIds: string[] = [];
 
 	// Layout type selection - load from localStorage if available
 	let layoutType: 'force' | 'tree' | 'radial' | 'circular' | 'grid' =
-		(typeof localStorage !== 'undefined' && localStorage.getItem('canvasLayoutType') as any) || 'force';
+		(typeof localStorage !== 'undefined' && (localStorage.getItem('canvasLayoutType') as any)) ||
+		'force';
 
 	// The layout drawn now (null until the graph is first laid out), and where the force layout
 	// last had each node: a switch from a fixed layout back to force starts from there
@@ -130,11 +151,11 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 	// JSON Editor state (must be declared before subscriptions)
 	let isResizing = false;
-    let startX: number;
-    let pageWidth: number;
-    let canvasWidth: number;
-    let editorWidth: number;
-    let showJSONEditor = true;
+	let startX: number;
+	let pageWidth: number;
+	let canvasWidth: number;
+	let editorWidth: number;
+	let showJSONEditor = true;
 
 	// Subscriptions, released when the page is destroyed (FE-25)
 	// When createLinkMode is set, open the right panel immediately
@@ -145,7 +166,9 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			rightPanelState.set({ type: 'relationship', mode: 'create' });
 		}
 	});
-	const unsubscribeModalMetadata = modalMetadata.subscribe((value) => createNodeModeMetadata = value);
+	const unsubscribeModalMetadata = modalMetadata.subscribe(
+		(value) => (createNodeModeMetadata = value)
+	);
 	const unsubscribeSelection = selectedNodes.subscribe((value) => {
 		selectedNodesIds = value;
 		// Update visual highlighting when selection changes
@@ -191,26 +214,24 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		seenRefreshRequest = val;
 		if (val > 0) refreshData();
 	});
-    $: content = {
-        text: undefined, // can be used to pass a stringified JSON document instead
-        json: $backendNodesData,
-    }
-    let darkMode = "";
-    $: darkMode = $modeCurrent === false ? "dark" : "";
-
-
+	$: content = {
+		text: undefined, // can be used to pass a stringified JSON document instead
+		json: $backendNodesData
+	};
+	let darkMode = '';
+	$: darkMode = $modeCurrent === false ? 'dark' : '';
 
 	function openToolbox(): void {
 		drawerStore.open({ id: 'toolbox' });
 	}
 
-    async function handleCanvasClick(_event: MouseEvent): Promise<void> {
+	async function handleCanvasClick(_event: MouseEvent): Promise<void> {
 		// Canvas click — close panel if open
 		const panelState = get(rightPanelState);
 		if (panelState.type !== null) {
 			rightPanelState.set({ type: null, mode: 'create' });
 		}
-    }
+	}
 
 	function handleKeyDown(event: KeyboardEvent): void {
 		if (event.key === 'Escape') {
@@ -404,11 +425,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		}
 
 		// For fixed layouts, use lower alpha and faster decay since positions are predetermined
-		simulation
-			.alpha(0.3)
-			.alphaDecay(0.05)
-			.velocityDecay(0.45)
-			.restart();
+		simulation.alpha(0.3).alphaDecay(0.05).velocityDecay(0.45).restart();
 
 		// Fit view to new layout after a short delay to let simulation settle
 		setTimeout(() => fitGraphToView(), 300);
@@ -417,7 +434,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 	function applyTreeLayout(nodes: D3Node[], width: number, height: number) {
 		// Simple tree layout - organize by node type vertically
 		const nodesByType = new Map<string, D3Node[]>();
-		nodes.forEach(node => {
+		nodes.forEach((node) => {
 			const type = node.type || 'unknown';
 			if (!nodesByType.has(type)) nodesByType.set(type, []);
 			nodesByType.get(type)!.push(node);
@@ -625,7 +642,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			if (refresh && jsonEditor && jsonEditor.update) {
 				content = {
 					text: undefined,
-					json: $backendNodesData,
+					json: $backendNodesData
 				};
 			}
 
@@ -634,7 +651,9 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			// refresh) loads it again
 			const missing = [
 				failedProperties > 0 ? 'Some properties could not be loaded.' : '',
-				relationshipsLoaded ? '' : 'The relationships could not be loaded; links may be missing or out of date.'
+				relationshipsLoaded
+					? ''
+					: 'The relationships could not be loaded; links may be missing or out of date.'
 			].filter(Boolean);
 			if (missing.length > 0) {
 				loadError = missing.join(' ');
@@ -732,61 +751,62 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		if (!svgElement) return; // SVG not initialized yet
 
 		// Update stroke width and color for all nodes based on selection state
-		svgElement.selectAll<SVGCircleElement, D3Node>('.node-circle')
-			.attr('stroke-width', (d: D3Node) => selectedNodesIds.includes(d.id) ? 5 : 1.5)
-			.attr('stroke', (d: D3Node) => selectedNodesIds.includes(d.id) ? '#ffd700' : '#ffffff')
-			.attr('stroke-opacity', (d: D3Node) => selectedNodesIds.includes(d.id) ? 1 : 0.6);
+		svgElement
+			.selectAll<SVGCircleElement, D3Node>('.node-circle')
+			.attr('stroke-width', (d: D3Node) => (selectedNodesIds.includes(d.id) ? 5 : 1.5))
+			.attr('stroke', (d: D3Node) => (selectedNodesIds.includes(d.id) ? '#ffd700' : '#ffffff'))
+			.attr('stroke-opacity', (d: D3Node) => (selectedNodesIds.includes(d.id) ? 1 : 0.6));
 	}
 
-    function handleMouseDownEditorResize(event: MouseEvent) {
-        isResizing = true;
-        startX = event.clientX;
-        const editorEl = document.querySelector('.json-editor') as HTMLElement;
-        const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
-        const pageEl = document.querySelector('.container') as HTMLElement;
+	function handleMouseDownEditorResize(event: MouseEvent) {
+		isResizing = true;
+		startX = event.clientX;
+		const editorEl = document.querySelector('.json-editor') as HTMLElement;
+		const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
+		const pageEl = document.querySelector('.container') as HTMLElement;
 
-        if (editorEl && canvasEl && pageEl) {
-            editorWidth = editorEl.clientWidth;
-            canvasWidth = canvasEl.offsetWidth;
-            pageWidth = pageEl.clientWidth;
-        }
-    }
+		if (editorEl && canvasEl && pageEl) {
+			editorWidth = editorEl.clientWidth;
+			canvasWidth = canvasEl.offsetWidth;
+			pageWidth = pageEl.clientWidth;
+		}
+	}
 
-    function handleMouseMoveEditorResize(event: MouseEvent) {
-        if (!isResizing) return;
-        const dx = event.clientX - startX;
-        const canvasNewWidth = canvasWidth + dx;
-        const editorNewWidth = pageWidth - canvasNewWidth;
+	function handleMouseMoveEditorResize(event: MouseEvent) {
+		if (!isResizing) return;
+		const dx = event.clientX - startX;
+		const canvasNewWidth = canvasWidth + dx;
+		const editorNewWidth = pageWidth - canvasNewWidth;
 
-        const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
-        const editorEl = document.querySelector('.json-editor') as HTMLElement;
+		const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
+		const editorEl = document.querySelector('.json-editor') as HTMLElement;
 
-        if (canvasEl && editorEl) {
-            canvasEl.style.width = `${canvasNewWidth}px`;
-            editorEl.style.width = `${editorNewWidth}px`;
-        }
-    }
+		if (canvasEl && editorEl) {
+			canvasEl.style.width = `${canvasNewWidth}px`;
+			editorEl.style.width = `${editorNewWidth}px`;
+		}
+	}
 
-    function handleMouseUpEditorResize() {
-        isResizing = false;
-        const editorEl = document.querySelector('.json-editor') as HTMLElement;
-        const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
+	function handleMouseUpEditorResize() {
+		isResizing = false;
+		const editorEl = document.querySelector('.json-editor') as HTMLElement;
+		const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
 
-        if (editorEl && canvasEl) {
-            editorWidth = editorEl.clientWidth;
-            canvasWidth = canvasEl.offsetWidth;
-        }
-    }
+		if (editorEl && canvasEl) {
+			editorWidth = editorEl.clientWidth;
+			canvasWidth = canvasEl.offsetWidth;
+		}
+	}
 
-    function toggleJSONEditor() {
-        showJSONEditor = !showJSONEditor;
-        if (!showJSONEditor) {
-            const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
-            if (canvasEl) {
-                canvasEl.style.width = '100%';
-            }
-        }
-    }
+	function toggleJSONEditor() {
+		showJSONEditor = !showJSONEditor;
+		if (!showJSONEditor) {
+			const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
+			if (canvasEl) {
+				canvasEl.style.width = '100%';
+			}
+		}
+	}
 
 	let showToolbox = true;
 	let isToolboxCollapsed = false;
@@ -893,7 +913,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		let lastAlpha = 1;
 		let stableFrameCount = 0;
 		let positionStabilityCount = 0;
-		let lastPositions = new Map<string, {x: number, y: number}>();
+		let lastPositions = new Map<string, { x: number; y: number }>();
 		let lastUpdateTime = Date.now();
 		const MAX_STABLE_FRAMES = 20; // Reduced frames needed to determine stability
 		const POSITION_CHANGE_THRESHOLD = 1; // Smaller threshold for position changes (in pixels)
@@ -903,7 +923,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		let links: D3Link[] = [];
 
 		// Create SVG container for the D3 graph
-		const svg = d3.select(svgContainer)
+		const svg = d3
+			.select(svgContainer)
 			.append('svg')
 			.attr('width', '100%')
 			.attr('height', '100%')
@@ -915,22 +936,23 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		// Add arrowhead marker defs — one per relationship type, all bright for dark mode
 		const defs = svg.append('defs');
 		const REL_COLORS: Record<string, string> = {
-			consistsOf:       '#60a5fa', // blue-400
-			partOf:           '#a78bfa', // violet-400
-			connectedTo:      '#34d399', // emerald-400
-			dependsOn:        '#f87171', // red-400
-			monitors:         '#fbbf24', // amber-400
-			controls:         '#fb923c', // orange-400
-			derivedFrom:      '#38bdf8', // sky-400
-			simulates:        '#c084fc', // purple-400
-			uses:             '#4ade80', // green-400
+			consistsOf: '#60a5fa', // blue-400
+			partOf: '#a78bfa', // violet-400
+			connectedTo: '#34d399', // emerald-400
+			dependsOn: '#f87171', // red-400
+			monitors: '#fbbf24', // amber-400
+			controls: '#fb923c', // orange-400
+			derivedFrom: '#38bdf8', // sky-400
+			simulates: '#c084fc', // purple-400
+			uses: '#4ade80', // green-400
 			communicatesWith: '#f472b6', // pink-400
-			isTypeOf:         '#e2e8f0', // slate-200
-			_structural:      '#64748b', // slate-500 — dashed structural links
-			_default:         '#94a3b8', // slate-400 (fallback)
+			isTypeOf: '#e2e8f0', // slate-200
+			_structural: '#64748b', // slate-500 — dashed structural links
+			_default: '#94a3b8' // slate-400 (fallback)
 		};
 		Object.entries(REL_COLORS).forEach(([relType, color]) => {
-			defs.append('marker')
+			defs
+				.append('marker')
 				.attr('id', `arrow-${relType}`)
 				.attr('viewBox', '0 0 10 10')
 				.attr('refX', 10)
@@ -945,7 +967,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 		});
 
 		// Add tooltip container for node and link interactions
-		const tooltip = d3.select(svgContainer)
+		const tooltip = d3
+			.select(svgContainer)
 			.append('div')
 			.attr('class', 'graph-tooltip')
 			.style('opacity', 0)
@@ -962,11 +985,11 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			.style('transition', 'opacity 0.2s ease');
 
 		// Create container group with zoom behavior
-		const g = svg.append('g')
-			.attr('class', 'graph-container');
+		const g = svg.append('g').attr('class', 'graph-container');
 
 		// Add zoom behavior
-		const zoom = d3.zoom<SVGSVGElement, unknown>()
+		const zoom = d3
+			.zoom<SVGSVGElement, unknown>()
 			.scaleExtent([0.1, 4]) // Allow zooming between 10% and 400%
 			.on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
 				g.attr('transform', event.transform.toString());
@@ -974,80 +997,107 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				// Update zoom level for display
 				zoomLevel = event.transform.k;
 			})
-			.filter(event => {
+			.filter((event) => {
 				// Allow zoom with wheel, and pan with mouse drag
 				// Also allow touch events
-				return !event.ctrlKey &&
-					(event.type === 'wheel' ||
-					event.type === 'mousedown' ||
-					event.type.startsWith('touch'));
+				return (
+					!event.ctrlKey &&
+					(event.type === 'wheel' || event.type === 'mousedown' || event.type.startsWith('touch'))
+				);
 			});
 
-		svg.call(zoom)
-			.on('dblclick.zoom', null); // Disable double-click zoom to allow node interaction
+		svg.call(zoom).on('dblclick.zoom', null); // Disable double-click zoom to allow node interaction
 
 		// Create force simulation with optimized parameters
 		const containerWidth = svg.node()?.clientWidth || 1000;
 		const containerHeight = svg.node()?.clientHeight || 800;
 
 		// Create force simulation with stable parameters
-		simulation = d3.forceSimulation<D3Node>()
-			.force('link', d3.forceLink<D3Node, D3Link>()
-				.id(d => d.id)
-				.distance(d => {
-					// Dynamic distance based on node types
-					const source = d.source as D3Node;
-					const target = d.target as D3Node;
+		simulation = d3
+			.forceSimulation<D3Node>()
+			.force(
+				'link',
+				d3
+					.forceLink<D3Node, D3Link>()
+					.id((d) => d.id)
+					.distance((d) => {
+						// Dynamic distance based on node types
+						const source = d.source as D3Node;
+						const target = d.target as D3Node;
 
-					// KG nodes should have more space
-					if (source.type === 'SINDITKG' || target.type === 'SINDITKG') {
-						return 400;
-					}
+						// KG nodes should have more space
+						if (source.type === 'SINDITKG' || target.type === 'SINDITKG') {
+							return 400;
+						}
 
-					// Asset nodes should have medium space
-					if (source.type === 'AbstractAsset' || target.type === 'AbstractAsset') {
-						return 320;
-					}
+						// Asset nodes should have medium space
+						if (source.type === 'AbstractAsset' || target.type === 'AbstractAsset') {
+							return 320;
+						}
 
-					// Default for other node types
-					return 280;
-				})
-				.strength(0.45)) // Less strength for more spread out layout
-			.force('charge', d3.forceManyBody<D3Node>()
-				.strength(d => {
-					// Adjust repulsion strength based on node type
-					if (d.type === 'SINDITKG') return -4000; // Stronger repulsion for KG nodes
-					if (d.type === 'AbstractAsset') return -3500; // Medium repulsion for Asset nodes
-					return -3000; // Default repulsion for Property nodes
-				})
-				.distanceMin(180) // Increased minimum distance for less clustering
-				.distanceMax(4000) // Further increased max distance for better spread
-				.theta(0.75)) // More accurate force calculation for stability
-			.force('center', d3.forceCenter<D3Node>(
-				(containerWidth / 2) + 20, // Shift right slightly to center between tools tab and data inspector
-				(containerHeight / 2) - 20 // Shift up slightly to account for footer
-			).strength(0.06)) // Weaker centering force for more natural spread
-			.force('collision', d3.forceCollide<D3Node>()
-				.radius(d => {
-					// Adjust collision radius based on node type
-					if (d.type === 'SINDITKG') return 180; // KG nodes
-					if (d.type === 'AbstractAsset') return 160; // Asset nodes
-					return 140; // Property nodes
-				})
-				.strength(0.9) // Increased strength for better collision avoidance
-				.iterations(4)) // More iterations for better collision detection
-			.force('x', d3.forceX<D3Node>(d => {
-				// Use different target points based on node type to encourage better distribution
-				if (d.type === 'SINDITKG') return (containerWidth / 2) + 20;
-				if (d.type === 'AbstractAsset') return (containerWidth / 2) + 10;
-				return (containerWidth / 2) - 10;
-			}).strength(0.03)) // Weaker x-positioning force
-			.force('y', d3.forceY<D3Node>(d => {
-				// Use different target points based on node type to encourage better distribution
-				if (d.type === 'SINDITKG') return (containerHeight / 2) - 60;
-				if (d.type === 'AbstractAsset') return (containerHeight / 2) - 30;
-				return (containerHeight / 2) - 20;
-			}).strength(0.04)) // Slightly stronger y-positioning
+						// Default for other node types
+						return 280;
+					})
+					.strength(0.45)
+			) // Less strength for more spread out layout
+			.force(
+				'charge',
+				d3
+					.forceManyBody<D3Node>()
+					.strength((d) => {
+						// Adjust repulsion strength based on node type
+						if (d.type === 'SINDITKG') return -4000; // Stronger repulsion for KG nodes
+						if (d.type === 'AbstractAsset') return -3500; // Medium repulsion for Asset nodes
+						return -3000; // Default repulsion for Property nodes
+					})
+					.distanceMin(180) // Increased minimum distance for less clustering
+					.distanceMax(4000) // Further increased max distance for better spread
+					.theta(0.75)
+			) // More accurate force calculation for stability
+			.force(
+				'center',
+				d3
+					.forceCenter<D3Node>(
+						containerWidth / 2 + 20, // Shift right slightly to center between tools tab and data inspector
+						containerHeight / 2 - 20 // Shift up slightly to account for footer
+					)
+					.strength(0.06)
+			) // Weaker centering force for more natural spread
+			.force(
+				'collision',
+				d3
+					.forceCollide<D3Node>()
+					.radius((d) => {
+						// Adjust collision radius based on node type
+						if (d.type === 'SINDITKG') return 180; // KG nodes
+						if (d.type === 'AbstractAsset') return 160; // Asset nodes
+						return 140; // Property nodes
+					})
+					.strength(0.9) // Increased strength for better collision avoidance
+					.iterations(4)
+			) // More iterations for better collision detection
+			.force(
+				'x',
+				d3
+					.forceX<D3Node>((d) => {
+						// Use different target points based on node type to encourage better distribution
+						if (d.type === 'SINDITKG') return containerWidth / 2 + 20;
+						if (d.type === 'AbstractAsset') return containerWidth / 2 + 10;
+						return containerWidth / 2 - 10;
+					})
+					.strength(0.03)
+			) // Weaker x-positioning force
+			.force(
+				'y',
+				d3
+					.forceY<D3Node>((d) => {
+						// Use different target points based on node type to encourage better distribution
+						if (d.type === 'SINDITKG') return containerHeight / 2 - 60;
+						if (d.type === 'AbstractAsset') return containerHeight / 2 - 30;
+						return containerHeight / 2 - 20;
+					})
+					.strength(0.04)
+			) // Slightly stronger y-positioning
 			// Critical parameters for stability and performance
 			.alphaDecay(0.02) // Faster decay for quicker stabilization
 			.velocityDecay(0.45) // More damping for less jitter and faster stabilization
@@ -1074,7 +1124,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			g.selectAll('.node').remove();
 
 			// Get current nodes and links data
-			nodes = $visualizableNodes.map(node => {
+			nodes = $visualizableNodes.map((node) => {
 				// Double-check position is valid (fallback if ensureNodePositions missed something)
 				if (!node.position || node.position.x === undefined || node.position.y === undefined) {
 					console.warn(`Missing position for node ${node.id}, generating random position`);
@@ -1083,18 +1133,28 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 				return {
 					id: node.id,
-				name: node.nodeType === 'AbstractAsset' ? node.nodeName :
-					node.nodeType === 'SINDITKG' ? node.label :
-					isVisualizablePropertyType(node.nodeType) && 'propertyName' in node ? node.propertyName : 'Unknown',
-				type: node.nodeType, // Use actual nodeType for color mapping
+					name:
+						node.nodeType === 'AbstractAsset'
+							? node.nodeName
+							: node.nodeType === 'SINDITKG'
+								? node.label
+								: isVisualizablePropertyType(node.nodeType) && 'propertyName' in node
+									? node.propertyName
+									: 'Unknown',
+					type: node.nodeType, // Use actual nodeType for color mapping
 					position: node.position,
 					x: node.position.x,
 					y: node.position.y,
 					isPinned: storedPin(node) !== null, // Track if node was previously pinned
 					pin: storedPin(node),
-					description: node.nodeType === 'AbstractAsset' ? node.description :
-						node.nodeType === 'StreamingProperty' ? node.description :
-						node.nodeType === 'SINDITKG' ? `Knowledge Graph - ${node.uri}` : 'No description',
+					description:
+						node.nodeType === 'AbstractAsset'
+							? node.description
+							: node.nodeType === 'StreamingProperty'
+								? node.description
+								: node.nodeType === 'SINDITKG'
+									? `Knowledge Graph - ${node.uri}`
+									: 'No description',
 					nodeType: node.nodeType,
 					originalNode: node
 				};
@@ -1126,27 +1186,30 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 			// Compute curvature so parallel links between the same two nodes don't overlap
 			const pairCount = new Map<string, number>();
-			linksToDraw.forEach(link => {
+			linksToDraw.forEach((link) => {
 				const key = [link.sourceNodeId, link.targetNodeId].sort().join('--');
 				pairCount.set(key, (pairCount.get(key) || 0) + 1);
 			});
 			const pairAssigned = new Map<string, number>();
 			const BASE_CURVE = 50;
-			links = linksToDraw.map(link => {
+			links = linksToDraw.map((link) => {
 				const key = [link.sourceNodeId, link.targetNodeId].sort().join('--');
 				const n = pairCount.get(key) || 1;
 				const idx = pairAssigned.get(key) || 0;
 				pairAssigned.set(key, idx + 1);
 				const curvature = n === 1 ? 0 : (idx - (n - 1) / 2) * BASE_CURVE;
 				// Resolve relationship type — structural links get their own type
-				const isStructural = link.id.startsWith('asset-property-') ||
+				const isStructural =
+					link.id.startsWith('asset-property-') ||
 					link.id.startsWith('kg-asset-') ||
 					link.id.startsWith('collection-property-');
 				let relType: string;
 				if (isStructural) {
 					relType = '_structural';
 				} else {
-					const rawId = link.id.startsWith('relationship-') ? link.id.slice('relationship-'.length) : link.id;
+					const rawId = link.id.startsWith('relationship-')
+						? link.id.slice('relationship-'.length)
+						: link.id;
 					const relData = get(linksState.relationships).find((r) => r.id === rawId);
 					relType = relData?.relationshipType ?? '_default';
 				}
@@ -1162,41 +1225,51 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			});
 
 			// Create link elements
-			const linkElements = g.selectAll<SVGGElement, D3Link>('.link')
+			const linkElements = g
+				.selectAll<SVGGElement, D3Link>('.link')
 				.data(links)
 				.enter()
 				.append('g')
 				.attr('class', 'link');
 
 			// Add wider transparent path first (for easier hovering)
-			linkElements.append('path')
+			linkElements
+				.append('path')
 				.attr('class', 'link-hover-area')
 				.attr('stroke', 'transparent')
 				.attr('stroke-width', 10)
 				.attr('fill', 'none');
 
 			// Add path for each link
-			linkElements.append('path')
+			linkElements
+				.append('path')
 				.attr('class', 'link-line')
 				.attr('fill', 'none')
 				.attr('stroke', (d: D3Link) => REL_COLORS[d.relType] ?? REL_COLORS['_default'])
-				.attr('stroke-opacity', (d: D3Link) => d.relType === '_structural' ? 0.55 : 0.85)
+				.attr('stroke-opacity', (d: D3Link) => (d.relType === '_structural' ? 0.55 : 0.85))
 				.attr('stroke-width', (d: D3Link) => Math.max(Math.sqrt(d.weight) * 1.2, 1.8))
-				.attr('stroke-dasharray', (d: D3Link) => d.relType === '_structural' ? '6 4' : null)
-				.attr('marker-end', (d: D3Link) => `url(#arrow-${d.relType in REL_COLORS ? d.relType : '_default'})`)
+				.attr('stroke-dasharray', (d: D3Link) => (d.relType === '_structural' ? '6 4' : null))
+				.attr(
+					'marker-end',
+					(d: D3Link) => `url(#arrow-${d.relType in REL_COLORS ? d.relType : '_default'})`
+				)
 				.on('mouseenter', (event: MouseEvent, d: D3Link) => {
 					// Show tooltip with link information
 					if (isStable) {
 						// Get the source and target nodes for display
-						const source = typeof d.source === 'string' ?
-							nodes.find(n => n.id === d.source) :
-							d.source as D3Node;
-						const target = typeof d.target === 'string' ?
-							nodes.find(n => n.id === d.target) :
-							d.target as D3Node;
+						const source =
+							typeof d.source === 'string'
+								? nodes.find((n) => n.id === d.source)
+								: (d.source as D3Node);
+						const target =
+							typeof d.target === 'string'
+								? nodes.find((n) => n.id === d.target)
+								: (d.target as D3Node);
 
 						// Look up full relationship data for description
-						const rawId = d.id.startsWith('relationship-') ? d.id.slice('relationship-'.length) : d.id;
+						const rawId = d.id.startsWith('relationship-')
+							? d.id.slice('relationship-'.length)
+							: d.id;
 						const relData = get(linksState.relationships).find((r) => r.id === rawId);
 
 						// Calculate position - midpoint of the link
@@ -1227,10 +1300,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				})
 				.on('mouseleave', (event: MouseEvent, d: D3Link) => {
 					// Hide tooltip
-					tooltip
-						.transition()
-						.duration(200)
-						.style('opacity', 0);
+					tooltip.transition().duration(200).style('opacity', 0);
 
 					// Return to normal appearance
 					d3.select(event.target as Element)
@@ -1251,7 +1321,9 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						return;
 					}
 					// Relationship links open the relationship edit form
-					const rawId = d.id.startsWith('relationship-') ? d.id.slice('relationship-'.length) : d.id;
+					const rawId = d.id.startsWith('relationship-')
+						? d.id.slice('relationship-'.length)
+						: d.id;
 					const allRels = get(linksState.relationships);
 					const rel = allRels.find((r) => r.id === rawId);
 					if (rel) {
@@ -1260,39 +1332,51 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				});
 
 			// Add link label background (for better readability)
-			linkElements.append('rect')
+			linkElements
+				.append('rect')
 				.attr('class', 'link-label-bg')
 				.attr('rx', 4)
 				.attr('ry', 4)
 				.attr('fill', '#00000090')
-				.attr('width', (d: D3Link) => (d.label!.length * 6) + 10)
+				.attr('width', (d: D3Link) => d.label!.length * 6 + 10)
 				.attr('height', 18)
-				.attr('x', (d: D3Link) => ((d.source as D3Node).x! + (d.target as D3Node).x!) / 2 - ((d.label!.length * 6) / 2) - 5 || 0)
+				.attr(
+					'x',
+					(d: D3Link) =>
+						((d.source as D3Node).x! + (d.target as D3Node).x!) / 2 -
+							(d.label!.length * 6) / 2 -
+							5 || 0
+				)
 				.attr('y', (d: D3Link) => ((d.source as D3Node).y! + (d.target as D3Node).y!) / 2 - 15 || 0)
-				.attr('opacity', (d: D3Link) => d.label ? 0.7 : 0);
+				.attr('opacity', (d: D3Link) => (d.label ? 0.7 : 0));
 
 			// Add labels to links (optional)
-			linkElements.append('text')
+			linkElements
+				.append('text')
 				.attr('class', 'link-label')
 				.attr('text-anchor', 'middle')
 				.attr('dy', -5)
 				.attr('fill', '#ffffff')
 				.attr('font-size', '10px')
-				.attr('font-weight', (d: D3Link) => d.weight >= 3 ? 'bold' : 'normal')
-				.attr('opacity', (d: D3Link) => d.label ? 0.95 : 0)
+				.attr('font-weight', (d: D3Link) => (d.weight >= 3 ? 'bold' : 'normal'))
+				.attr('opacity', (d: D3Link) => (d.label ? 0.95 : 0))
 				.attr('filter', 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))')
 				.text((d: D3Link) => d.label || '');
 
 			// Create node elements
-			const nodeElements = g.selectAll<SVGGElement, D3Node>('.node')
+			const nodeElements = g
+				.selectAll<SVGGElement, D3Node>('.node')
 				.data(nodes)
 				.enter()
 				.append('g')
 				.attr('class', 'node')
-				.call(d3.drag<SVGGElement, D3Node>()
-					.on('start', dragStarted)
-					.on('drag', dragged)
-					.on('end', dragEnded))
+				.call(
+					d3
+						.drag<SVGGElement, D3Node>()
+						.on('start', dragStarted)
+						.on('drag', dragged)
+						.on('end', dragEnded)
+				)
 				.on('click', (event: MouseEvent, d: D3Node) => {
 					// Handle node selection
 					event.stopPropagation();
@@ -1339,10 +1423,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				})
 				.on('mouseleave', (event: MouseEvent, d: D3Node) => {
 					// Hide tooltip
-					tooltip
-						.transition()
-						.duration(200)
-						.style('opacity', 0);
+					tooltip.transition().duration(200).style('opacity', 0);
 
 					// Return to normal appearance using class removal
 					d3.select(event.target as Element)
@@ -1406,24 +1487,34 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				});
 
 			// Add the main node shape — rounded rect for AbstractAsset, circle for others
-			nodeElements.each(function(d: D3Node) {
+			nodeElements.each(function (d: D3Node) {
 				const fill = (() => {
 					switch (d.type) {
-						case 'SINDITKG':         return '#e74c3c';
-						case 'AbstractAsset':    return '#2ecc71';
-						case 'AbstractAssetProperty': return '#3498db';
-						case 'DatabaseProperty':   return '#16a085';
-						case 'StreamingProperty':  return '#9b59b6';
-						case 'TimeseriesProperty': return '#e67e22';
-						case 'S3ObjectProperty':   return '#f39c12';
-						case 'PropertyCollection': return '#e91e63';
-						default:                   return '#95a5a6';
+						case 'SINDITKG':
+							return '#e74c3c';
+						case 'AbstractAsset':
+							return '#2ecc71';
+						case 'AbstractAssetProperty':
+							return '#3498db';
+						case 'DatabaseProperty':
+							return '#16a085';
+						case 'StreamingProperty':
+							return '#9b59b6';
+						case 'TimeseriesProperty':
+							return '#e67e22';
+						case 'S3ObjectProperty':
+							return '#f39c12';
+						case 'PropertyCollection':
+							return '#e91e63';
+						default:
+							return '#95a5a6';
 					}
 				})();
 				const strokeWidth = selectedNodesIds.includes(d.id) ? 5 : 1.5;
 				if (d.type === 'AbstractAsset') {
 					const s = 54; // side length
-					d3.select(this).append('rect')
+					d3.select(this)
+						.append('rect')
 						.attr('class', 'node-circle')
 						.attr('x', -s / 2)
 						.attr('y', -s / 2)
@@ -1436,7 +1527,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						.attr('stroke-width', strokeWidth)
 						.attr('stroke-opacity', 0.6);
 				} else if (d.type === 'PropertyCollection') {
-					d3.select(this).append('ellipse')
+					d3.select(this)
+						.append('ellipse')
 						.attr('class', 'node-circle')
 						.attr('rx', 38)
 						.attr('ry', 24)
@@ -1446,7 +1538,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						.attr('stroke-opacity', 0.6);
 				} else {
 					const r = d.type === 'SINDITKG' ? 36 : 26;
-					d3.select(this).append('circle')
+					d3.select(this)
+						.append('circle')
 						.attr('class', 'node-circle')
 						.attr('r', r)
 						.attr('fill', fill)
@@ -1457,7 +1550,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			});
 
 			// Add pin indicator for pinned nodes
-			nodeElements.filter((d: D3Node) => d.isPinned === true)
+			nodeElements
+				.filter((d: D3Node) => d.isPinned === true)
 				.append('text')
 				.attr('class', 'pin-indicator')
 				.attr('text-anchor', 'middle')
@@ -1466,23 +1560,23 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				.text('📌');
 
 			// Add text labels for nodes
-			nodeElements.append('text')
+			nodeElements
+				.append('text')
 				.attr('text-anchor', 'middle')
 				.attr('fill', '#000000')
 				.attr('font-size', '12px')
 				.attr('font-weight', 'bold')
 				.attr('class', 'node-label')
-				.each(function(d: D3Node) {
+				.each(function (d: D3Node) {
 					wrapNodeLabel(this as SVGTextElement, d.name || 'Unnamed');
-				})
-				// .attr('filter', 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))');
+				});
+			// .attr('filter', 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))');
 
 			// Update simulation with new nodes and links
 			simulation.nodes(nodes);
 
 			// Configure the link force with the current links
-			simulation.force<d3.ForceLink<D3Node, D3Link>>('link')
-				?.links(links);
+			simulation.force<d3.ForceLink<D3Node, D3Link>>('link')?.links(links);
 
 			// Reset stability tracking for a fresh start
 			isStable = false;
@@ -1519,8 +1613,10 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 							const lastPos = lastPositions.get(node.id);
 							if (lastPos) {
-								if (Math.abs(lastPos.x - node.x) > POSITION_CHANGE_THRESHOLD ||
-									Math.abs(lastPos.y - node.y) > POSITION_CHANGE_THRESHOLD) {
+								if (
+									Math.abs(lastPos.x - node.x) > POSITION_CHANGE_THRESHOLD ||
+									Math.abs(lastPos.y - node.y) > POSITION_CHANGE_THRESHOLD
+								) {
 									allNodesStable = false;
 									break;
 								}
@@ -1543,18 +1639,17 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 					// Let the simulation run for longer to ensure nodes are visible before stabilizing
 					// Only check for stability if we have some nodes to display
-					if (nodes.length > 0 &&
-					   (stableFrameCount > MAX_STABLE_FRAMES ||
-					    positionStabilityCount > MAX_STABLE_FRAMES / 2 ||
-						currentAlpha <= simulation.alphaMin())) {
-
+					if (
+						nodes.length > 0 &&
+						(stableFrameCount > MAX_STABLE_FRAMES ||
+							positionStabilityCount > MAX_STABLE_FRAMES / 2 ||
+							currentAlpha <= simulation.alphaMin())
+					) {
 						// Before considering the layout stable, ensure nodes have reasonable positions
 						let allNodesVisible = true;
 						for (const node of nodes) {
 							// Check if any node has invalid or default coordinates
-							if (node.x === undefined || node.y === undefined ||
-								isNaN(node.x) || isNaN(node.y)) {
-
+							if (node.x === undefined || node.y === undefined || isNaN(node.x) || isNaN(node.y)) {
 								allNodesVisible = false;
 								console.warn(`Node ${node.id} has invalid position: x=${node.x}, y=${node.y}`);
 								node.x = Math.random() * 800 + 100;
@@ -1607,10 +1702,14 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				// Build a curved SVG path between two nodes.
 				// shortened=true trims the endpoint to the target node's boundary (for arrowhead).
 				function getLinkPath(d: D3Link, shortened: boolean): string {
-					const s = d.source as D3Node, t = d.target as D3Node;
-					const sx = s.x || 0, sy = s.y || 0;
-					const txFull = t.x || 0, tyFull = t.y || 0;
-					const dx = txFull - sx, dy = tyFull - sy;
+					const s = d.source as D3Node,
+						t = d.target as D3Node;
+					const sx = s.x || 0,
+						sy = s.y || 0;
+					const txFull = t.x || 0,
+						tyFull = t.y || 0;
+					const dx = txFull - sx,
+						dy = tyFull - sy;
 					const dist = Math.sqrt(dx * dx + dy * dy) || 1;
 					const r = shortened ? getNodeRadius(t) : 0;
 					const ex = txFull - (dx / dist) * r;
@@ -1630,10 +1729,14 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 				// Midpoint on the curve (used for label placement).
 				function getLinkMid(d: D3Link): { x: number; y: number } {
-					const s = d.source as D3Node, t = d.target as D3Node;
-					const sx = s.x || 0, sy = s.y || 0;
-					const tx = t.x || 0, ty = t.y || 0;
-					const dx = tx - sx, dy = ty - sy;
+					const s = d.source as D3Node,
+						t = d.target as D3Node;
+					const sx = s.x || 0,
+						sy = s.y || 0;
+					const tx = t.x || 0,
+						ty = t.y || 0;
+					const dx = tx - sx,
+						dy = ty - sy;
 					const dist = Math.sqrt(dx * dx + dy * dy) || 1;
 					const c = d.curvature || 0;
 					const isCanonical = s.id <= t.id;
@@ -1646,12 +1749,12 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				}
 
 				// Apply bounds to prevent nodes from going too far off-screen or overlapping with UI elements
-				nodes.forEach(d => {
+				nodes.forEach((d) => {
 					// Check for invalid positions first and fix them
 					if (d.x === undefined || d.y === undefined || isNaN(d.x) || isNaN(d.y)) {
 						// Place node in a safe position in the center area
-						d.x = (width / 2) + (Math.random() * 200 - 100);
-						d.y = (height / 2) + (Math.random() * 200 - 100);
+						d.x = width / 2 + (Math.random() * 200 - 100);
+						d.y = height / 2 + (Math.random() * 200 - 100);
 					}
 
 					// Get this node's radius for boundary calculations
@@ -1660,29 +1763,39 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 					// Only bound non-fixed nodes
 					if (d.fx == null || d.fy == null) {
 						// Apply asymmetric padding plus node radius to ensure even large nodes stay fully within bounds
-						d.x = Math.max(leftPadding + nodeRadius, Math.min(width - rightPadding - nodeRadius, d.x));
-						d.y = Math.max(topPadding + nodeRadius, Math.min(height - bottomPadding - nodeRadius, d.y));
+						d.x = Math.max(
+							leftPadding + nodeRadius,
+							Math.min(width - rightPadding - nodeRadius, d.x)
+						);
+						d.y = Math.max(
+							topPadding + nodeRadius,
+							Math.min(height - bottomPadding - nodeRadius, d.y)
+						);
 					}
 				});
 
 				// Update hover area - full-length curved path for easier interaction
-				linkElements.selectAll<SVGPathElement, D3Link>('.link-hover-area')
+				linkElements
+					.selectAll<SVGPathElement, D3Link>('.link-hover-area')
 					.attr('d', (d: D3Link) => getLinkPath(d, false));
 
 				// Update visible link paths - endpoint shortened so arrowhead touches node boundary
-				linkElements.selectAll<SVGPathElement, D3Link>('.link-line')
+				linkElements
+					.selectAll<SVGPathElement, D3Link>('.link-line')
 					.attr('d', (d: D3Link) => getLinkPath(d, true));
 
 				// Update text position to curve midpoint
-				linkElements.selectAll<SVGTextElement, D3Link>('.link-label')
+				linkElements
+					.selectAll<SVGTextElement, D3Link>('.link-label')
 					.attr('x', (d: D3Link) => getLinkMid(d).x)
 					.attr('y', (d: D3Link) => getLinkMid(d).y);
 
 				// Update background rectangles for labels
-				linkElements.selectAll<SVGRectElement, D3Link>('.link-label-bg')
+				linkElements
+					.selectAll<SVGRectElement, D3Link>('.link-label-bg')
 					.attr('x', (d: D3Link) => {
 						const mid = getLinkMid(d);
-						const w = (d.label!.length * 6) + 10;
+						const w = d.label!.length * 6 + 10;
 						return mid.x - w / 2;
 					})
 					.attr('y', (d: D3Link) => getLinkMid(d).y - 15);
@@ -1695,19 +1808,18 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				// 2. Alpha is low enough (simulation is settling)
 				// 3. Enough time has passed since last update (throttling)
 				// 4. Positions have changed significantly
-				if (!isStable &&
-					currentAlpha < 0.3 &&
-					(currentTime - lastUpdateTime > UPDATE_THROTTLE)) {
-
+				if (!isStable && currentAlpha < 0.3 && currentTime - lastUpdateTime > UPDATE_THROTTLE) {
 					let positionsChanged = false;
 
 					// Detect if any node has moved significantly
 					for (const node of nodes) {
-						const index = $visualizableNodes.findIndex(n => n.id === node.id);
+						const index = $visualizableNodes.findIndex((n) => n.id === node.id);
 						if (index !== -1 && node.x !== undefined && node.y !== undefined) {
 							// Only update if position has changed significantly
-							if (Math.abs(($visualizableNodes[index].position?.x || 0) - node.x) > 2 ||
-								Math.abs(($visualizableNodes[index].position?.y || 0) - node.y) > 2) {
+							if (
+								Math.abs(($visualizableNodes[index].position?.x || 0) - node.x) > 2 ||
+								Math.abs(($visualizableNodes[index].position?.y || 0) - node.y) > 2
+							) {
 								positionsChanged = true;
 								// Using the nodesState methods to update position
 								nodesState.updateNodePosition(node.id, { x: node.x, y: node.y });
@@ -1727,27 +1839,18 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			// Functions to highlight connections
 			function highlightConnections(nodeId: string) {
 				// Dim all nodes and links first
-				g.selectAll('.node-circle')
-					.transition()
-					.duration(200)
-					.attr('opacity', 0.3);
+				g.selectAll('.node-circle').transition().duration(200).attr('opacity', 0.3);
 
-				g.selectAll('.node-label')
-					.transition()
-					.duration(200)
-					.attr('opacity', 0.3);
+				g.selectAll('.node-label').transition().duration(200).attr('opacity', 0.3);
 
-				g.selectAll('.link-line')
-					.transition()
-					.duration(200)
-					.attr('opacity', 0.15);
+				g.selectAll('.link-line').transition().duration(200).attr('opacity', 0.15);
 
 				// Find connected nodes and links
 				const connectedNodeIds = new Set<string>();
 				connectedNodeIds.add(nodeId); // Include the selected node
 
 				// Find links connected to this node
-				const connectedLinks = links.filter(link => {
+				const connectedLinks = links.filter((link) => {
 					const sourceId = typeof link.source === 'string' ? link.source : link.source.id;
 					const targetId = typeof link.target === 'string' ? link.target : link.target.id;
 
@@ -1763,15 +1866,13 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				// Highlight the connected nodes
 				g.selectAll<SVGGElement, D3Node>('.node')
 					.filter((d: D3Node) => connectedNodeIds.has(d.id))
-					.each(function() {
+					.each(function () {
 						// Highlight node
-						d3.select(this).select('.node-circle')
-							.transition()
-							.duration(200)
-							.attr('opacity', 1);
+						d3.select(this).select('.node-circle').transition().duration(200).attr('opacity', 1);
 
 						// Highlight label
-						d3.select(this).select('.node-label')
+						d3.select(this)
+							.select('.node-label')
 							.transition()
 							.duration(200)
 							.attr('opacity', 1)
@@ -1785,20 +1886,19 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						const targetId = typeof d.target === 'string' ? d.target : d.target.id;
 						return sourceId === nodeId || targetId === nodeId;
 					})
-					.each(function() {
-						d3.select<SVGGElement, D3Link>(this).select<SVGPathElement>('.link-line')
+					.each(function () {
+						d3.select<SVGGElement, D3Link>(this)
+							.select<SVGPathElement>('.link-line')
 							.transition()
 							.duration(200)
 							.attr('opacity', 1)
 							.attr('stroke-width', (d: D3Link) => Math.max(Math.sqrt(d.weight) * 1.5, 3));
 
 						// Make label visible if there is one
-						d3.select(this).select('.link-label')
-							.transition()
-							.duration(200)
-							.attr('opacity', 1);
+						d3.select(this).select('.link-label').transition().duration(200).attr('opacity', 1);
 
-						d3.select(this).select('.link-label-bg')
+						d3.select(this)
+							.select('.link-label-bg')
 							.transition()
 							.duration(200)
 							.attr('opacity', 0.9);
@@ -1808,10 +1908,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			// Reset highlighting to normal state
 			function resetHighlighting() {
 				// Reset all nodes
-				g.selectAll('.node-circle')
-					.transition()
-					.duration(200)
-					.attr('opacity', 1);
+				g.selectAll('.node-circle').transition().duration(200).attr('opacity', 1);
 
 				g.selectAll('.node-label')
 					.transition()
@@ -1830,12 +1927,12 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				g.selectAll<SVGTextElement, D3Link>('.link-label')
 					.transition()
 					.duration(200)
-					.attr('opacity', (d: D3Link) => d.label ? 0.95 : 0);
+					.attr('opacity', (d: D3Link) => (d.label ? 0.95 : 0));
 
 				g.selectAll<SVGRectElement, D3Link>('.link-label-bg')
 					.transition()
 					.duration(200)
-					.attr('opacity', (d: D3Link) => d.label ? 0.7 : 0);
+					.attr('opacity', (d: D3Link) => (d.label ? 0.7 : 0));
 			}
 
 			// Implementation of releaseAllPinnedNodes for external access
@@ -1847,7 +1944,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				let hasPinnedNodes = false;
 
 				// Get all nodes from the simulation
-				simulation.nodes().forEach(node => {
+				simulation.nodes().forEach((node) => {
 					if (node.fx != null || node.fy != null) {
 						// Unpin this node
 						node.fx = null;
@@ -1916,80 +2013,79 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			// A pinned node moves its pin with it (a refresh may store it before the drag ends)
 			if (moved && d.isPinned) d.pin = { fx: event.x, fy: event.y };
 
-		// If node has fixed position (non-force layouts), update fixed coordinates too
-		if (d.fx !== null && d.fx !== undefined) {
-			d.fx = event.x;
-		}
-		if (d.fy !== null && d.fy !== undefined) {
-			d.fy = event.y;
-		}
+			// If node has fixed position (non-force layouts), update fixed coordinates too
+			if (d.fx !== null && d.fx !== undefined) {
+				d.fx = event.x;
+			}
+			if (d.fy !== null && d.fy !== undefined) {
+				d.fy = event.y;
+			}
 
-		// If shift is held or node was already pinned, show the pin indicator
-		if (event.sourceEvent.shiftKey || d.isPinned) {
-			// Add visual indicator that node will be pinned (on the dragged node's group, not
-			// whatever the pointer is over)
-			const nodeElement = d3.select(this);
+			// If shift is held or node was already pinned, show the pin indicator
+			if (event.sourceEvent.shiftKey || d.isPinned) {
+				// Add visual indicator that node will be pinned (on the dragged node's group, not
+				// whatever the pointer is over)
+				const nodeElement = d3.select(this);
 
-			if (nodeElement.select('.pin-indicator').empty()) {
-				nodeElement.append('text')
-					.attr('class', 'pin-indicator')
-					.attr('text-anchor', 'middle')
-					.attr('dy', -15)
-					.attr('font-size', '14px')
-					.text('📌');
+				if (nodeElement.select('.pin-indicator').empty()) {
+					nodeElement
+						.append('text')
+						.attr('class', 'pin-indicator')
+						.attr('text-anchor', 'middle')
+						.attr('dy', -15)
+						.attr('font-size', '14px')
+						.text('📌');
+				}
 			}
 		}
-	}
 
-	function dragEnded(
-		this: SVGGElement,
-		event: d3.D3DragEvent<SVGGElement, D3Node, any>,
-		d: D3Node
-	) {
-		if (!event.active) simulation.alphaTarget(0);
-		const dragMoved = movedGestures.delete(event.identifier);
+		function dragEnded(
+			this: SVGGElement,
+			event: d3.D3DragEvent<SVGGElement, D3Node, any>,
+			d: D3Node
+		) {
+			if (!event.active) simulation.alphaTarget(0);
+			const dragMoved = movedGestures.delete(event.identifier);
 
-		if (d.isPinned && !dragMoved && !event.sourceEvent.shiftKey) {
-			// A click on a pinned node: its pin stays where it is stored
-		} else if (event.sourceEvent.shiftKey || d.isPinned) {
-			// Shift held, or a pinned node dragged: pin the node where it is
-			d.fx = d.x;
-			d.fy = d.y;
-			d.isPinned = true;
-			d.pin = { fx: d.x!, fy: d.y! };
+			if (d.isPinned && !dragMoved && !event.sourceEvent.shiftKey) {
+				// A click on a pinned node: its pin stays where it is stored
+			} else if (event.sourceEvent.shiftKey || d.isPinned) {
+				// Shift held, or a pinned node dragged: pin the node where it is
+				d.fx = d.x;
+				d.fy = d.y;
+				d.isPinned = true;
+				d.pin = { fx: d.x!, fy: d.y! };
 
-			// Update store with pinned state
-			nodesState.updateNodePosition(d.id, {
-				x: d.x!,
-				y: d.y!,
-				fx: d.x,
-				fy: d.y
-			});
-		} else {
-			// Just update position without pinning
-			nodesState.updateNodePosition(d.id, { x: d.x!, y: d.y! });
+				// Update store with pinned state
+				nodesState.updateNodePosition(d.id, {
+					x: d.x!,
+					y: d.y!,
+					fx: d.x,
+					fy: d.y
+				});
+			} else {
+				// Just update position without pinning
+				nodesState.updateNodePosition(d.id, { x: d.x!, y: d.y! });
+			}
+
+			// Additional visual update (in case the simulation doesn't trigger another tick)
+			d3.select(this).attr('transform', `translate(${d.x || 0}, ${d.y || 0})`);
 		}
 
-		// Additional visual update (in case the simulation doesn't trigger another tick)
-		d3.select(this)
-			.attr('transform', `translate(${d.x || 0}, ${d.y || 0})`);
-	}
+		// Highlighting functions for connected nodes
+		function highlightConnections(nodeId: string) {
+			// Dim all nodes and links first
+			g.selectAll('.node-circle').attr('opacity', 0.3);
 
-	// Highlighting functions for connected nodes
-	function highlightConnections(nodeId: string) {
-		// Dim all nodes and links first
-			g.selectAll('.node-circle')
-				.attr('opacity', 0.3);
-
-			g.selectAll('.link-line')
-				.attr('opacity', 0.2);
+			g.selectAll('.link-line').attr('opacity', 0.2);
 
 			// Find all connected links
-			const connectedLinks = links.filter(link =>
-				link.source === nodeId ||
-				(typeof link.source === 'object' && link.source.id === nodeId) ||
-				link.target === nodeId ||
-				(typeof link.target === 'object' && link.target.id === nodeId)
+			const connectedLinks = links.filter(
+				(link) =>
+					link.source === nodeId ||
+					(typeof link.source === 'object' && link.source.id === nodeId) ||
+					link.target === nodeId ||
+					(typeof link.target === 'object' && link.target.id === nodeId)
 			);
 
 			// Highlight the source node
@@ -1999,7 +2095,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				.attr('opacity', 1);
 
 			// Highlight all connected nodes and links
-			connectedLinks.forEach(link => {
+			connectedLinks.forEach((link) => {
 				const sourceId = typeof link.source === 'string' ? link.source : link.source.id;
 				const targetId = typeof link.target === 'string' ? link.target : link.target.id;
 
@@ -2014,8 +2110,10 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 					.filter((d: D3Link) => {
 						const dSourceId = typeof d.source === 'string' ? d.source : d.source.id;
 						const dTargetId = typeof d.target === 'string' ? d.target : d.target.id;
-						return (dSourceId === sourceId && dTargetId === targetId) ||
-							   (dSourceId === targetId && dTargetId === sourceId);
+						return (
+							(dSourceId === sourceId && dTargetId === targetId) ||
+							(dSourceId === targetId && dTargetId === sourceId)
+						);
 					})
 					.attr('opacity', 1)
 					.attr('stroke-width', (d: D3Link) => Math.max(Math.sqrt(d.weight) * 1.5, 3));
@@ -2024,8 +2122,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 		function resetHighlighting() {
 			// Reset all nodes and links to full opacity
-			g.selectAll('.node-circle')
-				.attr('opacity', 1);
+			g.selectAll('.node-circle').attr('opacity', 1);
 
 			g.selectAll<SVGPathElement, D3Link>('.link-line')
 				.attr('opacity', 1)
@@ -2077,8 +2174,11 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				}
 
 				// Calculate bounds - need to transform node positions to get actual coordinates
-				let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-				nodeElements.each(function(d: any) {
+				let minX = Infinity,
+					maxX = -Infinity,
+					minY = Infinity,
+					maxY = -Infinity;
+				nodeElements.each(function (d: any) {
 					const x = d.x || 0;
 					const y = d.y || 0;
 
@@ -2118,7 +2218,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				const centerY = (minY + maxY) / 2;
 
 				// Apply transform with smoother animation
-				svg.transition()
+				svg
+					.transition()
 					.duration(1200)
 					.ease(d3.easeCubicInOut)
 					.call(
@@ -2128,7 +2229,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 							.scale(scale)
 							.translate(-centerX, -centerY)
 					)
-					.on("end", function() {
+					.on('end', function () {
 						if (canvasDestroyed) return;
 						// Update the zoom level display
 						zoomLevel = scale;
@@ -2165,7 +2266,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						}
 					});
 			}, 50); // Short delay is enough since we already stopped the simulation
-		}
+		};
 
 		// Assign updateGraph to the module-level variable so it can be called from applyLayout
 		updateGraphFunction = updateGraph;
@@ -2242,40 +2343,65 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 <svelte:window on:keydown={handleKeyDown} />
 
 <div class="canvas-page">
-    <div class="canvas-layout h-full w-full flex flex-row min-h-0 max-h-full">
-        <!-- Toolbox Sidebar -->
-        {#if showToolbox}
-            <div class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col">
-                <ToolboxSidebar collapsed={isToolboxCollapsed} />
-            </div>
-        {/if}
+	<div class="canvas-layout h-full w-full flex flex-row min-h-0 max-h-full">
+		<!-- Toolbox Sidebar -->
+		{#if showToolbox}
+			<div class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col">
+				<ToolboxSidebar collapsed={isToolboxCollapsed} />
+			</div>
+		{/if}
 
-        <!-- Main Content Area -->
-        <div class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full">
-            <!-- Canvas Area -->
-            <div class="canvas-scroll flex-1 h-full min-h-0 overflow-hidden max-h-full flex flex-col">
-                <!-- Canvas Controls -->
-                <div class="canvas-controls">
-                    <div class="controls-left">
-                        {#if !showToolbox}
-                            <button class="control-btn" on:click={toggleToolbox} title="Show Toolbox">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M3 6h18M3 12h18M3 18h18"/>
-                                </svg>
-                            </button>
-                        {/if}
-                        <button class="control-btn" on:click={toggleToolboxCollapsed} title={isToolboxCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}>
-                            {#if isToolboxCollapsed}
-                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
-                                </svg>
-                            {:else}
-                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
-                                </svg>
-                            {/if}
-                        </button>
-                        <!-- <button class="control-btn" title="Fit Graph to View" on:click={fitGraphToView}>
+		<!-- Main Content Area -->
+		<div class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full">
+			<!-- Canvas Area -->
+			<div class="canvas-scroll flex-1 h-full min-h-0 overflow-hidden max-h-full flex flex-col">
+				<!-- Canvas Controls -->
+				<div class="canvas-controls">
+					<div class="controls-left">
+						{#if !showToolbox}
+							<button class="control-btn" on:click={toggleToolbox} title="Show Toolbox">
+								<svg
+									width="16"
+									height="16"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+								>
+									<path d="M3 6h18M3 12h18M3 18h18" />
+								</svg>
+							</button>
+						{/if}
+						<button
+							class="control-btn"
+							on:click={toggleToolboxCollapsed}
+							title={isToolboxCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+						>
+							{#if isToolboxCollapsed}
+								<svg
+									width="16"
+									height="16"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									viewBox="0 0 24 24"
+								>
+									<path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+								</svg>
+							{:else}
+								<svg
+									width="16"
+									height="16"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									viewBox="0 0 24 24"
+								>
+									<path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+								</svg>
+							{/if}
+						</button>
+						<!-- <button class="control-btn" title="Fit Graph to View" on:click={fitGraphToView}>
                             <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
                                 <circle cx="8.5" cy="8.5" r="1.5"></circle>
@@ -2287,39 +2413,62 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
                                 <path d="M16 10V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v6m10 0h2a2 2 0 012 2v6a2 2 0 01-2 2H6a2 2 0 01-2-2v-6a2 2 0 012-2h2m8 0V8a2 2 0 10-4 0v2h4z"></path>
                             </svg>
                         </button> -->
-                        <div class="zoom-display">
-                            {Math.round(zoomLevel * 100)}%
-                        </div>
-                        <div class="node-counts">
-                            <span class="count-item">Nodes: {$visualizableNodes.length}</span>
-                        </div>
-                    </div>
+						<div class="zoom-display">
+							{Math.round(zoomLevel * 100)}%
+						</div>
+						<div class="node-counts">
+							<span class="count-item">Nodes: {$visualizableNodes.length}</span>
+						</div>
+					</div>
 
-                    <div class="controls-right">
-                        <button class="control-btn" title="Fit Graph to View" on:click={fitGraphToView}>
-                            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
-                            </svg>
-                        </button>
-                        <button class="control-btn" title="Refresh Data" on:click={refreshData}>
-                            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
-                                <path d="M21 3v5h-5"/>
-                                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
-                                <path d="M3 21v-5h5"/>
-                            </svg>
-                        </button>
-                        <div class="layout-selector">
-                            <label for="layout-select" class="layout-label">Layout:</label>
-                            <select id="layout-select" bind:value={layoutType} on:change={() => applyLayout()} class="layout-select">
-                                <option value="force">Force</option>
-                                <option value="tree">Tree</option>
-                                <option value="radial">Radial</option>
-                                <option value="circular">Circular</option>
-                                <option value="grid">Grid</option>
-                            </select>
-                        </div>
-                        <!-- <button class="control-btn" on:click={triggerReLayout} title="Re-organize Layout">
+					<div class="controls-right">
+						<button class="control-btn" title="Fit Graph to View" on:click={fitGraphToView}>
+							<svg
+								width="16"
+								height="16"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								viewBox="0 0 24 24"
+							>
+								<path
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"
+								/>
+							</svg>
+						</button>
+						<button class="control-btn" title="Refresh Data" on:click={refreshData}>
+							<svg
+								width="16"
+								height="16"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								viewBox="0 0 24 24"
+							>
+								<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+								<path d="M21 3v5h-5" />
+								<path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+								<path d="M3 21v-5h5" />
+							</svg>
+						</button>
+						<div class="layout-selector">
+							<label for="layout-select" class="layout-label">Layout:</label>
+							<select
+								id="layout-select"
+								bind:value={layoutType}
+								on:change={() => applyLayout()}
+								class="layout-select"
+							>
+								<option value="force">Force</option>
+								<option value="tree">Tree</option>
+								<option value="radial">Radial</option>
+								<option value="circular">Circular</option>
+								<option value="grid">Grid</option>
+							</select>
+						</div>
+						<!-- <button class="control-btn" on:click={triggerReLayout} title="Re-organize Layout">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
                                 <circle cx="9" cy="9" r="2"/>
@@ -2327,681 +2476,716 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
                                 <path d="M9 11l6 4"/>
                             </svg>
                         </button> -->
-                        <button class="control-btn" on:click={toggleJSONEditor} title={showJSONEditor ? 'Hide Inspector' : 'Show Inspector'}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                                <polyline points="14,2 14,8 20,8"/>
-                                <line x1="16" y1="13" x2="8" y2="13"/>
-                                <line x1="16" y1="17" x2="8" y2="17"/>
-                                <polyline points="10,9 9,9 8,9"/>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
+						<button
+							class="control-btn"
+							on:click={toggleJSONEditor}
+							title={showJSONEditor ? 'Hide Inspector' : 'Show Inspector'}
+						>
+							<svg
+								width="16"
+								height="16"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+							>
+								<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+								<polyline points="14,2 14,8 20,8" />
+								<line x1="16" y1="13" x2="8" y2="13" />
+								<line x1="16" y1="17" x2="8" y2="17" />
+								<polyline points="10,9 9,9 8,9" />
+							</svg>
+						</button>
+					</div>
+				</div>
 
-                <!-- Canvas Container -->
-                <div class="canvas-container h-full min-h-0 relative flex-1">
-                    <!-- D3 Force Graph Visualization -->
-                    <div bind:this={svgContainer} class="d3-container" on:click={handleCanvasClick} role="presentation" style="width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 10; pointer-events: all;"></div>
+				<!-- Canvas Container -->
+				<div class="canvas-container h-full min-h-0 relative flex-1">
+					<!-- D3 Force Graph Visualization -->
+					<div
+						bind:this={svgContainer}
+						class="d3-container"
+						on:click={handleCanvasClick}
+						role="presentation"
+						style="width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 10; pointer-events: all;"
+					></div>
 
-                    <canvas
-                        class="canvas"
-                        bind:this={canvasRef}
-                        on:wheel={handleMouseWheel}
-                        on:mousedown={handleMouseDown}
-                        on:mousemove={handleMouseMove}
-                        on:mouseup={handleMouseUp}
-                        on:click={handleCanvasClick}
-                        on:dblclick={handleCanvasDoubleClick}
-                    ></canvas>
-                    <div class="canvas-content" bind:this={canvasContent}>
-                        <!-- Original node and link components are hidden now that we use D3 for rendering -->
-                        <!-- We're keeping the structure for backward compatibility -->
-                    </div>
+					<canvas
+						class="canvas"
+						bind:this={canvasRef}
+						on:wheel={handleMouseWheel}
+						on:mousedown={handleMouseDown}
+						on:mousemove={handleMouseMove}
+						on:mouseup={handleMouseUp}
+						on:click={handleCanvasClick}
+						on:dblclick={handleCanvasDoubleClick}
+					></canvas>
+					<div class="canvas-content" bind:this={canvasContent}>
+						<!-- Original node and link components are hidden now that we use D3 for rendering -->
+						<!-- We're keeping the structure for backward compatibility -->
+					</div>
 
-                    <!-- Canvas Status: a failed load is an error, not an empty graph (FE-26) -->
-                    {#if loadError}
-                        <div class="load-error-overlay">
-                            <LoadError message={loadError} retry={refreshData} retrying={isLoadingGraph} />
-                        </div>
-                    {:else if !$selectedWorkspace && !$workspaceSwitching && !$workspaceLookupRunning}
-                        <!-- No workspace known (e.g. its lookup failed): nothing loads until one is -->
-                        <div class="load-error-overlay">
-                            <LoadError
-                                message="The active workspace could not be found. Try again, or choose one on the Workspaces page."
-                                retry={() => void getCurrentWorkspace()}
-                            />
-                        </div>
-                    {:else if $selectedWorkspace && $visualizableNodes.length === 0 && $canvasDataLoadedForWorkspace === $selectedWorkspace}
-                        <div class="empty-state">
-                            <div class="empty-state-content">
-                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                                    <circle cx="12" cy="12" r="10"/>
-                                    <line x1="12" y1="8" x2="12" y2="12"/>
-                                    <line x1="12" y1="16" x2="12.01" y2="16"/>
-                                </svg>
-                                <h3>No nodes yet</h3>
-                                <p>Create your first node using the toolbox on the left</p>
-                            </div>
-                        </div>
-                    {/if}
+					<!-- Canvas Status: a failed load is an error, not an empty graph (FE-26) -->
+					{#if loadError}
+						<div class="load-error-overlay">
+							<LoadError message={loadError} retry={refreshData} retrying={isLoadingGraph} />
+						</div>
+					{:else if !$selectedWorkspace && !$workspaceSwitching && !$workspaceLookupRunning}
+						<!-- No workspace known (e.g. its lookup failed): nothing loads until one is -->
+						<div class="load-error-overlay">
+							<LoadError
+								message="The active workspace could not be found. Try again, or choose one on the Workspaces page."
+								retry={() => void getCurrentWorkspace()}
+							/>
+						</div>
+					{:else if $selectedWorkspace && $visualizableNodes.length === 0 && $canvasDataLoadedForWorkspace === $selectedWorkspace}
+						<div class="empty-state">
+							<div class="empty-state-content">
+								<svg
+									width="48"
+									height="48"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="1.5"
+								>
+									<circle cx="12" cy="12" r="10" />
+									<line x1="12" y1="8" x2="12" y2="12" />
+									<line x1="12" y1="16" x2="12.01" y2="16" />
+								</svg>
+								<h3>No nodes yet</h3>
+								<p>Create your first node using the toolbox on the left</p>
+							</div>
+						</div>
+					{/if}
 
-                    <!-- Graph Help Overlay -->
-                    <div class="graph-help-overlay">
-                        <div class="help-content">
-                            <div class="help-item">
-                                <span class="help-key">Double-click node</span>
-                                <span class="help-desc">Pin/unpin node position</span>
-                            </div>
-                            <div class="help-item">
-                                <span class="help-key">Shift + drag</span>
-                                <span class="help-desc">Pin node in new position</span>
-                            </div>
-                            <div class="help-item">
-                                <span class="help-key">Hover</span>
-                                <span class="help-desc">View node/link details</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
+					<!-- Graph Help Overlay -->
+					<div class="graph-help-overlay">
+						<div class="help-content">
+							<div class="help-item">
+								<span class="help-key">Double-click node</span>
+								<span class="help-desc">Pin/unpin node position</span>
+							</div>
+							<div class="help-item">
+								<span class="help-key">Shift + drag</span>
+								<span class="help-desc">Pin node in new position</span>
+							</div>
+							<div class="help-item">
+								<span class="help-key">Hover</span>
+								<span class="help-desc">View node/link details</span>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
 
-            <!-- Right Panel (Create / Update Node or Relationship) -->
-            <RightPanel />
+			<!-- Right Panel (Create / Update Node or Relationship) -->
+			<RightPanel />
 
-            <!-- JSON Editor Panel -->
-            {#if showJSONEditor}
-                <div class="json-editor-scroll flex-shrink-0 h-full min-h-0 overflow-y-auto max-h-full flex flex-col">
-                    <div class="json-editor-container {darkMode} h-full min-h-0 flex flex-col">
-                        <div class="json-editor-header">
-                            <h3 class="text-sm font-semibold">Data Inspector</h3>
-                            <button class="close-btn" on:click={toggleJSONEditor} title="Close Inspector">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <line x1="18" y1="6" x2="6" y2="18"/>
-                                    <line x1="6" y1="6" x2="18" y2="18"/>
-                                </svg>
-                            </button>
-                        </div>
+			<!-- JSON Editor Panel -->
+			{#if showJSONEditor}
+				<div
+					class="json-editor-scroll flex-shrink-0 h-full min-h-0 overflow-y-auto max-h-full flex flex-col"
+				>
+					<div class="json-editor-container {darkMode} h-full min-h-0 flex flex-col">
+						<div class="json-editor-header">
+							<h3 class="text-sm font-semibold">Data Inspector</h3>
+							<button class="close-btn" on:click={toggleJSONEditor} title="Close Inspector">
+								<svg
+									width="16"
+									height="16"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+								>
+									<line x1="18" y1="6" x2="6" y2="18" />
+									<line x1="6" y1="6" x2="18" y2="18" />
+								</svg>
+							</button>
+						</div>
 						<div class="json-editor {darkMode} flex-1 min-h-0">
 							<JSONEditor bind:this={jsonEditor} bind:content />
 						</div>
-                    </div>
-                </div>
-            {/if}
-        </div>
-    </div>
+					</div>
+				</div>
+			{/if}
+		</div>
+	</div>
 </div>
 
 <style>
-    @import 'svelte-jsoneditor/themes/jse-theme-dark.css';    /* D3 Force Graph Styles */
-    .d3-container {
-        width: 100%;
-        height: 100%;
-        background: transparent;
-        pointer-events: all;
-        overflow: hidden; /* Clip content to prevent overflow behind UI elements */
-    }
-
-    .d3-force-graph {
-        width: 100%;
-        height: 100%;
-        background: transparent;
-        overflow: hidden; /* Prevent graph content from overflowing container boundaries */
-    }
-
-    :global(.node) {
-        cursor: pointer;
-    }
-
-    :global(.node-circle) {
-        transition: stroke-width 0.2s ease;
-    }
-
-    :global(.node-circle.node-hover) {
-        filter: brightness(1.1);
-        stroke: white;
-        stroke-width: 2.5px;
-        stroke-opacity: 0.8;
-    }
-
-    :global(.node-label) {
-        pointer-events: none;
-        font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-        user-select: none;
-    }
-
-    :global(.node-type-asset) {
-        filter: drop-shadow(0 4px 8px rgba(46, 204, 113, 0.5));
-    }
-
-    :global(.node-type-kg) {
-        filter: drop-shadow(0 5px 10px rgba(231, 76, 60, 0.6)); /* Red shadow for KG */
-    }
-
-    :global(.node-type-property) {
-        filter: drop-shadow(0 4px 8px rgba(52, 152, 219, 0.5)); /* Blue shadow for properties */
-    }
-
-    :global(.node.selected .node-circle) {
-        stroke: #f1c40f;
-        stroke-width: 4px;
-        filter: brightness(1.2) drop-shadow(0 0 20px rgba(243, 156, 18, 0.8));
-    }
-
-    :global(.pin-indicator) {
-        pointer-events: none;
-        font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-    }
-
-    :global(.graph-tooltip) {
-        font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-        line-height: 1.4;
-    }
-
-    :global(.tooltip-title) {
-        font-weight: 600;
-        font-size: 13px;
-        margin-bottom: 4px;
-        color: #f8f9fa;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-
-    :global(.tooltip-type) {
-        font-size: 11px;
-        color: #94a3b8;
-        margin-bottom: 6px;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-    }
-
-    :global(.tooltip-body) {
-        font-size: 12px;
-        color: #e2e8f0;
-    }
-
-    :global(.tooltip-body strong) {
-        color: #f8f9fa;
-        font-weight: 500;
-    }
-
-    :global(.pin-indicator) {
-        font-size: 10px;
-        margin-left: 6px;
-    }
-
-    :global(.link-line) {
-        transition: all 0.3s ease;
-        stroke-linecap: round;
-    }
-
-    :global(.link:hover .link-line) {
-        stroke-width: 4px;
-        stroke-opacity: 1;
-        filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.5));
-    }
-
-    :global(.link:hover .link-label) {
-        font-weight: bold;
-        opacity: 1;
-        font-size: 12px;
-        transform: scale(1.1);
-    }
-
-    :global(.link:hover .link-label-bg) {
-        opacity: 0.9;
-    }
-
-    :global(.link-label) {
-        font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-        font-size: 10px;
-        pointer-events: none;
-        transition: all 0.2s ease;
-        text-shadow: 0 1px 3px rgba(0,0,0,0.8);
-    }
-
-    :global(.dark) .link-label {
-        fill: #f8f9fa;
-    }
-
-    :global(.link-hover-area) {
-        opacity: 0;
-        cursor: pointer;
-        stroke-linecap: round;
-    }
-
-    /* Layout Selector Styles */
-    .layout-selector {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        margin-left: 1rem;
-    }
-
-    .layout-label {
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: #374151;
-    }
-
-    :global(.dark) .layout-label {
-        color: #94a3b8;
-    }
-
-    .layout-select {
-        padding: 0.375rem 0.75rem;
-        font-size: 0.875rem;
-        border: 1px solid #d1d5db;
-        border-radius: 0.375rem;
-        background: white;
-        color: #374151;
-        cursor: pointer;
-        transition: all 0.2s ease;
-    }
-
-    .layout-select:hover {
-        border-color: #9ca3af;
-    }
-
-    .layout-select:focus {
-        outline: none;
-        border-color: #3b82f6;
-        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
-    }
-
-    :global(.dark) .layout-select {
-        background: #334155;
-        border-color: #475569;
-        color: #f1f5f9;
-    }
-
-    :global(.dark) .layout-select:hover {
-        border-color: #64748b;
-    }
-
-    :global(.dark) .layout-select:focus {
-        border-color: #60a5fa;
-        box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.1);
-    }
-
-    .canvas-page {
-        position: relative;
-        display: flex;
-        width: 100%;
-        height: 100vh;
-        min-height: 0;
-        gap: 0;
-        margin: 0;
-        padding: 0;
-        max-height: 100vh;
-        background: rgb(248, 250, 252);
-    }
-
-    :global(.dark) .canvas-page {
-        background: #0f172a;
-    }
-
-    .canvas-layout {
-        display: flex;
-        flex-direction: row;
-        width: 100%;
-        height: 100%;
-        min-height: 0;
-        max-height: 100vh;
-        gap: 0;
-    }
-
-    .toolbox-sidebar-container {
-        height: 100%;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
-        background: none;
-        z-index: 20;
-        max-height: 100%;
-        overflow-y: auto;
-        transition: transform 0.3s ease, opacity 0.3s ease;
-    }
-
-    .main-columns {
-        display: flex;
-        flex-direction: row;
-        flex: 1 1 0%;
-        height: 100%;
-        min-height: 0;
-        max-height: 100vh;
-        gap: 0;
-        overflow: hidden;
-        background: transparent;
-    }
-
-    .canvas-scroll {
-        flex: 1 1 0%;
-        height: 100%;
-        min-height: 0;
-        max-height: 100vh;
-        overflow: hidden;
-        display: flex;
-        flex-direction: column;
-    }
-
-    /* Canvas Controls */
-    .canvas-controls {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 16px;
-        background: #ffffff;
-        border-bottom: 1px solid #e5e7eb;
-        min-height: 64px;
-        z-index: 10;
-    }
-
-    :global(.dark) .canvas-controls {
-        background: #334155;
-        border-bottom: 1px solid #374151;
-    }
-
-    .controls-left,
-    .controls-center,
-    .controls-right {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-    }
-
-    .control-btn {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 32px;
-        height: 32px;
-        background: transparent;
-        border: 1px solid #e5e7eb;
-        border-radius: 6px;
-        color: #6b7280;
-        cursor: pointer;
-        transition: all 0.2s ease;
-    }
-
-    .control-btn:hover {
-        background: #f9fafb;
-        border-color: #d1d5db;
-        color: #374151;
-    }
-
-    :global(.dark) .control-btn {
-        border-color: #475569;
-        color: #94a3b8;
-    }
-
-    :global(.dark) .control-btn:hover {
-        background: #334155;
-        border-color: #64748b;
-        color: #f1f5f9;
-    }
-
-    .zoom-display {
-        font-size: 12px;
-        font-weight: 500;
-        color: #6b7280;
-        padding: 4px 8px;
-        background: #f3f4f6;
-        border-radius: 4px;
-        min-width: 50px;
-        text-align: center;
-    }
-
-    :global(.dark) .zoom-display {
-        color: #94a3b8;
-        background: #374151;
-    }
-
-    .node-counts {
-        display: flex;
-        gap: 12px;
-        align-items: center;
-        flex-wrap: wrap;
-    }
-
-    .count-item {
-        font-size: 11px;
-        font-weight: 600;
-        padding: 2px 6px;
-        background: rgba(255, 255, 255, 0.1);
-        border-radius: 4px;
-        white-space: nowrap;
-        color: #6b7280;
-    }
-
-    :global(.dark) .count-item {
-        background: rgba(0, 0, 0, 0.2);
-        color: #94a3b8;
-    }
-
-    .json-editor-scroll {
-        width: 380px;
-        min-width: 300px;
-        max-width: 480px;
-        height: 100%;
-        min-height: 0;
-        max-height: 100vh;
-        overflow-y: auto;
-        display: flex;
-        flex-direction: column;
-        border-left: 1px solid #e5e7eb;
-    }
-
-    :global(.dark) .json-editor-scroll {
-        border-left: 1px solid #374151;
-    }
-
-    .json-editor-container {
-        width: 100%;
-        height: 100%;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
-        background: white;
-    }
-
-    .json-editor-container.jse-theme-dark {
-        background: #1e293b;
-        color: white;
-    }
-
-    .json-editor-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 16px;
-        border-bottom: 1px solid #e5e7eb;
-        background: #ffffff;
-        min-height: 64px;
-    }
-
-    :global(.dark) .json-editor-header {
-        border-bottom: 1px solid #374151;
-        background: #334155;
-    }
-
-    .json-editor-header h3 {
-        font-size: 16px;
-        font-weight: 600;
-        color: #374151;
-        margin: 0;
-    }
-
-    :global(.dark) .json-editor-header h3 {
-        color: #f1f5f9;
-    }
-
-    .close-btn {
-        background: none;
-        border: none;
-        color: #6b7280;
-        cursor: pointer;
-        padding: 4px;
-        border-radius: 4px;
-        transition: all 0.2s ease;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .close-btn:hover {
-        background: #f3f4f6;
-        color: #374151;
-    }
-
-    :global(.dark) .close-btn {
-        color: #94a3b8;
-    }
-
-    :global(.dark) .close-btn:hover {
-        background: #475569;
-        color: #f1f5f9;
-    }
-
-    .json-editor {
-        flex: 1;
-        min-height: 0;
-        background: transparent;
-    }
-
-    .canvas-container {
-        position: relative;
-        overflow: hidden;
-        width: 100%;
-        height: 100%;
-        background: rgb(250, 250, 250);
-        flex: 1;
-    }
-
-    :global(.dark) .canvas-container {
-        background: #1a1a1a;
-    }
-
-    .canvas {
-        position: absolute;
-        width: 100%;
-        height: 100%;
-        top: 0;
-        left: 0;
-        z-index: 0;
-        cursor: grab;
-    }
-
-    .canvas:active {
-        cursor: grabbing;
-    }
-
-    .canvas-content {
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        z-index: 1;
-        transform-origin: 0 0;
-    }
-
-    /* A failed load, above the graph */
-    .load-error-overlay {
-        position: absolute;
-        top: 16px;
-        left: 50%;
-        transform: translateX(-50%);
-        width: min(560px, calc(100% - 32px));
-        z-index: 20;
-    }
-
-    /* Empty State */
-    .empty-state {
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 5;
-    }
-
-    .empty-state-content {
-        text-align: center;
-        color: #6b7280;
-        max-width: 300px;
-    }
-
-    :global(.dark) .empty-state-content {
-        color: #94a3b8;
-    }
-
-    .empty-state-content svg {
-        margin: 0 auto 16px;
-        opacity: 0.5;
-    }
-
-    .empty-state-content h3 {
-        font-size: 18px;
-        font-weight: 600;
-        margin: 0 0 8px 0;
-        color: #374151;
-    }
-
-    :global(.dark) .empty-state-content h3 {
-        color: #f1f5f9;
-    }
-
-    .empty-state-content p {
-        font-size: 14px;
-        margin: 0;
-        opacity: 0.8;
-    }
-
-    /* Help Overlay Styles */
-    .graph-help-overlay {
-        position: absolute;
-        bottom: 80px;
-        right: 20px;
-        background: rgba(15, 23, 42, 0.85);
-        padding: 12px;
-        border-radius: 8px;
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-        max-width: 280px;
-        z-index: 5;
-        opacity: 0.6;
-        transition: opacity 0.2s ease;
-    }
-
-    .graph-help-overlay:hover {
-        opacity: 1;
-    }
-
-    .help-content {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-    }
-
-    .help-item {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-
-    .help-key {
-        font-size: 12px;
-        font-weight: 600;
-        color: #f8f9fa;
-        background: rgba(255, 255, 255, 0.15);
-        padding: 2px 6px;
-        border-radius: 4px;
-    }
-
-    .help-desc {
-        font-size: 12px;
-        color: #cbd5e1;
-    }
+	@import 'svelte-jsoneditor/themes/jse-theme-dark.css'; /* D3 Force Graph Styles */
+	.d3-container {
+		width: 100%;
+		height: 100%;
+		background: transparent;
+		pointer-events: all;
+		overflow: hidden; /* Clip content to prevent overflow behind UI elements */
+	}
+
+	.d3-force-graph {
+		width: 100%;
+		height: 100%;
+		background: transparent;
+		overflow: hidden; /* Prevent graph content from overflowing container boundaries */
+	}
+
+	:global(.node) {
+		cursor: pointer;
+	}
+
+	:global(.node-circle) {
+		transition: stroke-width 0.2s ease;
+	}
+
+	:global(.node-circle.node-hover) {
+		filter: brightness(1.1);
+		stroke: white;
+		stroke-width: 2.5px;
+		stroke-opacity: 0.8;
+	}
+
+	:global(.node-label) {
+		pointer-events: none;
+		font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+		user-select: none;
+	}
+
+	:global(.node-type-asset) {
+		filter: drop-shadow(0 4px 8px rgba(46, 204, 113, 0.5));
+	}
+
+	:global(.node-type-kg) {
+		filter: drop-shadow(0 5px 10px rgba(231, 76, 60, 0.6)); /* Red shadow for KG */
+	}
+
+	:global(.node-type-property) {
+		filter: drop-shadow(0 4px 8px rgba(52, 152, 219, 0.5)); /* Blue shadow for properties */
+	}
+
+	:global(.node.selected .node-circle) {
+		stroke: #f1c40f;
+		stroke-width: 4px;
+		filter: brightness(1.2) drop-shadow(0 0 20px rgba(243, 156, 18, 0.8));
+	}
+
+	:global(.pin-indicator) {
+		pointer-events: none;
+		font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+	}
+
+	:global(.graph-tooltip) {
+		font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+		line-height: 1.4;
+	}
+
+	:global(.tooltip-title) {
+		font-weight: 600;
+		font-size: 13px;
+		margin-bottom: 4px;
+		color: #f8f9fa;
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+	}
+
+	:global(.tooltip-type) {
+		font-size: 11px;
+		color: #94a3b8;
+		margin-bottom: 6px;
+		text-transform: uppercase;
+		letter-spacing: 0.5px;
+	}
+
+	:global(.tooltip-body) {
+		font-size: 12px;
+		color: #e2e8f0;
+	}
+
+	:global(.tooltip-body strong) {
+		color: #f8f9fa;
+		font-weight: 500;
+	}
+
+	:global(.pin-indicator) {
+		font-size: 10px;
+		margin-left: 6px;
+	}
+
+	:global(.link-line) {
+		transition: all 0.3s ease;
+		stroke-linecap: round;
+	}
+
+	:global(.link:hover .link-line) {
+		stroke-width: 4px;
+		stroke-opacity: 1;
+		filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.5));
+	}
+
+	:global(.link:hover .link-label) {
+		font-weight: bold;
+		opacity: 1;
+		font-size: 12px;
+		transform: scale(1.1);
+	}
+
+	:global(.link:hover .link-label-bg) {
+		opacity: 0.9;
+	}
+
+	:global(.link-label) {
+		font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+		font-size: 10px;
+		pointer-events: none;
+		transition: all 0.2s ease;
+		text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+	}
+
+	:global(.dark) .link-label {
+		fill: #f8f9fa;
+	}
+
+	:global(.link-hover-area) {
+		opacity: 0;
+		cursor: pointer;
+		stroke-linecap: round;
+	}
+
+	/* Layout Selector Styles */
+	.layout-selector {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-left: 1rem;
+	}
+
+	.layout-label {
+		font-size: 0.875rem;
+		font-weight: 500;
+		color: #374151;
+	}
+
+	:global(.dark) .layout-label {
+		color: #94a3b8;
+	}
+
+	.layout-select {
+		padding: 0.375rem 0.75rem;
+		font-size: 0.875rem;
+		border: 1px solid #d1d5db;
+		border-radius: 0.375rem;
+		background: white;
+		color: #374151;
+		cursor: pointer;
+		transition: all 0.2s ease;
+	}
+
+	.layout-select:hover {
+		border-color: #9ca3af;
+	}
+
+	.layout-select:focus {
+		outline: none;
+		border-color: #3b82f6;
+		box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+	}
+
+	:global(.dark) .layout-select {
+		background: #334155;
+		border-color: #475569;
+		color: #f1f5f9;
+	}
+
+	:global(.dark) .layout-select:hover {
+		border-color: #64748b;
+	}
+
+	:global(.dark) .layout-select:focus {
+		border-color: #60a5fa;
+		box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.1);
+	}
+
+	.canvas-page {
+		position: relative;
+		display: flex;
+		width: 100%;
+		height: 100vh;
+		min-height: 0;
+		gap: 0;
+		margin: 0;
+		padding: 0;
+		max-height: 100vh;
+		background: rgb(248, 250, 252);
+	}
+
+	:global(.dark) .canvas-page {
+		background: #0f172a;
+	}
+
+	.canvas-layout {
+		display: flex;
+		flex-direction: row;
+		width: 100%;
+		height: 100%;
+		min-height: 0;
+		max-height: 100vh;
+		gap: 0;
+	}
+
+	.toolbox-sidebar-container {
+		height: 100%;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		background: none;
+		z-index: 20;
+		max-height: 100%;
+		overflow-y: auto;
+		transition:
+			transform 0.3s ease,
+			opacity 0.3s ease;
+	}
+
+	.main-columns {
+		display: flex;
+		flex-direction: row;
+		flex: 1 1 0%;
+		height: 100%;
+		min-height: 0;
+		max-height: 100vh;
+		gap: 0;
+		overflow: hidden;
+		background: transparent;
+	}
+
+	.canvas-scroll {
+		flex: 1 1 0%;
+		height: 100%;
+		min-height: 0;
+		max-height: 100vh;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+	}
+
+	/* Canvas Controls */
+	.canvas-controls {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 16px;
+		background: #ffffff;
+		border-bottom: 1px solid #e5e7eb;
+		min-height: 64px;
+		z-index: 10;
+	}
+
+	:global(.dark) .canvas-controls {
+		background: #334155;
+		border-bottom: 1px solid #374151;
+	}
+
+	.controls-left,
+	.controls-center,
+	.controls-right {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.control-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		height: 32px;
+		background: transparent;
+		border: 1px solid #e5e7eb;
+		border-radius: 6px;
+		color: #6b7280;
+		cursor: pointer;
+		transition: all 0.2s ease;
+	}
+
+	.control-btn:hover {
+		background: #f9fafb;
+		border-color: #d1d5db;
+		color: #374151;
+	}
+
+	:global(.dark) .control-btn {
+		border-color: #475569;
+		color: #94a3b8;
+	}
+
+	:global(.dark) .control-btn:hover {
+		background: #334155;
+		border-color: #64748b;
+		color: #f1f5f9;
+	}
+
+	.zoom-display {
+		font-size: 12px;
+		font-weight: 500;
+		color: #6b7280;
+		padding: 4px 8px;
+		background: #f3f4f6;
+		border-radius: 4px;
+		min-width: 50px;
+		text-align: center;
+	}
+
+	:global(.dark) .zoom-display {
+		color: #94a3b8;
+		background: #374151;
+	}
+
+	.node-counts {
+		display: flex;
+		gap: 12px;
+		align-items: center;
+		flex-wrap: wrap;
+	}
+
+	.count-item {
+		font-size: 11px;
+		font-weight: 600;
+		padding: 2px 6px;
+		background: rgba(255, 255, 255, 0.1);
+		border-radius: 4px;
+		white-space: nowrap;
+		color: #6b7280;
+	}
+
+	:global(.dark) .count-item {
+		background: rgba(0, 0, 0, 0.2);
+		color: #94a3b8;
+	}
+
+	.json-editor-scroll {
+		width: 380px;
+		min-width: 300px;
+		max-width: 480px;
+		height: 100%;
+		min-height: 0;
+		max-height: 100vh;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		border-left: 1px solid #e5e7eb;
+	}
+
+	:global(.dark) .json-editor-scroll {
+		border-left: 1px solid #374151;
+	}
+
+	.json-editor-container {
+		width: 100%;
+		height: 100%;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		background: white;
+	}
+
+	.json-editor-container.jse-theme-dark {
+		background: #1e293b;
+		color: white;
+	}
+
+	.json-editor-header {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		padding: 16px;
+		border-bottom: 1px solid #e5e7eb;
+		background: #ffffff;
+		min-height: 64px;
+	}
+
+	:global(.dark) .json-editor-header {
+		border-bottom: 1px solid #374151;
+		background: #334155;
+	}
+
+	.json-editor-header h3 {
+		font-size: 16px;
+		font-weight: 600;
+		color: #374151;
+		margin: 0;
+	}
+
+	:global(.dark) .json-editor-header h3 {
+		color: #f1f5f9;
+	}
+
+	.close-btn {
+		background: none;
+		border: none;
+		color: #6b7280;
+		cursor: pointer;
+		padding: 4px;
+		border-radius: 4px;
+		transition: all 0.2s ease;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.close-btn:hover {
+		background: #f3f4f6;
+		color: #374151;
+	}
+
+	:global(.dark) .close-btn {
+		color: #94a3b8;
+	}
+
+	:global(.dark) .close-btn:hover {
+		background: #475569;
+		color: #f1f5f9;
+	}
+
+	.json-editor {
+		flex: 1;
+		min-height: 0;
+		background: transparent;
+	}
+
+	.canvas-container {
+		position: relative;
+		overflow: hidden;
+		width: 100%;
+		height: 100%;
+		background: rgb(250, 250, 250);
+		flex: 1;
+	}
+
+	:global(.dark) .canvas-container {
+		background: #1a1a1a;
+	}
+
+	.canvas {
+		position: absolute;
+		width: 100%;
+		height: 100%;
+		top: 0;
+		left: 0;
+		z-index: 0;
+		cursor: grab;
+	}
+
+	.canvas:active {
+		cursor: grabbing;
+	}
+
+	.canvas-content {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		z-index: 1;
+		transform-origin: 0 0;
+	}
+
+	/* A failed load, above the graph */
+	.load-error-overlay {
+		position: absolute;
+		top: 16px;
+		left: 50%;
+		transform: translateX(-50%);
+		width: min(560px, calc(100% - 32px));
+		z-index: 20;
+	}
+
+	/* Empty State */
+	.empty-state {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		z-index: 5;
+	}
+
+	.empty-state-content {
+		text-align: center;
+		color: #6b7280;
+		max-width: 300px;
+	}
+
+	:global(.dark) .empty-state-content {
+		color: #94a3b8;
+	}
+
+	.empty-state-content svg {
+		margin: 0 auto 16px;
+		opacity: 0.5;
+	}
+
+	.empty-state-content h3 {
+		font-size: 18px;
+		font-weight: 600;
+		margin: 0 0 8px 0;
+		color: #374151;
+	}
+
+	:global(.dark) .empty-state-content h3 {
+		color: #f1f5f9;
+	}
+
+	.empty-state-content p {
+		font-size: 14px;
+		margin: 0;
+		opacity: 0.8;
+	}
+
+	/* Help Overlay Styles */
+	.graph-help-overlay {
+		position: absolute;
+		bottom: 80px;
+		right: 20px;
+		background: rgba(15, 23, 42, 0.85);
+		padding: 12px;
+		border-radius: 8px;
+		box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+		max-width: 280px;
+		z-index: 5;
+		opacity: 0.6;
+		transition: opacity 0.2s ease;
+	}
+
+	.graph-help-overlay:hover {
+		opacity: 1;
+	}
+
+	.help-content {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.help-item {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+	}
+
+	.help-key {
+		font-size: 12px;
+		font-weight: 600;
+		color: #f8f9fa;
+		background: rgba(255, 255, 255, 0.15);
+		padding: 2px 6px;
+		border-radius: 4px;
+	}
+
+	.help-desc {
+		font-size: 12px;
+		color: #cbd5e1;
+	}
 </style>

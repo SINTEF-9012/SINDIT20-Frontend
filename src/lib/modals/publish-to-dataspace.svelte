@@ -18,7 +18,14 @@
 	const dataspaceId = meta?.dataspaceId ?? '';
 	const existingAssetUris = new Set<string>(meta?.existingAssets ?? []);
 
-	type KGNode = { uri?: string; id?: string; nodeType?: string; class_uri?: string; label?: string; name?: string };
+	type KGNode = {
+		uri?: string;
+		id?: string;
+		nodeType?: string;
+		class_uri?: string;
+		label?: string;
+		name?: string;
+	};
 
 	function shortNodeType(nodeType: string | undefined): string {
 		if (!nodeType) return '';
@@ -55,7 +62,11 @@
 		const label = n.label ?? n.name ?? '';
 		const type = n.class_uri ?? n.nodeType ?? '';
 		const q = searchQuery.toLowerCase();
-		return uri.toLowerCase().includes(q) || label.toLowerCase().includes(q) || type.toLowerCase().includes(q);
+		return (
+			uri.toLowerCase().includes(q) ||
+			label.toLowerCase().includes(q) ||
+			type.toLowerCase().includes(q)
+		);
 	});
 
 	onMount(async () => {
@@ -75,7 +86,11 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add('Error', `Failed to load nodes: ${err instanceof Error ? err.message : err}`, 'error');
+			toastState.add(
+				'Error',
+				`Failed to load nodes: ${err instanceof Error ? err.message : err}`,
+				'error'
+			);
 		} finally {
 			loading = false;
 		}
@@ -136,26 +151,41 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add('Error', `Failed to publish: ${err instanceof Error ? err.message : err}`, 'error');
+			toastState.add(
+				'Error',
+				`Failed to publish: ${err instanceof Error ? err.message : err}`,
+				'error'
+			);
 		} finally {
 			publishing = false;
 		}
 	}
 </script>
 
-<div class="card w-[640px] max-w-[95vw] max-h-[85vh] flex flex-col shadow-2xl bg-white dark:bg-slate-800 rounded-2xl overflow-hidden">
+<div
+	class="card w-[640px] max-w-[95vw] max-h-[85vh] flex flex-col shadow-2xl bg-white dark:bg-slate-800 rounded-2xl overflow-hidden"
+>
 	<!-- Header -->
-	<div class="px-6 py-5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between flex-shrink-0">
+	<div
+		class="px-6 py-5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between flex-shrink-0"
+	>
 		<div>
 			<h2 class="text-xl font-bold text-slate-900 dark:text-slate-100">Publish Nodes</h2>
-			<p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5 font-mono break-all">{dataspaceId}</p>
+			<p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5 font-mono break-all">
+				{dataspaceId}
+			</p>
 		</div>
 		<button
 			class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
 			on:click={() => modalStore.close()}
 		>
 			<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+				<path
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					stroke-width="2"
+					d="M6 18L18 6M6 6l12 12"
+				/>
 			</svg>
 		</button>
 	</div>
@@ -165,7 +195,12 @@
 		<div class="relative">
 			<div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
 				<svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21 21-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+					<path
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						stroke-width="2"
+						d="m21 21-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+					/>
 				</svg>
 			</div>
 			<input
@@ -196,14 +231,26 @@
 	<div class="flex-1 overflow-y-auto px-6 py-3 min-h-0">
 		{#if loading}
 			<div class="flex items-center justify-center py-12 text-slate-400">
-				<svg class="w-5 h-5 animate-spin mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+				<svg
+					class="w-5 h-5 animate-spin mr-2"
+					fill="none"
+					stroke="currentColor"
+					viewBox="0 0 24 24"
+				>
+					<path
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						stroke-width="2"
+						d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+					/>
 				</svg>
 				Loading nodes...
 			</div>
 		{:else if filtered.length === 0}
 			<div class="text-center py-12 text-slate-400 text-sm">
-				{searchQuery ? 'No nodes match your search.' : 'No assets or properties left to publish to this dataspace.'}
+				{searchQuery
+					? 'No nodes match your search.'
+					: 'No assets or properties left to publish to this dataspace.'}
 			</div>
 		{:else}
 			<ul class="space-y-1.5">
@@ -214,17 +261,29 @@
 						<button
 							class="w-full flex items-start gap-3 px-3 py-2.5 rounded-xl text-left transition-colors
 								{isSelected
-									? 'bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-700'
-									: 'hover:bg-slate-50 dark:hover:bg-slate-700/50 border border-transparent'}"
+								? 'bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-700'
+								: 'hover:bg-slate-50 dark:hover:bg-slate-700/50 border border-transparent'}"
 							disabled={publishing}
 							on:click={() => toggleNode(uri)}
 						>
 							<!-- Checkbox -->
-							<div class="flex-shrink-0 mt-0.5 w-4 h-4 rounded border-2 flex items-center justify-center transition-colors
-								{isSelected ? 'bg-blue-500 border-blue-500' : 'border-slate-300 dark:border-slate-500'}">
+							<div
+								class="flex-shrink-0 mt-0.5 w-4 h-4 rounded border-2 flex items-center justify-center transition-colors
+								{isSelected ? 'bg-blue-500 border-blue-500' : 'border-slate-300 dark:border-slate-500'}"
+							>
 								{#if isSelected}
-									<svg class="w-2.5 h-2.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-										<path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" />
+									<svg
+										class="w-2.5 h-2.5 text-white"
+										fill="none"
+										stroke="currentColor"
+										viewBox="0 0 24 24"
+									>
+										<path
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											stroke-width="3"
+											d="M5 13l4 4L19 7"
+										/>
 									</svg>
 								{/if}
 							</div>
@@ -236,9 +295,11 @@
 											{node.label ?? node.name}
 										</p>
 									{/if}
-								{#if node.class_uri || node.nodeType}
-									<span class="flex-shrink-0 px-1.5 py-0.5 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 text-[10px] font-medium rounded">
-										{shortNodeType(node.class_uri ?? node.nodeType)}
+									{#if node.class_uri || node.nodeType}
+										<span
+											class="flex-shrink-0 px-1.5 py-0.5 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 text-[10px] font-medium rounded"
+										>
+											{shortNodeType(node.class_uri ?? node.nodeType)}
 										</span>
 									{/if}
 								</div>
@@ -252,7 +313,9 @@
 	</div>
 
 	<!-- Footer -->
-	<div class="px-6 py-4 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-3 flex-shrink-0">
+	<div
+		class="px-6 py-4 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-3 flex-shrink-0"
+	>
 		<button
 			class="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
 			on:click={() => modalStore.close()}
@@ -266,12 +329,22 @@
 		>
 			{#if publishing}
 				<svg class="w-4 h-4 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+					<path
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						stroke-width="2"
+						d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+					/>
 				</svg>
 				Publishing...
 			{:else}
 				<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+					<path
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						stroke-width="2"
+						d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"
+					/>
 				</svg>
 				Publish {selected.size > 0 ? `(${selected.size})` : ''}
 			{/if}

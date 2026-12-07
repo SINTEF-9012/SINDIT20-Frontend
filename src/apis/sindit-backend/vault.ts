@@ -12,7 +12,10 @@ export async function listSecretPaths(): Promise<{ secret_paths: string[] }> {
 	return response.json();
 }
 
-export async function storeSecret(secretPath: string, secretValue: string): Promise<{ result: boolean }> {
+export async function storeSecret(
+	secretPath: string,
+	secretValue: string
+): Promise<{ result: boolean }> {
 	// Secret goes in the body, never the URL: URLs are written to access logs.
 	const url = `${API_BASE_ENDPOINT}/secret`;
 	const response = await authenticatedFetch(url, {

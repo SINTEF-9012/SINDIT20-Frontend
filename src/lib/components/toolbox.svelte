@@ -3,11 +3,7 @@
 	import { getDrawerStore } from '@skeletonlabs/skeleton';
 	import { PlusCircleIcon } from 'svelte-feather-icons';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
-	import {
-		createNodeMode,
-		createLinkMode,
-		modalMetadata
-	} from '$lib/stores';
+	import { createNodeMode, createLinkMode, modalMetadata } from '$lib/stores';
 
 	const drawerStore = getDrawerStore();
 	const toastState = getToastState();

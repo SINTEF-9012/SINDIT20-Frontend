@@ -6,9 +6,7 @@
 	export let property: Property;
 	export let propertyValue: any;
 
-	const propertyType = propertyNodeTypes.find(
-		(propertyType) => propertyType === property.nodeType
-	);
+	const propertyType = propertyNodeTypes.find((propertyType) => propertyType === property.nodeType);
 
 	function handleAddPropertyToNode() {
 		// TODO: Implement this function

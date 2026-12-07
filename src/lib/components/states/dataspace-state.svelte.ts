@@ -42,9 +42,7 @@ export class DataspacesState {
 	}
 
 	updateDataspace(updated: DataspaceManagement) {
-		this.dataspaces.update((list) =>
-			list.map((d) => (d.id === updated.id ? updated : d))
-		);
+		this.dataspaces.update((list) => list.map((d) => (d.id === updated.id ? updated : d)));
 	}
 
 	deleteDataspace(id: string) {
@@ -144,9 +142,7 @@ export class DataspacesState {
 		const notPublished = nodeUris.filter((u) => !confirmed.has(u));
 		const current = this.getDataspace(dataspaceId);
 		if (current && published.length > 0) {
-			const existingUris = new Set(
-				(current.dataspaceAssets ?? []).map((a: any) => a.uri ?? a)
-			);
+			const existingUris = new Set((current.dataspaceAssets ?? []).map((a: any) => a.uri ?? a));
 			const newAssets = [
 				...(current.dataspaceAssets ?? []),
 				...published.filter((u) => !existingUris.has(u)).map((u) => ({ uri: u }))

@@ -39,10 +39,7 @@
 		console.log(`[getNodeDisplayName] Type: ${node.nodeType}, ID: ${node.id}`);
 		console.log(`[getNodeDisplayName] Full node:`, node);
 		console.log(`[getNodeDisplayName] node.propertyName =`, (node as any).propertyName);
-		console.log(
-			`[getNodeDisplayName] typeof propertyName =`,
-			typeof (node as any).propertyName
-		);
+		console.log(`[getNodeDisplayName] typeof propertyName =`, typeof (node as any).propertyName);
 		console.log(`[getNodeDisplayName] All keys in node:`, Object.keys(node));
 
 		switch (node.nodeType) {
@@ -236,10 +233,7 @@
 
 	{#if node.nodeType === 'AbstractAsset'}
 		<div>
-			<button
-				class="node-properties-settings variant-soft-primary"
-				on:click={toggleProperties}
-			>
+			<button class="node-properties-settings variant-soft-primary" on:click={toggleProperties}>
 				<SettingsIcon />
 			</button>
 		</div>
@@ -249,10 +243,7 @@
 					<NodeProperties {property} propertyValue={property.propertyValue} />
 				{/each}
 				<div>
-					<button
-						class="add-node-property variant-soft-primary"
-						on:click={handleAddPropertyToNode}
-					>
+					<button class="add-node-property variant-soft-primary" on:click={handleAddPropertyToNode}>
 						<PlusCircleIcon /> <span>New property</span>
 					</button>
 				</div>

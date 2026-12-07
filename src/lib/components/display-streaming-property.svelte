@@ -11,8 +11,7 @@
 	};
 
 	// Use a unique suffix for IDs
-	const idSuffix =
-		property.id ?? property.propertyName ?? Math.random().toString(36).slice(2, 10);
+	const idSuffix = property.id ?? property.propertyName ?? Math.random().toString(36).slice(2, 10);
 </script>
 
 <div class="abstract-properties border variant-ghost-tertiary">

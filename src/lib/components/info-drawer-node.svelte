@@ -110,12 +110,7 @@
 		</div>
 		<div class="prop">
 			<label for="id">NodeName:</label>
-			<input
-				type="input"
-				id="nodeName"
-				bind:value={inputForm.nodeName}
-				class="input text-white"
-			/>
+			<input type="input" id="nodeName" bind:value={inputForm.nodeName} class="input text-white" />
 		</div>
 		{#if properties.length > 0}
 			<div class="properties">

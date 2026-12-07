@@ -46,11 +46,14 @@ class ConsoleLogger implements Logger {
 	error(message: string, error?: Error | unknown, context?: Record<string, unknown>): void {
 		const errorContext = {
 			...context,
-			error: error instanceof Error ? {
-				name: error.name,
-				message: error.message,
-				stack: error.stack
-			} : error
+			error:
+				error instanceof Error
+					? {
+							name: error.name,
+							message: error.message,
+							stack: error.stack
+						}
+					: error
 		};
 		console.error(formatLog(LogLevel.ERROR, message, errorContext));
 	}

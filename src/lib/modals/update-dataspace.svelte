@@ -104,7 +104,11 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add('Error', `Failed to update dataspace: ${err instanceof Error ? err.message : err}`, 'error');
+			toastState.add(
+				'Error',
+				`Failed to update dataspace: ${err instanceof Error ? err.message : err}`,
+				'error'
+			);
 		} finally {
 			saving = false;
 		}
@@ -116,14 +120,21 @@
 </script>
 
 {#if $modalStore[0] && dataspace}
-	<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto">
+	<div
+		class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto"
+	>
 		<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-1">Update Dataspace</h2>
-		<p class="text-sm text-slate-500 dark:text-slate-400 font-mono mb-6 break-all">{dataspace.id}</p>
+		<p class="text-sm text-slate-500 dark:text-slate-400 font-mono mb-6 break-all">
+			{dataspace.id}
+		</p>
 
 		<div class="space-y-4">
 			<!-- Label -->
 			<div>
-				<label for="upd-ds-label" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="upd-ds-label"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Label <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -138,7 +149,10 @@
 
 			<!-- Endpoint -->
 			<div>
-				<label for="upd-ds-endpoint" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="upd-ds-endpoint"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Endpoint <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -153,7 +167,10 @@
 
 			<!-- Description -->
 			<div>
-				<label for="upd-ds-description" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="upd-ds-description"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Description
 				</label>
 				<input
@@ -168,7 +185,10 @@
 
 			<!-- Authentication Type -->
 			<div>
-				<label for="upd-ds-auth-type" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="upd-ds-auth-type"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Authentication Type
 				</label>
 				<select
@@ -191,15 +211,18 @@
 					</p>
 				{:else if legacyAuthType && form.authenticationType === legacyAuthType}
 					<p class="mt-1 text-xs text-amber-600 dark:text-amber-400">
-						"{legacyAuthType}" isn't recognised by the backend, so no API key is sent. Choose
-						"API key (X-Api-Key header)" if the EDC requires one.
+						"{legacyAuthType}" isn't recognised by the backend, so no API key is sent. Choose "API
+						key (X-Api-Key header)" if the EDC requires one.
 					</p>
 				{/if}
 			</div>
 
 			<!-- Auth Key Path -->
 			<div>
-				<label for="upd-ds-auth-key" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="upd-ds-auth-key"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Authentication Key Path
 				</label>
 				{#if vaultPaths.length > 0}
@@ -228,7 +251,10 @@
 
 			<!-- SINDIT API Base URL -->
 			<div>
-				<label for="upd-ds-sindit-url" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="upd-ds-sindit-url"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					SINDIT API Base URL <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -243,7 +269,10 @@
 
 			<!-- SINDIT Workspace URI -->
 			<div>
-				<label for="upd-ds-workspace-uri" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="upd-ds-workspace-uri"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					SINDIT Workspace URI
 				</label>
 				<input
@@ -258,7 +287,10 @@
 
 			<!-- Callback Key Path -->
 			<div>
-				<label for="upd-ds-callback-key" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="upd-ds-callback-key"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Callback Key Path <span class="text-red-500">*</span>
 				</label>
 				{#if vaultPaths.length > 0}

@@ -22,7 +22,8 @@
 	 * (e.g. unit search backed by the backend).
 	 * Should return Array<{ uri: string; label: string }>.
 	 */
-	export let searchFn: ((q: string) => Promise<Array<{ uri: string; label: string }>>) | null = null;
+	export let searchFn: ((q: string) => Promise<Array<{ uri: string; label: string }>>) | null =
+		null;
 
 	// ---- State ----
 	let inputEl: HTMLInputElement;
@@ -32,7 +33,7 @@
 	let open = false;
 	let activeIndex = -1;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-	let prevValue = value;  // track last externally-set value
+	let prevValue = value; // track last externally-set value
 	let searchRun = 0; // the latest search; an older one's answer is dropped (FE-46)
 
 	// Sync query only when value is changed from outside (e.g. prefill / reset),
@@ -72,7 +73,9 @@
 		if (focusInput) inputEl?.focus();
 		if (match >= 0) {
 			setTimeout(() => {
-				wrapperEl?.querySelector<HTMLElement>(`[data-idx="${match}"]`)?.scrollIntoView({ block: 'nearest' });
+				wrapperEl
+					?.querySelector<HTMLElement>(`[data-idx="${match}"]`)
+					?.scrollIntoView({ block: 'nearest' });
 			}, 0);
 		}
 	}
@@ -253,7 +256,9 @@
 		border-radius: 8px 0 0 8px;
 		font-size: 14px;
 		color: #1e293b;
-		transition: border-color 0.15s, box-shadow 0.15s;
+		transition:
+			border-color 0.15s,
+			box-shadow 0.15s;
 		outline: none;
 		box-sizing: border-box;
 	}
@@ -287,7 +292,9 @@
 		border-radius: 0 8px 8px 0;
 		color: #64748b;
 		cursor: pointer;
-		transition: background 0.15s, color 0.15s;
+		transition:
+			background 0.15s,
+			color 0.15s;
 		flex-shrink: 0;
 	}
 

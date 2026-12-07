@@ -106,16 +106,16 @@ Use the password only once, at sign-in. Afterwards, keep only tokens.
 
 ## Files to change
 
-| Repository | File | Change |
-|---|---|---|
-| sindit | `src/sindit/authentication/models.py` | Optional refresh fields on `Token` |
-| sindit | `src/sindit/authentication/authentication_service.py` | `refresh_access_token`, `logout` on the interface |
-| sindit | `src/sindit/authentication/keycloak.py` | Pass refresh token through; implement refresh and logout |
-| sindit | `src/sindit/authentication/in_memory.py` | Refresh JWT, or mark as dev-only |
-| sindit | `src/sindit/api/authentication_endpoints.py` | `POST /token/refresh`, `POST /token/logout` |
-| sindit-frontend | `src/routes/api/proxy/+server.ts` | Token-only cookies, refresh-on-401, logout call |
-| sindit-frontend | `src/lib/components/states/auth.svelte.ts` | Drop the token from `localStorage` (done, F1.2) |
-| sindit-frontend | `src/lib/api-client.ts` | Same cleanup |
+| Repository      | File                                                  | Change                                                   |
+| --------------- | ----------------------------------------------------- | -------------------------------------------------------- |
+| sindit          | `src/sindit/authentication/models.py`                 | Optional refresh fields on `Token`                       |
+| sindit          | `src/sindit/authentication/authentication_service.py` | `refresh_access_token`, `logout` on the interface        |
+| sindit          | `src/sindit/authentication/keycloak.py`               | Pass refresh token through; implement refresh and logout |
+| sindit          | `src/sindit/authentication/in_memory.py`              | Refresh JWT, or mark as dev-only                         |
+| sindit          | `src/sindit/api/authentication_endpoints.py`          | `POST /token/refresh`, `POST /token/logout`              |
+| sindit-frontend | `src/routes/api/proxy/+server.ts`                     | Token-only cookies, refresh-on-401, logout call          |
+| sindit-frontend | `src/lib/components/states/auth.svelte.ts`            | Drop the token from `localStorage` (done, F1.2)          |
+| sindit-frontend | `src/lib/api-client.ts`                               | Same cleanup                                             |
 
 ## Testing
 

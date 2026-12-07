@@ -61,9 +61,7 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ??
-				(workspaceResponse as any)?.workspace_uri ??
-				'';
+				(workspaceResponse as any)?.uri ?? (workspaceResponse as any)?.workspace_uri ?? '';
 			if (wsUri) {
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
 				uriPrefix = sepIdx >= 0 ? wsUri.substring(0, sepIdx + 1) : wsUri + '#';
@@ -92,9 +90,18 @@
 
 	function validateConfigJson(value: string): boolean {
 		// An erased (optional) configuration is valid again (FE-39)
-		if (!value.trim()) { configJsonError = ''; return true; }
-		try { JSON.parse(value); configJsonError = ''; return true; }
-		catch { configJsonError = 'Invalid JSON'; return false; }
+		if (!value.trim()) {
+			configJsonError = '';
+			return true;
+		}
+		try {
+			JSON.parse(value);
+			configJsonError = '';
+			return true;
+		} catch {
+			configJsonError = 'Invalid JSON';
+			return false;
+		}
 	}
 
 	// Checked only while the chosen type shows it (FE-38)
@@ -103,7 +110,11 @@
 
 	const configExamples: Record<string, { placeholder: string; hint: string; required: boolean }> = {
 		MQTT: { placeholder: '', hint: 'No extra configuration needed for MQTT.', required: false },
-		InfluxDB: { placeholder: '', hint: 'No extra configuration needed. Org and bucket are set per property.', required: false },
+		InfluxDB: {
+			placeholder: '',
+			hint: 'No extra configuration needed. Org and bucket are set per property.',
+			required: false
+		},
 		S3: {
 			placeholder: '{\n  "region_name": "eu-west-1",\n  "secure": "True",\n  "expiration": 3600\n}',
 			hint: 'Optional. Keys: region_name (string), secure ("True"/"False"), expiration (seconds, default 3600).',
@@ -116,7 +127,11 @@
 		}
 	};
 
-	$: configMeta = configExamples[form.connectionType as string] ?? { placeholder: '{"key": "value"}', hint: '', required: false };
+	$: configMeta = configExamples[form.connectionType as string] ?? {
+		placeholder: '{"key": "value"}',
+		hint: '',
+		required: false
+	};
 
 	// The fields the selected type shows; a hidden one is neither checked nor sent (FE-38)
 	$: showsTokenPath = form.connectionType === 'InfluxDB';
@@ -137,7 +152,11 @@
 		const fullUri = form.uri.trim();
 		let parsedConfig: Record<string, unknown> | undefined;
 		if (showsConfiguration && form.configuration.trim()) {
-			try { parsedConfig = JSON.parse(form.configuration); } catch { return; }
+			try {
+				parsedConfig = JSON.parse(form.configuration);
+			} catch {
+				return;
+			}
 		}
 		const scope = currentScope();
 		try {
@@ -160,15 +179,21 @@
 			// Trigger backend refresh for this specific connection so isConnected is populated
 			try {
 				await refreshConnectionByUri(created.id);
-				await new Promise(resolve => setTimeout(resolve, 1500));
+				await new Promise((resolve) => setTimeout(resolve, 1500));
 				// Not for a session or workspace that ended meanwhile
 				if (!isCurrentScope(scope)) return;
 				await connectionsState.updateConnectionsFromBackend();
-			} catch (_) { /* non-critical */ }
+			} catch (_) {
+				/* non-critical */
+			}
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add('Error', `Failed to create connection: ${err instanceof Error ? err.message : err}`, 'error');
+			toastState.add(
+				'Error',
+				`Failed to create connection: ${err instanceof Error ? err.message : err}`,
+				'error'
+			);
 		}
 	}
 
@@ -178,13 +203,18 @@
 </script>
 
 {#if $modalStore[0]}
-	<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto">
+	<div
+		class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto"
+	>
 		<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">New Connection</h2>
 
 		<div class="space-y-4">
 			<!-- Label -->
 			<div>
-				<label for="conn-label" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-label"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Label <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -200,7 +230,10 @@
 
 			<!-- Node URI -->
 			<div>
-				<label for="conn-uri" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-uri"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Node URI <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -216,7 +249,10 @@
 
 			<!-- Connection Type -->
 			<div>
-				<label for="conn-type" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-type"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Connection Type <span class="text-red-500">*</span>
 				</label>
 				<select
@@ -234,7 +270,10 @@
 
 			<!-- Host -->
 			<div>
-				<label for="conn-host" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-host"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Host <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -249,7 +288,10 @@
 
 			<!-- Port -->
 			<div>
-				<label for="conn-port" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-port"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Port <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -260,7 +302,10 @@
 					placeholder="1883"
 					min="1"
 					max="65535"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 {form.port && !isValidPort(form.port) ? 'border-red-400 dark:border-red-500' : 'border-slate-200 dark:border-slate-600'}"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 {form.port &&
+					!isValidPort(form.port)
+						? 'border-red-400 dark:border-red-500'
+						: 'border-slate-200 dark:border-slate-600'}"
 				/>
 				{#if form.port && !isValidPort(form.port)}
 					<p class="mt-1 text-xs text-red-500">Port must be between 1 and 65535.</p>
@@ -269,7 +314,10 @@
 
 			<!-- Description -->
 			<div>
-				<label for="conn-description" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-description"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Description
 				</label>
 				<input
@@ -284,7 +332,10 @@
 
 			<!-- Username -->
 			<div>
-				<label for="conn-username" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-username"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Username
 				</label>
 				<input
@@ -299,7 +350,10 @@
 
 			<!-- Password Path -->
 			<div>
-				<label for="conn-password-path" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-password-path"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Password Path
 					<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
 				</label>
@@ -329,58 +383,68 @@
 
 			<!-- Token Path -->
 			{#if showsTokenPath}
-			<div>
-				<label for="conn-token-path" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-					Token Path
-					<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
-				</label>
-				{#if vaultPaths.length > 0}
-					<select
-						id="conn-token-path"
-						name="conn-token-path"
-						bind:value={form.tokenPath}
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+				<div>
+					<label
+						for="conn-token-path"
+						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
-						<option value="">— none —</option>
-						{#each vaultPaths as path}
-							<option value={path}>{path}</option>
-						{/each}
-					</select>
-				{:else}
-					<input
-						id="conn-token-path"
-						name="conn-token-path"
-						type="text"
-						bind:value={form.tokenPath}
-						placeholder="e.g. my_influx_token"
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-					/>
-				{/if}
-			</div>
+						Token Path
+						<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
+					</label>
+					{#if vaultPaths.length > 0}
+						<select
+							id="conn-token-path"
+							name="conn-token-path"
+							bind:value={form.tokenPath}
+							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						>
+							<option value="">— none —</option>
+							{#each vaultPaths as path}
+								<option value={path}>{path}</option>
+							{/each}
+						</select>
+					{:else}
+						<input
+							id="conn-token-path"
+							name="conn-token-path"
+							type="text"
+							bind:value={form.tokenPath}
+							placeholder="e.g. my_influx_token"
+							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						/>
+					{/if}
+				</div>
 			{/if}
 
 			<!-- Configuration -->
 			{#if showsConfiguration}
-			<div>
-				<label for="conn-configuration" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-					Configuration
-					{#if configMeta.required}<span class="text-red-500">*</span>{:else}<span class="ml-1 text-xs font-normal text-slate-400">(optional JSON)</span>{/if}
-				</label>
-				<textarea
-					id="conn-configuration"
-					name="conn-configuration"
-					bind:value={form.configuration}
-					placeholder={configMeta.placeholder || '{"key": "value"}'}
-					rows="4"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm resize-none {configJsonError ? 'border-red-400 dark:border-red-500' : 'border-slate-200 dark:border-slate-600'}"
-				></textarea>
-				{#if configMeta.hint}
-					<p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{configMeta.hint}</p>
-				{/if}
-				{#if configJsonError}
-					<p class="mt-1 text-xs text-red-500">{configJsonError}</p>
-				{/if}
-			</div>
+				<div>
+					<label
+						for="conn-configuration"
+						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+					>
+						Configuration
+						{#if configMeta.required}<span class="text-red-500">*</span>{:else}<span
+								class="ml-1 text-xs font-normal text-slate-400">(optional JSON)</span
+							>{/if}
+					</label>
+					<textarea
+						id="conn-configuration"
+						name="conn-configuration"
+						bind:value={form.configuration}
+						placeholder={configMeta.placeholder || '{"key": "value"}'}
+						rows="4"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm resize-none {configJsonError
+							? 'border-red-400 dark:border-red-500'
+							: 'border-slate-200 dark:border-slate-600'}"
+					></textarea>
+					{#if configMeta.hint}
+						<p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{configMeta.hint}</p>
+					{/if}
+					{#if configJsonError}
+						<p class="mt-1 text-xs text-red-500">{configJsonError}</p>
+					{/if}
+				</div>
 			{/if}
 		</div>
 

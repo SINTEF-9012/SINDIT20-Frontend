@@ -66,12 +66,7 @@
 				markerHeight="10"
 				orient="auto-start-reverse"
 			>
-				<path
-					d="M 0 2 L 10 6 L 0 10 L 2 6 z"
-					fill="#374151"
-					stroke="#1f2937"
-					stroke-width="0.5"
-				/>
+				<path d="M 0 2 L 10 6 L 0 10 L 2 6 z" fill="#374151" stroke="#1f2937" stroke-width="0.5" />
 			</marker>
 		</defs>
 

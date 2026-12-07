@@ -62,7 +62,13 @@ export async function updateNode(node: any, overwrite: boolean = true) {
 	// Resolve URI — prefer node.uri, fall back to node.id for backwards compat
 	const resolvedUri = getBackendUri(node.uri ?? node.id);
 	// Strip frontend-only fields that backend models don't accept
-	const { id: _id, nodeType: _nodeType, position: _position, description: _description, ...nodePayload } = node;
+	const {
+		id: _id,
+		nodeType: _nodeType,
+		position: _position,
+		description: _description,
+		...nodePayload
+	} = node;
 	nodePayload.uri = resolvedUri;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -274,7 +280,8 @@ export async function createStreamingPropertyNode(
 		streamingTopic: newProperty.streamingTopic
 	};
 	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
-	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
@@ -343,7 +350,8 @@ export async function createTimeseriesPropertyNode(
 		data.timeseriesTags = newProperty.timeseriesTags;
 	}
 	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
-	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
@@ -399,12 +407,14 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
 	}
 	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
-	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
-	if (newProperty.propertyDataType) data.propertyDataType = { uri: newProperty.propertyDataType.uri };
+	if (newProperty.propertyDataType)
+		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
 	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -447,12 +457,14 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
 	}
 	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
-	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
-	if (newProperty.propertyDataType) data.propertyDataType = { uri: newProperty.propertyDataType.uri };
+	if (newProperty.propertyDataType)
+		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
 	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -467,7 +479,12 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 	return response.json();
 }
 
-export async function createSINDITKGNode(uri: string, label: string, assetIds?: string[], connectionIds?: string[]) {
+export async function createSINDITKGNode(
+	uri: string,
+	label: string,
+	assetIds?: string[],
+	connectionIds?: string[]
+) {
 	const endpoint = 'sindit_kg';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const data: any = {
@@ -513,16 +530,18 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		collectionProperties: newProperty.collectionProperties
 			? (newProperty.collectionProperties as any[]).map((p) =>
 					'uri' in p ? p : { uri: getBackendUri((p as any).id ?? p) }
-			  )
+				)
 			: []
 	};
 	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
-	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
-	if (newProperty.propertyDataType) data.propertyDataType = { uri: newProperty.propertyDataType.uri };
+	if (newProperty.propertyDataType)
+		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
 	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',

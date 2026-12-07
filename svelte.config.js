@@ -14,9 +14,9 @@ const config = {
 		// See https://kit.svelte.dev/docs/adapters for more information about adapters.
 		adapter: adapter(),
 		alias: {
-			"$app/*": "src/$app/*",
-			"$apis/*": "src/apis/*",
-			"$lib/*": "src/lib/*"
+			'$app/*': 'src/$app/*',
+			'$apis/*': 'src/apis/*',
+			'$lib/*': 'src/lib/*'
 		}
 	}
 };

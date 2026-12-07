@@ -36,7 +36,13 @@
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
-	import type { RelationshipNodeType, VisualizableNode, Connection, ReturnedDataTypeAllDataTypes, ReturnedDataTypeAllUnits } from '$lib/types';
+	import type {
+		RelationshipNodeType,
+		VisualizableNode,
+		Connection,
+		ReturnedDataTypeAllDataTypes,
+		ReturnedDataTypeAllUnits
+	} from '$lib/types';
 
 	const toastState = getToastState();
 	const nodesState = getNodesState();
@@ -184,7 +190,10 @@
 		typeof label === 'string' && label.trim() ? label : uri;
 
 	// Adapter: data type items for UriCombobox
-	$: dataTypeItems = availableDataTypes.map((dt) => ({ uri: dt.uri, label: labelOrUri(dt.label, dt.uri) }));
+	$: dataTypeItems = availableDataTypes.map((dt) => ({
+		uri: dt.uri,
+		label: labelOrUri(dt.label, dt.uri)
+	}));
 
 	// Adapter: unit items for UriCombobox initial/fallback list
 	$: unitItems = availableUnits.map((u) => ({
@@ -202,13 +211,21 @@
 	}
 
 	function slugify(text: string): string {
-		return text.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+		return text
+			.trim()
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-+|-+$/g, '');
 	}
 
 	function onNameInput() {
 		if (!uriManuallyEdited && uriPrefix) {
-			const name = selectedNodeType === 'SINDITKG' ? kgLabel
-				: selectedNodeType === 'AbstractAsset' ? assetLabel : propertyName;
+			const name =
+				selectedNodeType === 'SINDITKG'
+					? kgLabel
+					: selectedNodeType === 'AbstractAsset'
+						? assetLabel
+						: propertyName;
 			const slug = slugify(name) || 'node';
 			formUri = `${uriPrefix}${slug}`;
 		}
@@ -333,28 +350,34 @@
 
 		if (selectedNodeType === 'SINDITKG') {
 			kgLabel = node.label ?? node.nodeName ?? '';
-			kgLinkedAssetIds = (node.assets ?? []).map((a: any) => {
-				const uri = typeof a === 'string' ? a : (a?.uri ?? '');
-				return getNodeIdFromBackendUri(uri);
-			}).filter(Boolean);
+			kgLinkedAssetIds = (node.assets ?? [])
+				.map((a: any) => {
+					const uri = typeof a === 'string' ? a : (a?.uri ?? '');
+					return getNodeIdFromBackendUri(uri);
+				})
+				.filter(Boolean);
 		} else if (selectedNodeType === 'AbstractAsset') {
 			assetLabel = node.nodeName ?? node.label ?? '';
 			assetDescription = node.description ?? '';
 			assetType = node.assetType ?? '';
 			// Populate linked properties from assetProperties array
-			assetLinkedPropertyIds = (node.assetProperties ?? []).map((p: any) => {
-				const uri = typeof p === 'string' ? p : (p?.uri ?? '');
-				return getNodeIdFromBackendUri(uri);
-			}).filter(Boolean);
+			assetLinkedPropertyIds = (node.assetProperties ?? [])
+				.map((p: any) => {
+					const uri = typeof p === 'string' ? p : (p?.uri ?? '');
+					return getNodeIdFromBackendUri(uri);
+				})
+				.filter(Boolean);
 		} else {
 			propertyName = node.propertyName ?? '';
 			propertyDescription = node.description ?? '';
 			// Populate linked properties for PropertyCollection
 			if (selectedNodeType === 'PropertyCollection') {
-				collectionLinkedPropertyIds = (node.collectionProperties ?? []).map((p: any) => {
-					const uri = typeof p === 'string' ? p : (p?.uri ?? '');
-					return getNodeIdFromBackendUri(uri);
-				}).filter(Boolean);
+				collectionLinkedPropertyIds = (node.collectionProperties ?? [])
+					.map((p: any) => {
+						const uri = typeof p === 'string' ? p : (p?.uri ?? '');
+						return getNodeIdFromBackendUri(uri);
+					})
+					.filter(Boolean);
 			} else {
 				collectionLinkedPropertyIds = [];
 			}
@@ -393,8 +416,9 @@
 
 	function prefillRelationshipFromData(rel: any) {
 		// Use relationshipType (the semantic string) to find the matching dropdown option
-		const match = RELATIONSHIP_OPTIONS.find((r) => r.relationshipType === rel.relationshipType)
-			?? RELATIONSHIP_OPTIONS.find((r) => r.nodeType === rel.nodeType);
+		const match =
+			RELATIONSHIP_OPTIONS.find((r) => r.relationshipType === rel.relationshipType) ??
+			RELATIONSHIP_OPTIONS.find((r) => r.nodeType === rel.nodeType);
 		if (match && match.nodeType !== 'AbstractRelationship') {
 			relType = match.nodeType;
 			relCustomType = '';
@@ -419,9 +443,7 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ??
-				(workspaceResponse as any)?.workspace_uri ??
-				'';
+				(workspaceResponse as any)?.uri ?? (workspaceResponse as any)?.workspace_uri ?? '';
 			if (wsUri) {
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
 				uriPrefix = sepIdx >= 0 ? wsUri.substring(0, sepIdx + 1) : wsUri + '#';
@@ -464,7 +486,10 @@
 		return true;
 	})();
 
-	function parseJsonField(value: string, errorVar: 'tsIdentifiersError' | 'tsTagsError'): Record<string, any> | undefined {
+	function parseJsonField(
+		value: string,
+		errorVar: 'tsIdentifiersError' | 'tsTagsError'
+	): Record<string, any> | undefined {
 		if (!value.trim()) {
 			if (errorVar === 'tsIdentifiersError') tsIdentifiersError = '';
 			else tsTagsError = '';
@@ -490,11 +515,10 @@
 		// earlier session or workspace, so nothing more is written, shown or stored (FE-05)
 		const scope = currentScope();
 		try {
-			const position =
-				$rightPanelState.position ?? {
-					x: Math.random() * 800 + 100,
-					y: Math.random() * 600 + 100
-				};
+			const position = $rightPanelState.position ?? {
+				x: Math.random() * 800 + 100,
+				y: Math.random() * 600 + 100
+			};
 			const uri = formUri.trim();
 			const localId = getNodeIdFromBackendUri(uri);
 			// The form as submitted: while the writes run, the panel may be switched to another
@@ -566,8 +590,12 @@
 					description: propertyDescription.trim(),
 					propertyValue: propertyValue.trim() || '',
 					propertyValueTimestamp: propertyValueTimestamp.trim() || undefined,
-					propertySemanticID: propertySemanticID.trim() ? { uri: propertySemanticID.trim() } : undefined,
-					propertyDataType: propertyDataTypeUri.trim() ? { uri: propertyDataTypeUri.trim() } : undefined,
+					propertySemanticID: propertySemanticID.trim()
+						? { uri: propertySemanticID.trim() }
+						: undefined,
+					propertyDataType: propertyDataTypeUri.trim()
+						? { uri: propertyDataTypeUri.trim() }
+						: undefined,
 					propertyUnit: propertyUnitUri.trim() ? { uri: propertyUnitUri.trim() } : undefined,
 					propertyConnection: propertyConnectionId ? { uri: propertyConnectionId } : undefined,
 					position
@@ -583,8 +611,12 @@
 					description: propertyDescription.trim(),
 					propertyValue: propertyValue.trim() || undefined,
 					propertyValueTimestamp: propertyValueTimestamp.trim() || undefined,
-					propertySemanticID: propertySemanticID.trim() ? { uri: propertySemanticID.trim() } : undefined,
-					propertyDataType: propertyDataTypeUri.trim() ? { uri: propertyDataTypeUri.trim() } : undefined,
+					propertySemanticID: propertySemanticID.trim()
+						? { uri: propertySemanticID.trim() }
+						: undefined,
+					propertyDataType: propertyDataTypeUri.trim()
+						? { uri: propertyDataTypeUri.trim() }
+						: undefined,
 					propertyUnit: propertyUnitUri.trim() ? { uri: propertyUnitUri.trim() } : undefined,
 					propertyConnection: propertyConnectionId ? { uri: propertyConnectionId } : { uri: '' },
 					query: dbQuery.trim() || undefined,
@@ -601,8 +633,12 @@
 					description: propertyDescription.trim(),
 					propertyValue: propertyValue.trim() || undefined,
 					propertyValueTimestamp: propertyValueTimestamp.trim() || undefined,
-					propertySemanticID: propertySemanticID.trim() ? { uri: propertySemanticID.trim() } : undefined,
-					propertyDataType: propertyDataTypeUri.trim() ? { uri: propertyDataTypeUri.trim() } : undefined,
+					propertySemanticID: propertySemanticID.trim()
+						? { uri: propertySemanticID.trim() }
+						: undefined,
+					propertyDataType: propertyDataTypeUri.trim()
+						? { uri: propertyDataTypeUri.trim() }
+						: undefined,
 					propertyUnit: propertyUnitUri.trim() ? { uri: propertyUnitUri.trim() } : undefined,
 					propertyConnection: { uri: propertyConnectionId },
 					streamingTopic: streamingTopic.trim(),
@@ -626,8 +662,12 @@
 					description: propertyDescription.trim(),
 					propertyValue: propertyValue.trim() || undefined,
 					propertyValueTimestamp: propertyValueTimestamp.trim() || undefined,
-					propertySemanticID: propertySemanticID.trim() ? { uri: propertySemanticID.trim() } : undefined,
-					propertyDataType: propertyDataTypeUri.trim() ? { uri: propertyDataTypeUri.trim() } : undefined,
+					propertySemanticID: propertySemanticID.trim()
+						? { uri: propertySemanticID.trim() }
+						: undefined,
+					propertyDataType: propertyDataTypeUri.trim()
+						? { uri: propertyDataTypeUri.trim() }
+						: undefined,
 					propertyUnit: propertyUnitUri.trim() ? { uri: propertyUnitUri.trim() } : undefined,
 					propertyConnection: { uri: propertyConnectionId },
 					query: dbQuery.trim() || undefined,
@@ -647,8 +687,12 @@
 					description: propertyDescription.trim(),
 					propertyValue: propertyValue.trim() || undefined,
 					propertyValueTimestamp: propertyValueTimestamp.trim() || undefined,
-					propertySemanticID: propertySemanticID.trim() ? { uri: propertySemanticID.trim() } : undefined,
-					propertyDataType: propertyDataTypeUri.trim() ? { uri: propertyDataTypeUri.trim() } : undefined,
+					propertySemanticID: propertySemanticID.trim()
+						? { uri: propertySemanticID.trim() }
+						: undefined,
+					propertyDataType: propertyDataTypeUri.trim()
+						? { uri: propertyDataTypeUri.trim() }
+						: undefined,
 					propertyUnit: propertyUnitUri.trim() ? { uri: propertyUnitUri.trim() } : undefined,
 					propertyConnection: propertyConnectionId ? { uri: propertyConnectionId } : { uri: '' },
 					bucket: s3Bucket.trim(),
@@ -667,10 +711,16 @@
 					description: propertyDescription.trim(),
 					propertyValue: propertyValue.trim() || undefined,
 					propertyValueTimestamp: propertyValueTimestamp.trim() || undefined,
-					propertySemanticID: propertySemanticID.trim() ? { uri: propertySemanticID.trim() } : undefined,
-					propertyDataType: propertyDataTypeUri.trim() ? { uri: propertyDataTypeUri.trim() } : undefined,
+					propertySemanticID: propertySemanticID.trim()
+						? { uri: propertySemanticID.trim() }
+						: undefined,
+					propertyDataType: propertyDataTypeUri.trim()
+						? { uri: propertyDataTypeUri.trim() }
+						: undefined,
 					propertyUnit: propertyUnitUri.trim() ? { uri: propertyUnitUri.trim() } : undefined,
-					collectionProperties: collectionLinkedPropertyIds.map((id) => ({ uri: getBackendUri(id) })),
+					collectionProperties: collectionLinkedPropertyIds.map((id) => ({
+						uri: getBackendUri(id)
+					})),
 					position
 				};
 				await createPropertyCollectionNode(prop);
@@ -817,11 +867,8 @@
 			// and leaves a missing one as stored, so untouched values keep their type
 			const updatedNode: Record<string, unknown> = { uri: originalNode.uri ?? originalNode.id };
 			const form = formFields();
-			const put = (
-				key: string,
-				field: keyof typeof form,
-				toValue?: (text: string) => unknown
-			) => putIfChanged(updatedNode, key, form[field], initialForm[field], toValue);
+			const put = (key: string, field: keyof typeof form, toValue?: (text: string) => unknown) =>
+				putIfChanged(updatedNode, key, form[field], initialForm[field], toValue);
 			const uriRef = (uri: string) => ({ uri });
 			const links = linkSelections();
 			const linkList = (ids: string[]) =>
@@ -889,8 +936,11 @@
 			if (!isCurrentScope(scope)) return;
 
 			const displayName =
-				selectedNodeType === 'SINDITKG' ? kgLabel.trim()
-				: selectedNodeType === 'AbstractAsset' ? assetLabel.trim() : propertyName.trim();
+				selectedNodeType === 'SINDITKG'
+					? kgLabel.trim()
+					: selectedNodeType === 'AbstractAsset'
+						? assetLabel.trim()
+						: propertyName.trim();
 			toastState.add('Node Updated', `"${displayName}" has been updated.`, 'info');
 			// Sync the data inspector and the canvas node with the freshly-updated node from the
 			// backend; the canvas node is built as the loader builds it, keeping its place and pin
@@ -914,7 +964,9 @@
 						} as VisualizableNode);
 					}
 				}
-			} catch (_) { /* non-fatal: the refresh below reloads the node */ }
+			} catch (_) {
+				/* non-fatal: the refresh below reloads the node */
+			}
 			if (!isCurrentScope(scope)) return;
 			kgRefreshTrigger.update((n) => n + 1);
 			closePanel();
@@ -1071,18 +1123,22 @@
 	let prevPanelMode: string | null = null;
 	let prevPanelData: any = null;
 
-	$: if ($rightPanelState.type !== prevPanelType || $rightPanelState.mode !== prevPanelMode || $rightPanelState.data !== prevPanelData) {
+	$: if (
+		$rightPanelState.type !== prevPanelType ||
+		$rightPanelState.mode !== prevPanelMode ||
+		$rightPanelState.data !== prevPanelData
+	) {
 		prevPanelType = $rightPanelState.type;
 		prevPanelMode = $rightPanelState.mode;
 		prevPanelData = $rightPanelState.data;
 		if ($rightPanelState.type === 'node') {
 			allConnections = connectionsState.getAllConnectionNodes();
-			allAssetNodes = nodesState.getAllVisualizableNodes().filter((n) =>
-				n.nodeType === 'AbstractAsset'
-			);
-			allPropertyNodes = nodesState.getAllVisualizableNodes().filter((n) =>
-				isVisualizablePropertyType(n.nodeType)
-			);
+			allAssetNodes = nodesState
+				.getAllVisualizableNodes()
+				.filter((n) => n.nodeType === 'AbstractAsset');
+			allPropertyNodes = nodesState
+				.getAllVisualizableNodes()
+				.filter((n) => isVisualizablePropertyType(n.nodeType));
 			loadWorkspacePrefix();
 			if (availableDataTypes.length === 0) loadMetamodel();
 			if ($rightPanelState.mode === 'update' && $rightPanelState.data) {
@@ -1156,10 +1212,7 @@
 </script>
 
 {#if $rightPanelState.type !== null}
-	<aside
-		class="right-panel"
-		transition:fly={{ x: 360, duration: 220 }}
-	>
+	<aside class="right-panel" transition:fly={{ x: 360, duration: 220 }}>
 		<!-- Header -->
 		<div class="panel-header">
 			<h3 class="panel-title">
@@ -1170,7 +1223,14 @@
 				{/if}
 			</h3>
 			<button class="close-btn" on:click={closePanel} title="Close panel">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+				>
 					<line x1="18" y1="6" x2="6" y2="18" />
 					<line x1="6" y1="6" x2="18" y2="18" />
 				</svg>
@@ -1235,23 +1295,23 @@
 							/>
 						</div>
 						{#if allAssetNodes.length > 0}
-						<div class="field">
-							<span class="field-label">Linked Assets</span>
-							<div class="prop-list">
-								{#each allAssetNodes as asset}
-									<label class="prop-list-item">
-										<input
-											type="checkbox"
-											value={asset.id}
-											checked={kgLinkedAssetIds.includes(asset.id)}
-											on:change={(e) => toggleKGAsset(asset.id, e)}
-										/>
-										<span class="prop-list-name">{getNodeDisplayName(asset)}</span>
-										<span class="prop-list-type">{asset.nodeType}</span>
-									</label>
-								{/each}
+							<div class="field">
+								<span class="field-label">Linked Assets</span>
+								<div class="prop-list">
+									{#each allAssetNodes as asset}
+										<label class="prop-list-item">
+											<input
+												type="checkbox"
+												value={asset.id}
+												checked={kgLinkedAssetIds.includes(asset.id)}
+												on:change={(e) => toggleKGAsset(asset.id, e)}
+											/>
+											<span class="prop-list-name">{getNodeDisplayName(asset)}</span>
+											<span class="prop-list-type">{asset.nodeType}</span>
+										</label>
+									{/each}
+								</div>
 							</div>
-						</div>
 						{/if}
 					{:else if selectedNodeType === 'AbstractAsset'}
 						<div class="field">
@@ -1289,26 +1349,26 @@
 							/>
 						</div>
 						{#if allPropertyNodes.length > 0}
-						<div class="field">
-							<span class="field-label">Linked Properties</span>
-							<div class="prop-list">
-								{#each allPropertyNodes as prop}
-									<label class="prop-list-item">
-										<input
-											type="checkbox"
-											value={prop.id}
-											checked={assetLinkedPropertyIds.includes(prop.id)}
-											on:change={(e) => toggleLinkedProperty(prop.id, e)}
-										/>
-										<span class="prop-list-name">{getPropertyDisplayName(prop)}</span>
-										<span class="prop-list-type">{prop.nodeType}</span>
-									</label>
-								{/each}
+							<div class="field">
+								<span class="field-label">Linked Properties</span>
+								<div class="prop-list">
+									{#each allPropertyNodes as prop}
+										<label class="prop-list-item">
+											<input
+												type="checkbox"
+												value={prop.id}
+												checked={assetLinkedPropertyIds.includes(prop.id)}
+												on:change={(e) => toggleLinkedProperty(prop.id, e)}
+											/>
+											<span class="prop-list-name">{getPropertyDisplayName(prop)}</span>
+											<span class="prop-list-type">{prop.nodeType}</span>
+										</label>
+									{/each}
+								</div>
 							</div>
-						</div>
 						{/if}
 
-					<!-- All property types share these base fields -->
+						<!-- All property types share these base fields -->
 					{:else}
 						<div class="field">
 							<label for="rp-prop-name" class="field-label">
@@ -1570,12 +1630,16 @@
 						class="btn-primary"
 					>
 						{formSubmitting
-							? ($rightPanelState.mode === 'update' ? 'Saving…' : 'Creating…')
-							: ($rightPanelState.mode === 'update' ? 'Save Changes' : 'Create Node')}
+							? $rightPanelState.mode === 'update'
+								? 'Saving…'
+								: 'Creating…'
+							: $rightPanelState.mode === 'update'
+								? 'Save Changes'
+								: 'Create Node'}
 					</button>
 				</div>
 
-			<!-- ---- Relationship Form ---- -->
+				<!-- ---- Relationship Form ---- -->
 			{:else if $rightPanelState.type === 'relationship'}
 				{#if allNodes.length === 0}
 					<p class="empty-hint">No nodes loaded. Load the knowledge graph first.</p>
@@ -1606,18 +1670,18 @@
 							</select>
 						</div>
 						{#if relType === 'AbstractRelationship'}
-						<div class="field">
-							<label for="rp-rel-custom-type" class="field-label">
-								Custom Type <span class="required">*</span>
-							</label>
-							<input
-								id="rp-rel-custom-type"
-								type="text"
-								bind:value={relCustomType}
-								placeholder="e.g. hasParameter, locatedIn…"
-								class="field-input"
-							/>
-						</div>
+							<div class="field">
+								<label for="rp-rel-custom-type" class="field-label">
+									Custom Type <span class="required">*</span>
+								</label>
+								<input
+									id="rp-rel-custom-type"
+									type="text"
+									bind:value={relCustomType}
+									placeholder="e.g. hasParameter, locatedIn…"
+									class="field-input"
+								/>
+							</div>
 						{/if}
 
 						<!-- Target Node -->
@@ -1699,13 +1763,19 @@
 						{/if}
 						<button
 							type="button"
-							on:click={$rightPanelState.mode === 'update' ? handleUpdateRelationship : handleCreateRelationship}
+							on:click={$rightPanelState.mode === 'update'
+								? handleUpdateRelationship
+								: handleCreateRelationship}
 							disabled={!isRelFormValid || relFormSubmitting}
 							class="btn-primary"
 						>
 							{relFormSubmitting
-								? ($rightPanelState.mode === 'update' ? 'Saving…' : 'Creating…')
-								: ($rightPanelState.mode === 'update' ? 'Save Changes' : 'Create Relationship')}
+								? $rightPanelState.mode === 'update'
+									? 'Saving…'
+									: 'Creating…'
+								: $rightPanelState.mode === 'update'
+									? 'Save Changes'
+									: 'Create Relationship'}
 						</button>
 					</div>
 				{/if}
@@ -1871,7 +1941,9 @@
 		border-radius: 8px;
 		font-size: 14px;
 		color: #1e293b;
-		transition: border-color 0.15s, box-shadow 0.15s;
+		transition:
+			border-color 0.15s,
+			box-shadow 0.15s;
 		outline: none;
 		box-sizing: border-box;
 	}
@@ -2049,7 +2121,9 @@
 		color: #1e293b;
 		font-family: 'Courier New', monospace;
 		resize: vertical;
-		transition: border-color 0.15s, box-shadow 0.15s;
+		transition:
+			border-color 0.15s,
+			box-shadow 0.15s;
 		outline: none;
 		box-sizing: border-box;
 	}
