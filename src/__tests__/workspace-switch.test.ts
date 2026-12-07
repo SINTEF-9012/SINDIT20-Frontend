@@ -403,13 +403,14 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 		await openWorkspaces();
 		api.getWorkspace.mockRejectedValueOnce(new Error('Gateway Timeout'));
 		const list = deferred<unknown>();
-		api.listWorkspaces.mockReturnValueOnce(list.promise);
+		// The name check before the switch reads the list, then the list after it waits
+		api.listWorkspaces.mockResolvedValueOnce(workspaces).mockReturnValueOnce(list.promise);
 		const create = Array.from(container.querySelectorAll('button')).find((b) =>
 			b.textContent?.includes('Create Workspace')
 		)!;
 		await fireEvent.click(create);
 		get(states.modalStore)[0].response!({ name: 'ws-new' });
-		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(3));
 		expect(get(workspaceUnconfirmed)).toBe(true);
 
 		// The page opened again meanwhile confirms the active workspace

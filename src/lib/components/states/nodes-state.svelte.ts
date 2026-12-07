@@ -335,8 +335,9 @@ export class Nodes {
 			// API call to create a new AbstractNode in the backend
 			await createAbstractNodeQuery(newNode.id, newNode.nodeName, newNode.description);
 		} catch (error) {
-			this.toastState.add('Error creating AbstractAsset node', error as string, 'error');
 			this.deleteAbstractAssetNode(newNode.id);
+			// The caller reports the failure; it must not announce a node not created (FE-31)
+			throw error;
 		}
 	}
 

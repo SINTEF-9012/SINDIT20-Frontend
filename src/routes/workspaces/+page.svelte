@@ -36,6 +36,7 @@
         getCurrentWorkspace,
     } from '$lib/utils';
     import { getToastState } from '$lib/components/states/toast-state.svelte';
+    import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
     import LoadError from '$lib/components/load-error.svelte';
 
     const toastState = getToastState();
@@ -58,7 +59,16 @@
     const modalCreateNewDashboard: ModalSettings = {
         type: 'component',
         component: 'createNew',
-        meta: {name: 'workspace'},
+        meta: {
+            name: 'workspace',
+            // A name in use would open that workspace instead of creating one (FE-36)
+            validate: (name: string) => {
+                const existing = existingWorkspace(name, workspaces);
+                return existing
+                    ? `A workspace named "${existing.name}" already exists. Choose another name, or select it in the list.`
+                    : '';
+            }
+        },
         response: (data: {name: string}) => {
             createWorkspace(data.name);
         }
@@ -129,6 +139,29 @@
 
     async function createWorkspace(workspaceName: string) {
         if (get(workspaceSwitching)) return;
+        // The backend switches to a workspace of that name (also one it stores the same way)
+        // if there is one: checked against the latest list first, so nothing is opened
+        // instead of created (FE-36)
+        const checkedIn = currentScope();
+        let listed: unknown;
+        try {
+            listed = await listWorkspaces();
+        } catch (err) {
+            listed = null;
+            if (isStaleResponse(err) || !isCurrentScope(checkedIn)) return;
+            if (err) console.error('Error listing workspaces:', err);
+        }
+        if (!isCurrentScope(checkedIn)) return;
+        if (!Array.isArray(listed)) {
+            toastState.add('Error', 'Failed to create workspace: the workspaces in use could not be read.', 'error');
+            return;
+        }
+        const existing = existingWorkspace(workspaceName, listed as Workspace[]);
+        if (existing) {
+            toastState.add('Workspace Exists', `A workspace named "${existing.name}" already exists; none was created. Select it in the list to open it.`, 'error');
+            return;
+        }
+        if (get(workspaceSwitching)) return;
         const previous = get(selectedWorkspace);
         const login = currentLogin();
         const token = beginWorkspaceSwitch();
@@ -136,11 +169,23 @@
         try {
             await writesSettled();
             if (!isCurrentScope(scope)) return;
-            await switchWorkspace(workspaceName);
+            const created = await switchWorkspace(workspaceName);
             if (!isCurrentScope(scope)) return;
-            // The backend is in the new workspace now: clear the previous one's data, and
-            // select none until the backend has said which one is active
+            // The backend is in the new workspace now: clear the previous one's data
             session.reset('workspace');
+            const createdName = typeof created?.name === 'string' ? created.name : '';
+            if (createdName) {
+                // The backend's answer names the workspace it created and made active
+                selectedWorkspace.set(createdName);
+                isWorkspaceSelected.set(true);
+                setWorkspaceUnconfirmed(false);
+                scope = currentScope();
+                await getWorkspaces();
+                if (!isCurrentScope(scope)) return;
+                toastState.add('Workspace Created', `Workspace "${createdName}" has been created and activated.`, 'info');
+                return;
+            }
+            // No name in the answer: select none until the backend has said which one is active
             selectedWorkspace.set('');
             isWorkspaceSelected.set(false);
             // Writes wait until a lookup names the active workspace (this one, or a later one,
@@ -162,7 +207,7 @@
             if (err) console.error('Error creating workspace:', err);
             const active = await settleFailedSwitch(previous, scope);
             if (!isCurrentLogin(login)) return;
-            if (active && active === workspaceName) {
+            if (active && active === storedWorkspaceName(workspaceName)) {
                 // The answer was lost, but the backend says the workspace asked for is active
                 // (it may have existed before): report only that
                 const listedIn = currentScope();

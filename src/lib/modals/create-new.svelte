@@ -8,7 +8,11 @@
 
 	let workspaceName = '';
 
-	$: isFormValid = workspaceName.trim().length > 0;
+	// The opener may check the name (e.g. against the names in use): a message keeps the
+	// dialog from submitting it (FE-36)
+	const validate: ((name: string) => string) | undefined = $modalStore[0]?.meta?.validate;
+	$: nameError = validate && workspaceName.trim() ? validate(workspaceName.trim()) : '';
+	$: isFormValid = workspaceName.trim().length > 0 && !nameError;
 
 	function handleCreate() {
 		if (!isFormValid) return;
@@ -51,7 +55,12 @@
 					placeholder="my-workspace"
 					autofocus
 					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					aria-invalid={nameError ? 'true' : undefined}
+					aria-describedby={nameError ? 'ws-name-error' : undefined}
 				/>
+				{#if nameError}
+					<p id="ws-name-error" class="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">{nameError}</p>
+				{/if}
 			</div>
 		</div>
 

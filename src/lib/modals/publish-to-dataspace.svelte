@@ -83,11 +83,26 @@
 		if (selected.size === 0 || publishing) return;
 		publishing = true;
 		try {
-			await dataspaceState.publishAssets(dataspaceId, [...selected]);
+			const { published, notPublished } = await dataspaceState.publishAssets(dataspaceId, [
+				...selected
+			]);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
-			toastState.add('Published', `${selected.size} node(s) published to dataspace.`, 'info');
-			modalStore.close();
+			if (notPublished.length === 0) {
+				toastState.add('Published', `${published.length} node(s) published to dataspace.`, 'info');
+				modalStore.close();
+				return;
+			}
+			// The connector didn't confirm them all (FE-16): the dialog stays open with the
+			// nodes not published still selected, to try again
+			const done = new Set(published);
+			allNodes = allNodes.filter((n) => !done.has(n.uri ?? n.id ?? ''));
+			selected = new Set(notPublished);
+			toastState.add(
+				published.length > 0 ? 'Partly Published' : 'Not Published',
+				`The connector did not confirm publishing ${notPublished.length} of ${notPublished.length + published.length} node(s); they are still selected.`,
+				'error'
+			);
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
