@@ -393,21 +393,29 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 
 	it('the dialog stays open while the create runs and when nothing was created', async () => {
 		let answer!: (created: boolean) => void;
+		// The name is taken while the create runs: the check knows it afterwards
+		let taken = false;
 		openModal(CreateNew, {
 			type: 'component',
 			component: 'createNew',
-			meta: { name: 'workspace', validate: () => '' },
+			meta: { name: 'workspace', validate: () => (taken ? 'in use' : '') },
 			response: () => new Promise<boolean>((r) => (answer = r))
 		});
 		await fireEvent.input(container.querySelector('#ws-name')!, { target: { value: 'line 9' } });
 
 		await fireEvent.click(button('Create Workspace')!);
 		expect(button('Creating')!.disabled).toBe(true);
+		taken = true;
 		answer(false);
-		await waitFor(() => expect(button('Create Workspace')!.disabled).toBe(false));
+		await waitFor(() =>
+			expect(container.querySelector('[role="alert"]')?.textContent).toBe('in use')
+		);
+		expect(button('Create Workspace')!.disabled).toBe(true);
 		expect(modals()).toHaveLength(1);
 		expect((container.querySelector('#ws-name') as HTMLInputElement).value).toBe('line 9');
 
+		taken = false;
+		await fireEvent.input(container.querySelector('#ws-name')!, { target: { value: 'line 10' } });
 		await fireEvent.click(button('Create Workspace')!);
 		answer(true);
 		await waitFor(() => expect(modals()).toHaveLength(0));

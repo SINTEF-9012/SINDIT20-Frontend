@@ -12,7 +12,11 @@
 	// The opener may check the name (e.g. against the names in use): a message keeps the
 	// dialog from submitting it (FE-36)
 	const validate: ((name: string) => string) | undefined = $modalStore[0]?.meta?.validate;
-	$: nameError = validate && workspaceName.trim() ? validate(workspaceName.trim()) : '';
+	// Raised to run the check again for the same name (after the opener refused it)
+	let recheck = 0;
+	// (`recheck >= 0` is always true: it makes the check depend on it)
+	$: nameError =
+		recheck >= 0 && validate && workspaceName.trim() ? validate(workspaceName.trim()) : '';
 	$: isFormValid = workspaceName.trim().length > 0 && !nameError;
 
 	let submitting = false;
@@ -30,7 +34,7 @@
 			submitting = false;
 		}
 		if (outcome === false) {
-			workspaceName = workspaceName;
+			recheck += 1;
 			return;
 		}
 		// Not another dialog opened meanwhile (e.g. after a sign-out closed this one)
