@@ -20,10 +20,17 @@ export class PropertyFetcher {
 	private readonly fetchedUris = new Set<string>();
 	private readonly fetchedNodes: BackendNode[] = [];
 	private readonly nodeCache = new Map<string, BackendNode>();
+	// Properties whose request failed (FE-26): the graph built without them is incomplete
+	private readonly failedUris = new Set<string>();
 
 	constructor(config: PropertyFetcherConfig = {}) {
 		this.maxIterations = config.maxIterations ?? 10;
 		this.depth = config.depth ?? 1;
+	}
+
+	/** How many referenced properties could not be fetched. */
+	get failedCount(): number {
+		return this.failedUris.size;
 	}
 
 	/**
@@ -164,6 +171,7 @@ export class PropertyFetcher {
 				return null;
 			} catch (error) {
 				logger.error('Failed to fetch property', error, { uri });
+				this.failedUris.add(uri);
 				return null;
 			}
 		});

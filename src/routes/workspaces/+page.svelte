@@ -201,8 +201,10 @@
         if (!get(selectedWorkspace)) await getCurrentWorkspace();
     }
 
-    // The last load of the list failed: said instead of the empty state, the list loaded
-    // before stays (FE-26)
+    // Whether a load of the list succeeded (until then the empty state isn't shown), and
+    // whether the last one failed: said instead of the empty state, the list loaded before
+    // stays (FE-26)
+    let listLoaded = false;
     let loadFailed = false;
     let loading = false;
     let loadRuns = 0;
@@ -220,6 +222,7 @@
             // Backend returns array of workspace objects with name, uri, and is_default
             if (Array.isArray(workspaceList)) {
                 workspaces = workspaceList;
+                listLoaded = true;
                 if (run === loadRuns) loadFailed = false;
             } else {
                 console.error('Unexpected workspace response format:', workspaceList);
@@ -324,7 +327,9 @@
           <LoadError message="The workspaces could not be loaded." retry={getWorkspaces} retrying={loading} />
         </div>
       {/if}
-      {#if filteredWorkspaces.length === 0 && !loadFailed}
+      {#if filteredWorkspaces.length === 0 && !loadFailed && !listLoaded}
+        <p class="text-center py-16 text-slate-500 dark:text-slate-400">Loading workspaces...</p>
+      {:else if filteredWorkspaces.length === 0 && !loadFailed}
         <div class="text-center py-16">
           <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto">
             <div class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4">

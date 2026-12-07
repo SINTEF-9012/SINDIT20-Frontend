@@ -1,3 +1,9 @@
+<script context="module" lang="ts">
+	// The workspace whose graph the app's stores hold (or held: a reset empties them), kept
+	// across visits of the canvas: a failed load keeps only that workspace's graph (FE-26)
+	let storedGraphWorkspace: string | null = null;
+</script>
+
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Node from '$lib/components/node.svelte';
@@ -16,10 +22,10 @@ import { getDrawerStore } from '@skeletonlabs/skeleton';
 	import { JSONEditor } from 'svelte-jsoneditor'
 	import { modeCurrent } from '@skeletonlabs/skeleton';
 import { backendNodesData, selectedWorkspace, canvasDataLoadedForWorkspace, kgRefreshTrigger, kgRefreshLoaded } from '$lib/stores'
-import { getNodeIdFromBackendUri, addNodesToStates } from '$lib/utils';
+import { getNodeIdFromBackendUri, addNodesToStates, getCurrentWorkspace, workspaceLookupRunning } from '$lib/utils';
 import { isVisualizablePropertyType } from '$lib/utils/validators';
 import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
-import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
+import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
@@ -162,7 +168,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	let loadRunKey = ''; // the session scope and workspace its current run started in
 	// What the last load of this scope failed to fetch (FE-26): shown instead of the empty
 	// state, above the graph kept from before; cleared by a load that succeeds
-	let loadError: 'graph' | 'relationships' | null = null;
+	let loadError: string | null = null;
 
 	// A new session scope (sign-out, workspace switch) redraws the graph from the stores at
 	// once, once the reset that started it has cleared them: nothing of the previous session
@@ -536,7 +542,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 
 	/**
 	 * One load: fetch the graph, then replace the stores' contents with it. A failed fetch
-	 * keeps what the stores hold and shows an error instead (FE-26).
+	 * keeps the graph of this workspace the stores hold and shows an error instead (FE-26).
 	 */
 	async function loadGraph(run: number, refresh: boolean) {
 		loadRunKey = loadKey();
@@ -550,6 +556,16 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			run === loadRun &&
 			isCurrentScope(scope) &&
 			get(selectedWorkspace) === workspace;
+		// The stores may hold another workspace's graph without a reset in between (a switch
+		// made in another tab, found here): that one goes at once, not kept on a failure
+		if (storedGraphWorkspace !== workspace) {
+			nodesState.deleteAllNodes();
+			propertiesState.deleteAllProperties();
+			connectionsState.deleteAllConnections();
+			linksState.setRelationships([]);
+			backendNodesData.set([]);
+			storedGraphWorkspace = workspace;
+		}
 		try {
 			// Not loaded until this run completes: if the page closes meanwhile, the next visit
 			// loads the workspace again instead of showing it half filled
@@ -557,12 +573,20 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 
 			const nodes = await getNodesBackendQuery();
 			if (!current()) return;
-			// Replace the stored graph only now that the new one has arrived; the relationships
-			// stay until theirs have (nothing is redrawn while the stores fill)
-			nodesState.deleteAllNodes();
-			propertiesState.deleteAllProperties();
-			connectionsState.deleteAllConnections();
-			await addNodesToStates(nodes, nodesState, propertiesState, connectionsState, current);
+			// The stored graph is replaced only once the new one is ready; the relationships
+			// stay until theirs have arrived (nothing is redrawn while the stores fill)
+			const { failedProperties } = await addNodesToStates(
+				nodes,
+				nodesState,
+				propertiesState,
+				connectionsState,
+				current,
+				() => {
+					nodesState.deleteAllNodes();
+					propertiesState.deleteAllProperties();
+					connectionsState.deleteAllConnections();
+				}
+			);
 			if (!current()) return;
 			if (refresh) {
 				// Nothing is redrawn while the refresh runs, so the simulation still holds the
@@ -595,10 +619,14 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			}
 
 			// Mark that data has been loaded for this workspace, so the reactive loader
-			// doesn't load it again; not if the relationships failed to load, so the next
-			// visit (or a refresh) loads them again
-			if (!relationshipsLoaded) {
-				loadError = 'relationships';
+			// doesn't load it again; not if a part failed to load, so the next visit (or a
+			// refresh) loads it again
+			const missing = [
+				failedProperties > 0 ? 'Some properties could not be loaded.' : '',
+				relationshipsLoaded ? '' : 'The relationships could not be loaded; links may be missing or out of date.'
+			].filter(Boolean);
+			if (missing.length > 0) {
+				loadError = missing.join(' ');
 				return;
 			}
 			loadError = null;
@@ -613,7 +641,10 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 					refresh ? 'Error refreshing workspace data:' : 'Error loading canvas data:',
 					error
 				);
-				loadError = 'graph';
+				loadError =
+					get(nodesState.visualizableNodes).length > 0
+						? 'The knowledge graph could not be loaded. The graph shown is from the last load that succeeded.'
+						: 'The knowledge graph could not be loaded.';
 			}
 		}
 	}
@@ -2319,15 +2350,17 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
                     <!-- Canvas Status: a failed load is an error, not an empty graph (FE-26) -->
                     {#if loadError}
                         <div class="load-error-overlay">
+                            <LoadError message={loadError} retry={refreshData} retrying={isLoadingGraph} />
+                        </div>
+                    {:else if !$selectedWorkspace && !$workspaceSwitching && !$workspaceLookupRunning}
+                        <!-- No workspace known (e.g. its lookup failed): nothing loads until one is -->
+                        <div class="load-error-overlay">
                             <LoadError
-                                message={loadError === 'graph'
-                                    ? `The knowledge graph could not be loaded.${$visualizableNodes.length > 0 ? ' The graph shown is from the last load that succeeded.' : ''}`
-                                    : 'The relationships could not be loaded. Links may be missing or out of date.'}
-                                retry={refreshData}
-                                retrying={isLoadingGraph}
+                                message="The active workspace could not be found. Try again, or choose one on the Workspaces page."
+                                retry={() => void getCurrentWorkspace()}
                             />
                         </div>
-                    {:else if $visualizableNodes.length === 0 && !isLoadingGraph}
+                    {:else if $visualizableNodes.length === 0 && $canvasDataLoadedForWorkspace === $selectedWorkspace}
                         <div class="empty-state">
                             <div class="empty-state-content">
                                 <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">

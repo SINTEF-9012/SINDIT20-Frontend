@@ -11,7 +11,12 @@ const api = vi.hoisted(() => ({
 	getAllDataspaces: vi.fn(),
 	listWorkspaces: vi.fn(),
 	getWorkspace: vi.fn(),
-	listSecretPaths: vi.fn()
+	listSecretPaths: vi.fn(),
+	refreshConnections: vi.fn()
+}));
+vi.mock('$apis/sindit-backend/connection', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/connection')>()),
+	refreshConnections: api.refreshConnections
 }));
 vi.mock('$apis/sindit-backend/kg', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$apis/sindit-backend/kg')>()),
@@ -137,6 +142,38 @@ describe('a list page whose load fails (FE-26)', () => {
 		);
 		expect(alertText()).toBe(null);
 	});
+
+	it('Connections: a list read that fails after Refresh is shown as a load error', async () => {
+		api.getAllNodesByClass.mockResolvedValue([]);
+		api.refreshConnections.mockResolvedValue({});
+		open(ConnectionsPage);
+		await waitFor(() =>
+			expect(container.textContent).toContain('Create your first data connection')
+		);
+
+		api.getAllNodesByClass.mockRejectedValue(new Error('Bad Gateway'));
+		await fireEvent.click(container.querySelector('button[title="Refresh Connections"]')!);
+
+		// The page reads the list a second after the backend refresh
+		await waitFor(() => expect(alertText()).toContain('could not be loaded'), { timeout: 3000 });
+		expect(showsEmptyState()).toBe(false);
+	});
+
+	for (const { name, page, request } of [
+		{ name: 'Connections', page: ConnectionsPage, request: api.getAllNodesByClass },
+		{ name: 'Dataspaces', page: DataspacesPage, request: api.getAllDataspaces },
+		{ name: 'Workspaces', page: WorkspacesPage, request: api.listWorkspaces },
+		{ name: 'Vault', page: VaultPage, request: api.listSecretPaths }
+	]) {
+		it(`${name}: does not offer to create a first one while the list loads`, async () => {
+			request.mockReturnValue(new Promise(() => {}));
+			open(page);
+			await waitFor(() => expect(request).toHaveBeenCalled());
+
+			expect(container.textContent).toContain('Loading');
+			expect(showsEmptyState()).toBe(false);
+		});
+	}
 
 	it('Vault: keeps the list loaded before when a reload fails', async () => {
 		api.listSecretPaths.mockResolvedValue({ secret_paths: ['mqtt/broker'] });

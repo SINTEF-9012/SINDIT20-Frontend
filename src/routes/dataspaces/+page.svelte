@@ -40,8 +40,10 @@
 	// changes while it is open (a switch that finishes meanwhile): the reset cleared the list
 	// and dropped the earlier answer (FE-04, FE-05)
 	let loadedFor: string | null = null;
-	// The last load for this session scope and workspace failed: said instead of the empty
-	// state, the list loaded before stays (FE-26)
+	// Whether a load for this session scope and workspace succeeded (until then the empty
+	// state isn't shown), and whether the last one failed: said instead of the empty state,
+	// the list loaded before stays (FE-26)
+	let listLoaded = false;
 	let loadFailed = false;
 	let loading = false;
 	let loadRuns = 0;
@@ -59,14 +61,20 @@
 		const run = ++loadRuns;
 		const scope = currentScope();
 		const key = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
-		if (key !== loadedFor) loadFailed = false;
+		if (key !== loadedFor) {
+			loadFailed = false;
+			listLoaded = false;
+		}
 		loadedFor = key;
 		loading = true;
 		try {
 			await dataspaceState.updateDataspacesFromBackend();
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
-			if (run === loadRuns) loadFailed = false;
+			if (run === loadRuns) {
+				loadFailed = false;
+				listLoaded = true;
+			}
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
@@ -234,7 +242,9 @@
 					<LoadError message="The dataspaces could not be loaded." retry={loadDataspaces} retrying={loading} />
 				</div>
 			{/if}
-			{#if filteredDataspaces.length === 0 && !loadFailed}
+			{#if filteredDataspaces.length === 0 && !loadFailed && !listLoaded}
+				<p class="text-center py-16 text-slate-500 dark:text-slate-400">Loading dataspaces...</p>
+			{:else if filteredDataspaces.length === 0 && !loadFailed}
 				<div class="text-center py-16">
 					<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto">
 						<div class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4">

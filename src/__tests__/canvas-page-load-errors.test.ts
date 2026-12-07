@@ -29,6 +29,11 @@ const backend = vi.hoisted(() => ({
 	getNode: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/kg', () => backend);
+const workspaceApi = vi.hoisted(() => ({ getWorkspace: vi.fn() }));
+vi.mock('$apis/sindit-backend/workspace', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/workspace')>()),
+	getWorkspace: workspaceApi.getWorkspace
+}));
 
 // The stores the page and the sidebar subscribe to by hand, counting their subscribers
 const subscribers = vi.hoisted(() => new Map<string, number>());
@@ -64,13 +69,28 @@ const BASE = process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI ?? 'http://';
 const uri = (id: string) => `${BASE}${id}`;
 
 type BackendNode = { uri: string; class_uri: string; label: string; [key: string]: unknown };
-const backendAsset = (id: string): BackendNode => ({
+const backendAsset = (id: string, propertyIds: string[] = []): BackendNode => ({
 	uri: uri(id),
 	class_uri: nodeClasses.AbstractAsset,
 	label: `Asset ${id}`,
 	assetDescription: '',
-	assetProperties: []
+	assetProperties: propertyIds.map((p) => ({ uri: uri(p) }))
 });
+const backendProperty = (id: string): BackendNode => ({
+	uri: uri(id),
+	class_uri: 'urn:samm:sindit.sintef.no:1.0.0#AbstractAssetProperty',
+	label: `label ${id}`,
+	propertyName: `Property ${id}`,
+	propertyValue: 1
+});
+
+/** A promise the test settles. */
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	let reject!: (reason: unknown) => void;
+	const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+	return { promise, resolve, reject };
+}
 
 function relationship(id: string, source: string, target: string): Relationship {
 	return {
@@ -134,6 +154,7 @@ beforeEach(() => {
 	backend.getAllNodes.mockReset();
 	backend.getAllRelationships.mockReset().mockResolvedValue([]);
 	backend.getNode.mockReset().mockRejectedValue(new Error('not expected'));
+	workspaceApi.getWorkspace.mockReset();
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -143,8 +164,8 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function openCanvas() {
-	selectedWorkspace.set('ws');
+async function openCanvas(workspace = 'ws') {
+	selectedWorkspace.set(workspace);
 	const rendered = render(CanvasPageHarness, {
 		props: { onStates: (s: States) => (states = s) }
 	});
@@ -231,6 +252,94 @@ describe('a load that fails (FE-26)', () => {
 		await waitFor(() => expect(alertText()).toContain('relationships could not be loaded'));
 		expect(storedRelationshipIds()).toEqual(['ws/r1']);
 		expect(storedIds()).toEqual(['ws/a', 'ws/b']);
+	});
+
+	it('drops another workspace’s graph found without a reset, also when the load fails', async () => {
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a'), backendAsset('ws/b')]);
+		backend.getAllRelationships.mockResolvedValue([relationship('ws/r1', 'ws/a', 'ws/b')]);
+		await openCanvas();
+		await waitFor(() => expect(storedRelationshipIds()).toEqual(['ws/r1']));
+
+		// Another tab switched to ws2; this tab learns it from a workspace lookup (no reset)
+		backend.getAllNodes.mockRejectedValue(new Error('Bad Gateway'));
+		selectedWorkspace.set('ws2');
+
+		await waitFor(() => expect(alertText()).toContain('could not be loaded'));
+		expect(storedIds()).toEqual([]);
+		expect(storedRelationshipIds()).toEqual([]);
+		expect(get(backendNodesData)).toEqual([]);
+		expect(alertText()).not.toContain('last load that succeeded');
+	});
+
+	it('drops another workspace’s relationships when only the new ones fail', async () => {
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a'), backendAsset('ws/b')]);
+		backend.getAllRelationships.mockResolvedValue([relationship('ws/r1', 'ws/a', 'ws/b')]);
+		await openCanvas();
+		await waitFor(() => expect(storedRelationshipIds()).toEqual(['ws/r1']));
+
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws2/c')]);
+		backend.getAllRelationships.mockRejectedValue(new Error('Bad Gateway'));
+		selectedWorkspace.set('ws2');
+
+		await waitFor(() => expect(alertText()).toContain('relationships could not be loaded'));
+		expect(storedIds()).toEqual(['ws2/c']);
+		expect(storedRelationshipIds()).toEqual([]);
+	});
+
+	it('keeps the graph shown while referenced properties load, and says when one failed', async () => {
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a')]);
+		await openCanvas();
+		await waitFor(() => expect(storedIds()).toEqual(['ws/a']));
+
+		// The asset now refers to a property that is not in the node list
+		const property = deferred<BackendNode>();
+		backend.getNode.mockReturnValue(property.promise);
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a', ['ws/p']), backendAsset('ws/b')]);
+		refresh();
+		await waitFor(() => expect(backend.getNode).toHaveBeenCalled());
+		// Still the graph loaded before while the property loads
+		expect(storedIds()).toEqual(['ws/a']);
+
+		property.reject(new Error('Bad Gateway'));
+
+		await waitFor(() => expect(alertText()).toContain('Some properties could not be loaded'));
+		expect(storedIds()).toEqual(['ws/a', 'ws/b']);
+		// Not marked loaded: the next visit or Retry loads it again
+		expect(get(canvasDataLoadedForWorkspace)).toBe('');
+
+		backend.getNode.mockResolvedValue(backendProperty('ws/p'));
+		await fireEvent.click(container.querySelector('[role="alert"] button')!);
+
+		await waitFor(() => expect(storedIds()).toEqual(['ws/a', 'ws/b', 'ws/p']));
+		await waitFor(() => expect(alertText()).toBe(null));
+	});
+
+	it('does not offer to create a first node while the first load runs', async () => {
+		const nodes = deferred<BackendNode[]>();
+		backend.getAllNodes.mockReturnValue(nodes.promise);
+		await openCanvas();
+		await sleep(20);
+
+		expect(showsEmptyState()).toBe(false);
+
+		nodes.resolve([]);
+		await waitFor(() => expect(showsEmptyState()).toBe(true));
+	});
+
+	it('says the active workspace is unknown instead of showing an empty canvas, and looks again on Retry', async () => {
+		// The lookup of the active workspace failed: none is selected and nothing loads
+		await openCanvas('');
+
+		await waitFor(() => expect(alertText()).toContain('active workspace could not be found'));
+		expect(showsEmptyState()).toBe(false);
+
+		workspaceApi.getWorkspace.mockResolvedValue({ name: 'ws', uri: 'http://sindit#ws' });
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a')]);
+		await fireEvent.click(container.querySelector('[role="alert"] button')!);
+
+		await waitFor(() => expect(storedIds()).toEqual(['ws/a']));
+		expect(get(selectedWorkspace)).toBe('ws');
+		expect(alertText()).toBe(null);
 	});
 
 	it('still shows the empty canvas when the workspace has no nodes', async () => {
