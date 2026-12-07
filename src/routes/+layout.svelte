@@ -134,10 +134,17 @@
 		authState.signOut();
 	}
 
-	// Clears the previous session's data, so whoever signs in next starts empty
+	// Clears the previous session's data, so whoever signs in next starts empty; that
+	// includes the sign-in form, which must not offer the previous account's credentials
 	function endSession() {
 		session.reset('sign-out');
 		hasLoadedWorkspace = false;
+		signInEmail = '';
+		signInPassword = '';
+		signInError = '';
+		signInLoading = false;
+		showSignInModal = false;
+		showLogoutModal = false;
 	}
 
 	onMount(async () => {
@@ -183,6 +190,8 @@
 		authState.signIn(signInEmail, signInPassword).then(() => {
 			signInLoading = false;
 			if ($isAuthenticated) {
+				// The password is not kept once it has been used
+				signInPassword = '';
 				showSignInModal = false;
 				goto('/workspaces');
 			} else {

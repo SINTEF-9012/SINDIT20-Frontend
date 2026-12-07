@@ -2,6 +2,7 @@ import { writable, get } from 'svelte/store';
 import { setContext, getContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
+import { startLogin } from '$lib/session-state';
 
 // Profile data only. The access token stays in the proxy's HTTP-only cookie and
 // is never kept in the page (FE-07).
@@ -87,6 +88,8 @@ export class AuthState {
 			if (data?.success !== true) throw new Error('Sign-in failed');
 			// A new session exists from here on (a failed attempt changes nothing)
 			this.sessionChanges++;
+			// A 401 to a request of an earlier sign-in no longer signs this one out
+			startLogin();
 			// The proxy keeps the token in an HTTP-only cookie; the page stores only the profile.
 			const user: AuthUser = { username };
 			// Fetch full user profile; ignore failures (fields are optional)

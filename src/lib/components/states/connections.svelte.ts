@@ -3,7 +3,8 @@ import { writable, get } from 'svelte/store';
 import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { nodeClasses } from '$lib/stores';
-import { currentScope, isCurrentScope } from '$lib/session-state';
+import { currentScope, isCurrentScope, throwIfStale } from '$lib/session-state';
+import { isStaleResponse } from '$lib/errors';
 import {
 	getAllNodesByClass as getAllNodesByClassQuery,
 	createConnectionNode as createConnectionNodeQuery
@@ -184,6 +185,7 @@ export class Connections {
 			false,
 			id ?? null
 		);
+		const scope = currentScope();
 		try {
 			await createConnectionNodeQuery(
 				newNode.id,
@@ -197,8 +199,11 @@ export class Connections {
 				tokenPath,
 				configuration
 			);
+			throwIfStale(scope, 'connection create');
 			this.addConnection(newNode);
 		} catch (error: any) {
+			// Signed out or switched meanwhile: the caller shows and sends nothing more (FE-05)
+			if (isStaleResponse(error)) throw error;
 			this.deleteConnection(newNode.id);
 			if (error instanceof Error && error.message === 'NOT_AUTHENTICATED') {
 				this.toastState.add(

@@ -22,6 +22,7 @@ import {
 	type SessionStates
 } from '$lib/session-state';
 import type { DataspaceManagement, Relationship } from '$lib/types';
+import { StaleResponseError } from '$lib/errors';
 
 // Sign-out and workspace switch end the session scope (FE-04): every user- and
 // workspace-scoped state is cleared, and answers to requests started before are dropped
@@ -31,12 +32,16 @@ const backend = vi.hoisted(() => ({
 	getNode: vi.fn(),
 	getAllNodesByClass: vi.fn(),
 	getWorkspace: vi.fn(),
-	getAllDataspaces: vi.fn()
+	getAllDataspaces: vi.fn(),
+	createDataspaceManagement: vi.fn(),
+	deleteDataspaceManagement: vi.fn(),
+	createConnectionNode: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/kg', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$apis/sindit-backend/kg')>()),
 	getNode: backend.getNode,
-	getAllNodesByClass: backend.getAllNodesByClass
+	getAllNodesByClass: backend.getAllNodesByClass,
+	createConnectionNode: backend.createConnectionNode
 }));
 vi.mock('$apis/sindit-backend/workspace', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$apis/sindit-backend/workspace')>()),
@@ -44,7 +49,9 @@ vi.mock('$apis/sindit-backend/workspace', async (importOriginal) => ({
 }));
 vi.mock('$apis/sindit-backend/dataspace', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$apis/sindit-backend/dataspace')>()),
-	getAllDataspaces: backend.getAllDataspaces
+	getAllDataspaces: backend.getAllDataspaces,
+	createDataspaceManagement: backend.createDataspaceManagement,
+	deleteDataspaceManagement: backend.deleteDataspaceManagement
 }));
 
 import SessionHarness from './harness/SessionHarness.svelte';
@@ -288,5 +295,54 @@ describe('answers from an earlier session scope (FE-05)', () => {
 		await flush();
 
 		expect(get(states.dataspacesState.dataspaces)).toEqual([]);
+	});
+});
+
+describe('writes answered in a later session scope (FE-05)', () => {
+	it('does not add a dataspace whose create answers after a sign-out', async () => {
+		const answer = deferred<unknown>();
+		backend.createDataspaceManagement.mockReturnValue(answer.promise);
+		const creating = states.dataspacesState.create({ uri: 'ds-a', label: 'A' });
+
+		states.session.reset('sign-out');
+		answer.resolve({ uri: 'ds-a', label: 'A' });
+
+		await expect(creating).rejects.toBeInstanceOf(StaleResponseError);
+		expect(get(states.dataspacesState.dataspaces)).toEqual([]);
+	});
+
+	it('leaves the new workspace\u2019s dataspace with the same id after a late delete', async () => {
+		const answer = deferred<void>();
+		backend.deleteDataspaceManagement.mockReturnValue(answer.promise);
+		states.dataspacesState.addDataspace(dataspace);
+		const deleting = states.dataspacesState.delete('ds-a');
+
+		states.session.reset('workspace');
+		const sameId = { ...dataspace, label: 'B' };
+		states.dataspacesState.addDataspace(sameId);
+		answer.resolve();
+
+		await expect(deleting).rejects.toBeInstanceOf(StaleResponseError);
+		expect(get(states.dataspacesState.dataspaces)).toEqual([sameId]);
+	});
+
+	it('neither adds nor reports a connection whose create answers after a switch', async () => {
+		const answer = deferred<unknown>();
+		backend.createConnectionNode.mockReturnValue(answer.promise);
+		const creating = states.connectionsState.createConnectionNode(
+			'Broker',
+			'',
+			'broker.example',
+			1883,
+			'MQTT',
+			'ws-a/broker'
+		);
+
+		states.session.reset('workspace');
+		answer.resolve({});
+
+		await expect(creating).rejects.toBeInstanceOf(StaleResponseError);
+		expect(get(states.connectionsState.connections)).toEqual([]);
+		expect(get(states.toastState.toasts)).toEqual([]);
 	});
 });

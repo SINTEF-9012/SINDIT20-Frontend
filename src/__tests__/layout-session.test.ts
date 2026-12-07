@@ -27,6 +27,8 @@ let container: HTMLElement;
 // The workspace the proxy reports as active
 let activeWorkspace = 'ws-a';
 let fetchMock: ReturnType<typeof vi.fn>;
+// The answer to `kg/slow`, settled by the test
+let slowAnswer: Promise<Response> | null = null;
 
 function jsonResponse(body: unknown, status = 200) {
 	return new Response(JSON.stringify(body), {
@@ -45,6 +47,18 @@ function proxy(url: string): Response {
 	if (url.includes('endpoint=logout')) return jsonResponse({ success: true });
 	if (url.includes('endpoint=kg/unavailable')) return jsonResponse({ error: 'Bad Gateway' }, 502);
 	return jsonResponse({});
+}
+
+/** Signs in through the layout's form. */
+async function signInAs(username: string, password: string) {
+	await fireEvent.click(button('Sign in')!);
+	const doc = container.ownerDocument;
+	const user = doc.querySelector<HTMLInputElement>('#sign-in-username')!;
+	const pass = doc.querySelector<HTMLInputElement>('#sign-in-password')!;
+	await fireEvent.input(user, { target: { value: username } });
+	await fireEvent.input(pass, { target: { value: password } });
+	await fireEvent.submit(user.form!);
+	await waitFor(() => expect(button('Account')).not.toBeNull());
 }
 
 const calls = (endpoint: string) =>
@@ -105,7 +119,10 @@ beforeEach(() => {
 	activeWorkspace = 'ws-a';
 	selectedWorkspace.set('');
 	isWorkspaceSelected.set(false);
-	fetchMock = vi.fn(async (url: string | URL) => proxy(String(url)));
+	slowAnswer = null;
+	fetchMock = vi.fn(async (url: string | URL) =>
+		String(url).includes('endpoint=kg/slow') && slowAnswer ? slowAnswer : proxy(String(url))
+	);
 	vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -140,15 +157,48 @@ describe('forced sign-out (FE-04)', () => {
 
 		// Another user signs in in the same tab; their active workspace is B
 		activeWorkspace = 'ws-b';
-		await fireEvent.click(button('Sign in')!);
-		const username = container.ownerDocument.querySelector<HTMLInputElement>('#sign-in-username')!;
-		const password = container.ownerDocument.querySelector<HTMLInputElement>('#sign-in-password')!;
-		await fireEvent.input(username, { target: { value: 'user-b' } });
-		await fireEvent.input(password, { target: { value: 'not-a-real-password' } });
-		await fireEvent.submit(username.form!);
+		await signInAs('user-b', 'not-a-real-password');
 
 		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
 		expect(get(states.nodesState.visualizableNodes)).toEqual([]);
+	});
+
+	it('offers the next user an empty sign-in form', async () => {
+		await openSignedIn();
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		await signInAs('user-b', 'not-a-real-password');
+
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		await fireEvent.click(button('Sign in')!);
+
+		const doc = container.ownerDocument;
+		expect(doc.querySelector<HTMLInputElement>('#sign-in-username')!.value).toBe('');
+		expect(doc.querySelector<HTMLInputElement>('#sign-in-password')!.value).toBe('');
+	});
+
+	it('does not sign the next user out for a 401 to the previous sign-in', async () => {
+		await openSignedIn();
+		let answer!: (r: Response) => void;
+		slowAnswer = new Promise<Response>((r) => (answer = r));
+		const request = authenticatedFetch('/api/proxy?endpoint=kg/slow').catch((e) => e);
+
+		// User A is signed out and user B signs in before A's request is answered
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		activeWorkspace = 'ws-b';
+		await signInAs('user-b', 'not-a-real-password');
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		fillSession();
+		answer(new Response(null, { status: 401 }));
+		await request;
+		await new Promise((r) => setTimeout(r, 10));
+
+		expect(button('Account')).not.toBeNull();
+		expect(get(selectedWorkspace)).toBe('ws-b');
+		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
+		expect(calls('logout')).toHaveLength(1);
 	});
 
 	it('keeps the session when the backend is only unreachable (502)', async () => {

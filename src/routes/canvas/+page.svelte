@@ -15,11 +15,11 @@ import { getDrawerStore } from '@skeletonlabs/skeleton';
 	import { get } from 'svelte/store';
 	import { JSONEditor } from 'svelte-jsoneditor'
 	import { modeCurrent } from '@skeletonlabs/skeleton';
-import { backendNodesData, selectedWorkspace, canvasDataLoadedForWorkspace, kgRefreshTrigger } from '$lib/stores'
+import { backendNodesData, selectedWorkspace, canvasDataLoadedForWorkspace, kgRefreshTrigger, kgRefreshLoaded } from '$lib/stores'
 import { getNodeIdFromBackendUri, addNodesToStates } from '$lib/utils';
 import { isVisualizablePropertyType } from '$lib/utils/validators';
 import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
-import { currentScope, isCurrentScope } from '$lib/session-state';
+import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
 	import {
@@ -95,7 +95,9 @@ import { currentScope, isCurrentScope } from '$lib/session-state';
 	});
 	$: redrawScheduler.update(
 		graphSnapshot($visualizableNodes, drawableLinks(allLinks, $visualizableNodes)),
-		isLoadingGraph
+		// Kept only within one session scope: after a sign-out or switch the old drawing goes
+		// at once, so nothing of the previous workspace stays clickable while the next loads
+		isLoadingGraph && loadingScope === $sessionScope
 	);
 
 	let isCreateNodeMode: boolean;
@@ -147,8 +149,11 @@ import { currentScope, isCurrentScope } from '$lib/session-state';
 	// Declared before the subscriptions below, which may request a load.
 	let canvasDestroyed = false;
 	let isLoadingGraph = false; // a load or refresh is filling the stores
-	let loadQueued = false; // a load is due if the workspace shown isn't loaded yet
-	let refreshQueued = false; // a reload of the stored graph is due
+	let loadingScope = -1; // the session scope the running load started in
+	// Requests waiting for the running load, each noted with the session scope and workspace
+	// it was made in (null: none); one made in an earlier scope or workspace is dropped
+	let loadQueued: string | null = null; // a load, due if the workspace isn't loaded yet
+	let refreshQueued: string | null = null; // a reload of the stored graph
 	let loadRun = 0; // the loop that owns the queue
 	let loadRunKey = ''; // the session scope and workspace its current run started in
 
@@ -446,8 +451,8 @@ import { currentScope, isCurrentScope } from '$lib/session-state';
 
 	function requestLoad(kind: 'load' | 'refresh') {
 		if (canvasDestroyed) return;
-		if (kind === 'refresh') refreshQueued = true;
-		else loadQueued = true;
+		if (kind === 'refresh') refreshQueued = loadKey();
+		else loadQueued = loadKey();
 		// A run started in an earlier session scope or workspace writes nothing more: the new
 		// request doesn't wait for its answers
 		if (!isLoadingGraph || loadRunKey !== loadKey()) void runLoads();
@@ -459,13 +464,18 @@ import { currentScope, isCurrentScope } from '$lib/session-state';
 		let first = true;
 		try {
 			while (run === loadRun && !canvasDestroyed && (refreshQueued || loadQueued)) {
-				const refresh = refreshQueued;
-				// A load queued behind another run is due only if that one didn't load the
-				// workspace shown now
+				const key = loadKey();
+				const refresh = refreshQueued === key;
+				const load = loadQueued === key;
+				refreshQueued = null;
+				loadQueued = null;
+				// Nothing to load without a workspace; a load queued behind another run is due
+				// only if that one didn't load the workspace shown now
 				const due =
-					refresh || first || get(canvasDataLoadedForWorkspace) !== get(selectedWorkspace);
-				refreshQueued = false;
-				loadQueued = false;
+					!!get(selectedWorkspace) &&
+					(refresh ||
+						(load &&
+							(first || get(canvasDataLoadedForWorkspace) !== get(selectedWorkspace))));
 				first = false;
 				if (due) await loadGraph(run, refresh);
 			}
@@ -481,7 +491,10 @@ import { currentScope, isCurrentScope } from '$lib/session-state';
 	async function loadGraph(run: number, refresh: boolean) {
 		loadRunKey = loadKey();
 		const scope = currentScope();
+		loadingScope = scope;
 		const workspace = get(selectedWorkspace);
+		// The refresh requests the loaded graph will include
+		const revision = get(kgRefreshTrigger);
 		// The answers belong to this page, this run, the session scope and the workspace
 		const current = () =>
 			!canvasDestroyed &&
@@ -494,6 +507,9 @@ import { currentScope, isCurrentScope } from '$lib/session-state';
 			propertiesState.deleteAllProperties();
 			connectionsState.deleteAllConnections();
 			linksState.setRelationships([]);
+			// Not loaded until this run completes: if the page closes meanwhile, the next visit
+			// loads the workspace again instead of showing it half filled
+			canvasDataLoadedForWorkspace.set('');
 
 			const nodes = await getNodesBackendQuery();
 			if (!current()) return;
@@ -529,6 +545,7 @@ import { currentScope, isCurrentScope } from '$lib/session-state';
 			// Mark that data has been loaded for this workspace, so the reactive loader
 			// doesn't load it again
 			canvasDataLoadedForWorkspace.set(workspace);
+			kgRefreshLoaded.set(revision);
 
 			// A fixed layout is applied again by the redraw when the set of nodes changed
 			// (redrawForDataChange); otherwise the nodes stay where they are
@@ -716,6 +733,10 @@ import { currentScope, isCurrentScope } from '$lib/session-state';
 		const hasNodes = $visualizableNodes.length > 0;
 		if ($selectedWorkspace && (!hasNodes || $canvasDataLoadedForWorkspace !== $selectedWorkspace)) {
 			loadCanvasData();
+		} else if ($selectedWorkspace && get(kgRefreshLoaded) !== get(kgRefreshTrigger)) {
+			// A change made while no canvas was open (e.g. a save that finished after the page
+			// closed) asked for a refresh nobody ran
+			refreshData();
 		}
 
 		// Initialize D3 force simulation - runs on every mount

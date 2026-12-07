@@ -41,6 +41,9 @@ export const backendNodesData = writable<unknown[]>([]);
 export const canvasDataLoadedForWorkspace = writable<string>('');
 // Increment to trigger a full KG reload (used by RightPanel after create/update/delete)
 export const kgRefreshTrigger = writable<number>(0);
+// The kgRefreshTrigger value the stored graph was loaded after: a request made while no canvas
+// was open is still due when the canvas opens again
+export const kgRefreshLoaded = writable<number>(0);
 // links
 export const selectedLinkId = writable('');
 export const createLinkMode = writable(false);

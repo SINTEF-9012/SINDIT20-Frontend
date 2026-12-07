@@ -2,7 +2,8 @@ import type { DataspaceManagement } from '$lib/types';
 import { writable, get } from 'svelte/store';
 import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
-import { currentScope, isCurrentScope } from '$lib/session-state';
+import { currentScope, isCurrentScope, throwIfStale } from '$lib/session-state';
+import { isStaleResponse } from '$lib/errors';
 import {
 	getAllDataspaces as getAllDataspacesQuery,
 	createDataspaceManagement as createDataspaceManagementQuery,
@@ -74,13 +75,17 @@ export class DataspacesState {
 				this.addDataspace(dataspace);
 			});
 		} catch (err) {
-			console.error('Failed to load dataspaces from backend:', err);
+			if (!isStaleResponse(err)) console.error('Failed to load dataspaces from backend:', err);
 			throw err;
 		}
 	}
 
+	// The mutations below change the list only in the session scope they started in; an
+	// answer from an earlier one rejects with StaleResponseError (FE-05)
 	async testConnection(id: string) {
+		const scope = currentScope();
 		const updated = await testDataspaceConnectionQuery(id);
+		throwIfStale(scope, 'dataspace test');
 		const dataspace: DataspaceManagement = {
 			...this.getDataspace(id)!,
 			isActive: (updated as any).healthy ?? (updated as any).isActive ?? false
@@ -94,12 +99,16 @@ export class DataspacesState {
 	}
 
 	async delete(id: string) {
+		const scope = currentScope();
 		await deleteDataspaceManagementQuery(id);
+		throwIfStale(scope, 'dataspace delete');
 		this.deleteDataspace(id);
 	}
 
 	async unpublishAsset(dataspaceId: string, assetUri: string) {
+		const scope = currentScope();
 		await unpublishFromDataspaceQuery(dataspaceId, [assetUri]);
+		throwIfStale(scope, 'dataspace unpublish');
 		const current = this.getDataspace(dataspaceId);
 		if (current) {
 			const updated: DataspaceManagement = {
@@ -113,7 +122,9 @@ export class DataspacesState {
 	}
 
 	async publishAssets(dataspaceId: string, nodeUris: string[]) {
+		const scope = currentScope();
 		await publishToDataspaceQuery(dataspaceId, nodeUris);
+		throwIfStale(scope, 'dataspace publish');
 		const current = this.getDataspace(dataspaceId);
 		if (current) {
 			const existingUris = new Set(
@@ -129,7 +140,9 @@ export class DataspacesState {
 	}
 
 	async create(node: Partial<DataspaceManagement> & { uri?: string }): Promise<DataspaceManagement> {
+		const scope = currentScope();
 		const created = await createDataspaceManagementQuery(node);
+		throwIfStale(scope, 'dataspace create');
 		const dataspace: DataspaceManagement = {
 			id: (created as any).uri ?? node.uri ?? (created as any).id ?? crypto.randomUUID(),
 			nodeType: 'DataspaceManagement',

@@ -4,7 +4,12 @@ import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import type { StoredNode } from '$lib/utils/canvas-redraw';
 import type { AbstractAsset, Relationship } from '$lib/types';
-import { kgRefreshTrigger, selectedWorkspace } from '$lib/stores';
+import {
+	canvasDataLoadedForWorkspace,
+	kgRefreshLoaded,
+	kgRefreshTrigger,
+	selectedWorkspace
+} from '$lib/stores';
 
 // Page-level check of FE-02: the canvas page's D3 graph follows the node and link stores.
 // Child components the graph doesn't need are replaced; the backend is mocked.
@@ -147,7 +152,9 @@ beforeEach(() => {
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 	localStorage.clear();
 	selectedWorkspace.set('');
+	canvasDataLoadedForWorkspace.set('');
 	kgRefreshTrigger.set(0);
+	kgRefreshLoaded.set(0);
 	backend.getAllNodes.mockReset();
 	backend.getAllRelationships.mockReset();
 });
@@ -159,6 +166,9 @@ afterEach(() => {
 
 /** Mounts the page; `cached` nodes are in the store before it mounts (as after a visit). */
 async function mountCanvas(...cached: string[]) {
+	// No workspace when the page opens, so it loads nothing itself
+	selectedWorkspace.set('');
+	canvasDataLoadedForWorkspace.set('');
 	({ container } = render(CanvasPageHarness, {
 		props: {
 			onStates: (s: States) => {
@@ -167,6 +177,11 @@ async function mountCanvas(...cached: string[]) {
 			}
 		}
 	}));
+	await tick();
+	// A workspace whose graph the canvas holds (the tests fill the stores themselves), so a
+	// refresh has a workspace to load (F3.1: none is loaded without one)
+	canvasDataLoadedForWorkspace.set('ws');
+	selectedWorkspace.set('ws');
 	await tick();
 }
 

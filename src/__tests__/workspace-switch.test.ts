@@ -8,7 +8,9 @@ import {
 	rightPanelState,
 	selectedWorkspace
 } from '$lib/stores';
-import type { SessionState, SessionStates } from '$lib/session-state';
+import type { ModalStore } from '@skeletonlabs/skeleton';
+import { AuthError } from '$lib/errors';
+import { workspaceSwitching, type SessionState, type SessionStates } from '$lib/session-state';
 import type { AbstractAsset, DataspaceManagement } from '$lib/types';
 
 // Switching the workspace on the workspaces page (FE-04, FE-05): the previous workspace's
@@ -18,14 +20,19 @@ import type { AbstractAsset, DataspaceManagement } from '$lib/types';
 const api = vi.hoisted(() => ({
 	listWorkspaces: vi.fn(),
 	getWorkspace: vi.fn(),
-	switchWorkspace: vi.fn()
+	switchWorkspace: vi.fn(),
+	getAllDataspaces: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/workspace', () => api);
+vi.mock('$apis/sindit-backend/dataspace', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/dataspace')>()),
+	getAllDataspaces: api.getAllDataspaces
+}));
 
 import SessionHarness from './harness/SessionHarness.svelte';
 import WorkspacesPage from '../routes/workspaces/+page.svelte';
 
-type States = SessionStates & { session: SessionState };
+type States = SessionStates & { session: SessionState; modalStore: ModalStore };
 let states!: States;
 let container: HTMLElement;
 
@@ -143,5 +150,93 @@ describe('a switch answered after a sign-out (FE-05)', () => {
 		expect(get(selectedWorkspace)).toBe('');
 		expect(get(isWorkspaceSelected)).toBe(false);
 		expect(toastTitles()).toEqual([]);
+	});
+});
+
+describe('one switch at a time, from the moment it is sent (FE-05)', () => {
+	it('drops an answer to an earlier request that arrives before the switch answers', async () => {
+		await openWorkspaces();
+		const list = deferred<unknown[]>();
+		api.getAllDataspaces.mockReturnValueOnce(list.promise);
+		const loading = states.dataspacesState.updateDataspacesFromBackend();
+		const answer = deferred<unknown>();
+		api.switchWorkspace.mockReturnValueOnce(answer.promise);
+
+		await fireEvent.click(switchButton('ws-b'));
+		// The backend has switched already and answers the earlier request from workspace B
+		list.resolve([{ uri: 'ds-b', label: 'B' }]);
+		await loading;
+
+		expect(get(states.dataspacesState.dataspaces).map((d) => d.id)).toEqual(['ds-a']);
+		answer.resolve({});
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+	});
+
+	it('keeps the lock when the page is left and opened again', async () => {
+		await openWorkspaces();
+		const answer = deferred<unknown>();
+		api.switchWorkspace.mockReturnValueOnce(answer.promise);
+		await fireEvent.click(switchButton('ws-b'));
+		cleanup();
+
+		await openWorkspaces();
+		expect(get(workspaceSwitching)).toBe(true);
+		await fireEvent.click(switchButton('ws-c'));
+		answer.resolve({});
+
+		await waitFor(() => expect(get(workspaceSwitching)).toBe(false));
+		expect(api.switchWorkspace).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('opening the page and creating a workspace (FE-04, FE-05)', () => {
+	it('asks nothing more after the list got a 401', async () => {
+		api.listWorkspaces.mockImplementation(async () => {
+			// The 401 signs the user out before the list call returns
+			states.session.reset('sign-out');
+			throw new AuthError('Authentication required. Please sign in.');
+		});
+
+		({ container } = render(SessionHarness, {
+			props: { page: WorkspacesPage, onStates: (s: States) => (states = s) }
+		}));
+		await new Promise((r) => setTimeout(r, 10));
+
+		expect(api.getWorkspace).not.toHaveBeenCalled();
+	});
+
+	async function createWorkspace(name: string) {
+		await openWorkspaces();
+		const create = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Create Workspace')
+		)!;
+		await fireEvent.click(create);
+		get(states.modalStore)[0].response!({ name });
+	}
+
+	it('selects no workspace until the backend names the new one', async () => {
+		const active = deferred<{ name: string; uri: string }>();
+		api.getWorkspace.mockReturnValueOnce(Promise.resolve(workspaces[0]));
+		api.getWorkspace.mockReturnValueOnce(active.promise);
+
+		await createWorkspace('ws-new');
+		await waitFor(() => expect(api.getWorkspace).toHaveBeenCalledTimes(2));
+
+		expect(get(selectedWorkspace)).toBe('');
+		expect(get(states.nodesState.visualizableNodes)).toEqual([]);
+		active.resolve({ name: 'ws-new', uri: 'http://sindit#ws-new' });
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-new'));
+		await waitFor(() => expect(toastTitles()).toContain('Workspace Created'));
+	});
+
+	it('reports a created workspace it could not confirm as active', async () => {
+		api.getWorkspace.mockReturnValueOnce(Promise.resolve(workspaces[0]));
+		api.getWorkspace.mockReturnValueOnce(Promise.reject(new Error('Bad Gateway')));
+
+		await createWorkspace('ws-new');
+
+		await waitFor(() => expect(toastTitles()).toContain('Error'));
+		expect(toastTitles()).not.toContain('Workspace Created');
+		expect(get(selectedWorkspace)).toBe('');
 	});
 });

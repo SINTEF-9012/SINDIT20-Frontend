@@ -3,7 +3,12 @@ import { render, waitFor, cleanup } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import type { AbstractAsset, Relationship } from '$lib/types';
-import { canvasDataLoadedForWorkspace, kgRefreshTrigger, selectedWorkspace } from '$lib/stores';
+import {
+	canvasDataLoadedForWorkspace,
+	kgRefreshLoaded,
+	kgRefreshTrigger,
+	selectedWorkspace
+} from '$lib/stores';
 import { resetSessionState, type SessionStates } from '$lib/session-state';
 
 // Loading the canvas: answers that belong to an earlier session, workspace or a destroyed
@@ -97,6 +102,7 @@ beforeEach(() => {
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 	localStorage.clear();
 	kgRefreshTrigger.set(0);
+	kgRefreshLoaded.set(0);
 	canvasDataLoadedForWorkspace.set('');
 	selectedWorkspace.set('');
 	backend.getAllNodes.mockReset();
@@ -108,11 +114,19 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-/** Opens the canvas for workspace `workspace` (none: no load starts). */
-async function openCanvas(workspace = 'ws-a') {
+/**
+ * Opens the canvas for workspace `workspace` (none: no load starts); `cached` nodes are in
+ * the store before it opens (as kept from an earlier visit).
+ */
+async function openCanvas(workspace = 'ws-a', cached: string[] = []) {
 	selectedWorkspace.set(workspace);
 	const rendered = render(CanvasPageHarness, {
-		props: { onStates: (s: SessionStates) => (states = s) }
+		props: {
+			onStates: (s: SessionStates) => {
+				states = s;
+				for (const id of cached) s.nodesState.addVisualizableNode(asset(id));
+			}
+		}
 	});
 	container = rendered.container;
 	await tick();
@@ -270,5 +284,89 @@ describe('answers that belong to something gone (FE-05)', () => {
 		// Not marked as loaded: the next visit loads the workspace
 		expect(get(canvasDataLoadedForWorkspace)).toBe('');
 		expect(backend.getAllRelationships).not.toHaveBeenCalled();
+	});
+});
+
+describe('scope changes, closed pages and queued requests', () => {
+	it('removes the old drawing at once when the scope ends during a refresh', async () => {
+		backend.getAllNodes.mockResolvedValue([asset('a1')]);
+		await openCanvas('ws-a');
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['a1']));
+
+		backend.getAllNodes.mockReturnValueOnce(new Promise(() => {}));
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		// Within the scope the drawing stays while the refresh loads
+		expect(drawnNodeIds()).toEqual(['a1']);
+
+		resetSessionState(states, 'workspace');
+
+		await waitFor(() => expect(drawnNodeIds()).toEqual([]));
+	});
+
+	it('loads again when the page closed during a refresh', async () => {
+		backend.getAllNodes.mockResolvedValue([asset('a')]);
+		backend.getAllRelationships.mockResolvedValue([relationship('r1', 'a', 'a')]);
+		const first = await openCanvas('ws-a');
+		await waitFor(() => expect(storedRelationshipIds()).toEqual(['r1']));
+
+		// The page closes after the refresh refilled the nodes, before the relationships
+		backend.getAllRelationships.mockReturnValueOnce(new Promise(() => {}));
+		kgRefreshTrigger.update((n) => n + 1);
+		await waitFor(() => expect(backend.getAllRelationships).toHaveBeenCalledTimes(2));
+		first.unmount();
+		expect(get(canvasDataLoadedForWorkspace)).toBe('');
+
+		// The next visit finds the nodes in the store, but loads again
+		await openCanvas('ws-a', ['a']);
+
+		await waitFor(() => expect(storedRelationshipIds()).toEqual(['r1']));
+		expect(backend.getAllNodes).toHaveBeenCalledTimes(3);
+	});
+
+	it('refreshes on opening after a change asked for it while no canvas was open', async () => {
+		backend.getAllNodes.mockResolvedValue([asset('a'), asset('b')]);
+		const first = await openCanvas('ws-a');
+		await waitFor(() => expect(get(canvasDataLoadedForWorkspace)).toBe('ws-a'));
+		first.unmount();
+
+		// A delete saved after the page closed removes b and asks for a refresh
+		backend.getAllNodes.mockResolvedValue([asset('a')]);
+		kgRefreshTrigger.update((n) => n + 1);
+		await openCanvas('ws-a', ['a']);
+
+		await waitFor(() => expect(backend.getAllNodes).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(storedIds()).toEqual(['a']));
+	});
+
+	it('opens without reloading when no change is pending', async () => {
+		backend.getAllNodes.mockResolvedValue([asset('a')]);
+		const first = await openCanvas('ws-a');
+		await waitFor(() => expect(get(canvasDataLoadedForWorkspace)).toBe('ws-a'));
+		first.unmount();
+
+		await openCanvas('ws-a', ['a']);
+		await sleep(20);
+
+		expect(backend.getAllNodes).toHaveBeenCalledTimes(1);
+	});
+
+	it('drops a refresh queued before a sign-out', async () => {
+		backend.getAllNodes.mockResolvedValue([asset('a')]);
+		await openCanvas('ws-a');
+		await waitFor(() => expect(get(canvasDataLoadedForWorkspace)).toBe('ws-a'));
+
+		const first = deferred<AbstractAsset[]>();
+		backend.getAllNodes.mockReturnValueOnce(first.promise);
+		kgRefreshTrigger.update((n) => n + 1);
+		await waitFor(() => expect(backend.getAllNodes).toHaveBeenCalledTimes(2));
+		kgRefreshTrigger.update((n) => n + 1);
+
+		resetSessionState(states, 'sign-out');
+		first.resolve([asset('a')]);
+		await sleep(20);
+
+		expect(backend.getAllNodes).toHaveBeenCalledTimes(2);
+		expect(storedIds()).toEqual([]);
 	});
 });

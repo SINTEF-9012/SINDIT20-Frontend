@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
+	import { isStaleResponse } from '$lib/errors';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
@@ -47,6 +48,8 @@
 				return uri.length > 0 && !existingAssetUris.has(uri);
 			});
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err)) return;
 			toastState.add('Error', `Failed to load nodes: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			loading = false;
@@ -79,6 +82,8 @@
 			toastState.add('Published', `${selected.size} node(s) published to dataspace.`, 'info');
 			modalStore.close();
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err)) return;
 			toastState.add('Error', `Failed to publish: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			publishing = false;

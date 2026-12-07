@@ -1,4 +1,6 @@
 import { getContext, setContext } from 'svelte';
+import { writable, type Readable } from 'svelte/store';
+import { StaleResponseError } from '$lib/errors';
 import type { Nodes } from '$lib/components/states/nodes-state.svelte';
 import type { Properties } from '$lib/components/states/properties.svelte';
 import type { Connections } from '$lib/components/states/connections.svelte';
@@ -19,10 +21,17 @@ import {
 } from '$lib/stores';
 
 // The data the page shows belongs to one signed-in session and one active workspace: its
-// scope. Every sign-out (also a forced one after a 401) and every workspace switch starts a
-// new scope (FE-04, FE-05). Code that writes an answer into the shared stores after an await
-// notes the scope before the request and drops the answer if the scope has changed since.
+// scope. Every sign-out (also a forced one after a 401), the start of a workspace switch and
+// its success start a new scope (FE-04, FE-05). Code that writes an answer into the shared
+// stores notes the scope before the request and drops the answer if the scope changed since;
+// `authenticatedFetch` does so for every API call (`StaleResponseError`).
 let scope = 0;
+const scopeStore = writable(0);
+
+function nextScope() {
+	scope++;
+	scopeStore.set(scope);
+}
 
 /** The current scope; note it before a request whose answer is written into the stores. */
 export function currentScope(): number {
@@ -32,6 +41,62 @@ export function currentScope(): number {
 /** Whether `noted` (from `currentScope()`) is still the current scope. */
 export function isCurrentScope(noted: number): boolean {
 	return noted === scope;
+}
+
+/**
+ * Throws `StaleResponseError` if the scope noted before a request has ended: for code that
+ * reads an answer after `authenticatedFetch` returned it (body, follow-up steps).
+ */
+export function throwIfStale(noted: number, what: string): void {
+	if (!isCurrentScope(noted)) throw new StaleResponseError(what);
+}
+
+/** The current scope as a store, for pages that reload when it changes. */
+export const sessionScope: Readable<number> = { subscribe: scopeStore.subscribe };
+
+// The sign-in a request belongs to: a 401 to a request of an earlier sign-in says nothing
+// about the current one, so it doesn't sign the current user out.
+let login = 0;
+
+/** The current sign-in; note it before a request. */
+export function currentLogin(): number {
+	return login;
+}
+
+/** Whether `noted` (from `currentLogin()`) is still the current sign-in. */
+export function isCurrentLogin(noted: number): boolean {
+	return noted === login;
+}
+
+/** Called when a sign-in succeeds: requests of earlier sign-ins no longer speak for it. */
+export function startLogin(): void {
+	login++;
+}
+
+// A workspace switch (or a create, which switches) is running: one at a time, for the whole
+// app, since the backend keeps one active workspace per user and the answers to two switches
+// could arrive in either order. Writes wait for it (the backend may switch before it answers).
+const switching = writable(false);
+let switchToken = 0;
+
+/** Whether a workspace switch is running. */
+export const workspaceSwitching: Readable<boolean> = { subscribe: switching.subscribe };
+
+/**
+ * Starts a workspace switch, before its request is sent: a new scope begins, so answers to
+ * requests sent before are dropped even if the backend switches before the switch answers.
+ * The data shown stays until the switch succeeds (then `reset('workspace')`).
+ * @returns the token for `endWorkspaceSwitch`
+ */
+export function beginWorkspaceSwitch(): number {
+	nextScope();
+	switching.set(true);
+	return ++switchToken;
+}
+
+/** Ends the switch started with `token` (unless a sign-out already ended it). */
+export function endWorkspaceSwitch(token: number): void {
+	if (token === switchToken) switching.set(false);
 }
 
 /** The layout-level states that hold data of the session and workspace. */
@@ -45,8 +110,9 @@ export interface SessionStates {
 }
 
 /**
- * Why the scope ends: `sign-out` also forgets the active workspace and the messages shown;
- * `workspace` keeps both (the switch sets the new workspace once the backend has switched).
+ * Why the scope ends: `sign-out` also forgets the sign-in, the active workspace, a running
+ * switch and the messages shown; `workspace` keeps the messages (the switch sets the new
+ * workspace).
  */
 export type ScopeEnd = 'sign-out' | 'workspace';
 
@@ -56,7 +122,7 @@ export type ScopeEnd = 'sign-out' | 'workspace';
  * right panel and pending create modes. Answers to requests started before are dropped.
  */
 export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
-	scope++;
+	nextScope();
 	states.nodesState.deleteAllNodes();
 	states.propertiesState.deleteAllProperties();
 	states.connectionsState.deleteAllConnections();
@@ -72,6 +138,9 @@ export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
 	createLinkMode.set(false);
 	rightPanelState.set({ type: null, mode: 'create' });
 	if (end === 'sign-out') {
+		login++;
+		switchToken++;
+		switching.set(false);
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
 		states.toastState.clear();
@@ -87,7 +156,7 @@ const KEY = Symbol('SessionState');
 
 /**
  * Called by the root layout with its states; `onReset` closes what only the layout holds
- * (drawers, modals).
+ * (drawers, modals, the sign-in form).
  */
 export function setSessionState(states: SessionStates, onReset: () => void = () => {}) {
 	const session: SessionState = {

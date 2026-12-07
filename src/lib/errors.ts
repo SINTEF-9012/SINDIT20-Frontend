@@ -74,3 +74,30 @@ export class NetworkError extends SinditError {
 		super(message, 'NETWORK_ERROR', details);
 	}
 }
+
+/**
+ * Thrown instead of an answer that arrived after the session scope it was requested in
+ * ended (sign-out, workspace switch): the caller writes, shows and sends nothing more.
+ */
+export class StaleResponseError extends SinditError {
+	constructor(url: string) {
+		super('The answer belongs to an earlier session or workspace', 'STALE_RESPONSE', { url });
+	}
+}
+
+/** Whether `error` is an answer dropped because its session scope ended. */
+export function isStaleResponse(error: unknown): error is StaleResponseError {
+	return error instanceof StaleResponseError;
+}
+
+/**
+ * Thrown instead of sending a write while a workspace switch runs: the backend may already be
+ * in the new workspace, so a write meant for the previous one could change the new one.
+ */
+export class WorkspaceSwitchRunningError extends SinditError {
+	constructor(url: string) {
+		super('A workspace switch is running: try again when it has finished', 'SWITCH_RUNNING', {
+			url
+		});
+	}
+}

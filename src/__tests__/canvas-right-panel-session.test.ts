@@ -4,7 +4,13 @@ import { tick } from 'svelte';
 import { get, writable } from 'svelte/store';
 import { kgRefreshTrigger, nodeClasses, rightPanelState } from '$lib/stores';
 import { addNodesToStates } from '$lib/utils';
-import { resetSessionState, type SessionStates } from '$lib/session-state';
+import {
+	beginWorkspaceSwitch,
+	endWorkspaceSwitch,
+	resetSessionState,
+	type SessionStates
+} from '$lib/session-state';
+import { AuthError } from '$lib/errors';
 import type { DataspacesState } from '$lib/components/states/dataspace-state.svelte';
 import type { Relationship } from '$lib/types';
 
@@ -74,6 +80,15 @@ function pending() {
 	let answer!: () => void;
 	const promise = new Promise<object>((resolve) => (answer = () => resolve({})));
 	return { promise, answer };
+}
+
+/** Opens the original relationship for editing and saves a new description. */
+async function editRelationship(description: string) {
+	rightPanelState.set({ type: 'relationship', mode: 'update', data: original });
+	await waitFor(() => expect(field('rp-rel-desc')).not.toBeNull());
+	field('rp-rel-desc').value = description;
+	await fireEvent.input(field('rp-rel-desc'));
+	await fireEvent.click(button('Save Changes'));
 }
 
 /** Ends the session scope as the layout (sign-out) or the workspaces page (switch) does. */
@@ -185,5 +200,34 @@ describe('right panel writes answered in a later session scope (FE-05)', () => {
 			nodeName: 'Pump in workspace B'
 		});
 		expect(toastTitles()).toEqual([]);
+	});
+
+	it('adds no warning when the delete of the original is refused by the 401 that signs out', async () => {
+		backend.deleteRelationship.mockImplementation(async () => {
+			// The 401 signs the user out before the delete call returns
+			endScope('sign-out');
+			throw new AuthError('Authentication required. Please sign in.');
+		});
+		await editRelationship('Drive shaft');
+
+		await waitFor(() => expect(backend.deleteRelationship).toHaveBeenCalledTimes(1));
+		await settle();
+
+		expect(toastTitles()).toEqual([]);
+		expect(get(states.linksState.relationships)).toEqual([]);
+		expect(get(kgRefreshTrigger)).toBe(0);
+	});
+
+	it('sends no write while a workspace switch runs', async () => {
+		const token = beginWorkspaceSwitch();
+		try {
+			await editRelationship('Drive shaft');
+			await settle();
+
+			expect(backend.createRelationship).not.toHaveBeenCalled();
+			expect(toastTitles()).toEqual(['Workspace Switch Running']);
+		} finally {
+			endWorkspaceSwitch(token);
+		}
 	});
 });

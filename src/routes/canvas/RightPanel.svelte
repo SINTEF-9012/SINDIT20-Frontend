@@ -7,7 +7,7 @@
 	import { getNodesState } from '$lib/components/states/nodes-state.svelte';
 	import { getLinksState } from '$lib/components/states/links-state.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
-	import { currentScope, isCurrentScope } from '$lib/session-state';
+	import { currentScope, isCurrentScope, workspaceSwitching } from '$lib/session-state';
 	import {
 		createRelationship,
 		deleteRelationship,
@@ -41,6 +41,18 @@
 	// ---- Shared ----
 	function closePanel() {
 		rightPanelState.set({ type: null, mode: 'create' });
+	}
+
+	// While a workspace switch runs the backend may already be in the new workspace: a write
+	// from this panel, opened for the previous one, waits until the switch has finished
+	function refuseWhileSwitching(): boolean {
+		if (!get(workspaceSwitching)) return false;
+		toastState.add(
+			'Workspace Switch Running',
+			'Wait until the workspace switch has finished, then try again.',
+			'error'
+		);
+		return true;
 	}
 
 	// ---- Node form ----
@@ -463,6 +475,7 @@
 
 	async function handleCreateNode() {
 		if (!isNodeFormValid) return;
+		if (refuseWhileSwitching()) return;
 		formSubmitting = true;
 		// Signed out or switched workspace while the writes run: what follows belongs to the
 		// earlier session or workspace, so nothing more is written, shown or stored (FE-05)
@@ -738,6 +751,7 @@
 
 	async function handleCreateRelationship() {
 		if (!isRelFormValid) return;
+		if (refuseWhileSwitching()) return;
 		relFormSubmitting = true;
 		const scope = currentScope();
 		try {
@@ -784,6 +798,7 @@
 
 	async function handleUpdateNode() {
 		if (!isNodeFormValid) return;
+		if (refuseWhileSwitching()) return;
 		formSubmitting = true;
 		const scope = currentScope();
 		try {
@@ -911,6 +926,7 @@
 
 	async function handleUpdateRelationship() {
 		if (!isRelFormValid) return;
+		if (refuseWhileSwitching()) return;
 		relFormSubmitting = true;
 		const scope = currentScope();
 		try {
@@ -952,8 +968,10 @@
 			let oldRemoved = true;
 			try {
 				await deleteRelationship(originalRel.id);
+				if (!isCurrentScope(scope)) return;
 				replacementIds.delete(originalRel.id);
 			} catch (err) {
+				if (!isCurrentScope(scope)) return;
 				oldRemoved = false;
 				// The delete may have happened with its answer lost: the refresh below shows what
 				// is stored; until then both are shown
@@ -989,6 +1007,7 @@
 	}
 
 	async function handleDeleteNode() {
+		if (refuseWhileSwitching()) return;
 		formSubmitting = true;
 		const scope = currentScope();
 		try {
@@ -1012,6 +1031,7 @@
 	}
 
 	async function handleDeleteRelationship() {
+		if (refuseWhileSwitching()) return;
 		relFormSubmitting = true;
 		const scope = currentScope();
 		try {

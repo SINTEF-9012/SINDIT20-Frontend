@@ -1,5 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { isStaleResponse } from '$lib/errors';
+	import { sessionScope, workspaceSwitching } from '$lib/session-state';
+	import { selectedWorkspace } from '$lib/stores';
+	import { get } from 'svelte/store';
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import type { DataspaceManagement } from '$lib/types';
 	import { getModalStore } from '@skeletonlabs/skeleton';
@@ -30,17 +34,34 @@
 		}
 	}
 
-	onMount(async () => {
+	// Load the dataspaces when the page opens, and again when the session scope or workspace
+	// changes while it is open (a switch that finishes meanwhile): the reset cleared the list
+	// and dropped the earlier answer (FE-04, FE-05)
+	let loadedFor: string | null = null;
+	onMount(loadDataspaces);
+	$: if (
+		loadedFor !== null &&
+		!$workspaceSwitching &&
+		$selectedWorkspace &&
+		`${$sessionScope}\n${$selectedWorkspace}` !== loadedFor
+	) {
+		loadDataspaces();
+	}
+
+	async function loadDataspaces() {
+		loadedFor = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
 		try {
 			await dataspaceState.updateDataspacesFromBackend();
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err)) return;
 			if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
 				toastState.add('Authentication Required', 'You must sign in to load dataspaces.', 'error');
 			} else {
 				toastState.add('Error', 'Failed to load dataspaces.', 'error');
 			}
 		}
-	});
+	}
 
 	function onCreateDataspace() {
 		modalStore.trigger({
@@ -56,6 +77,8 @@
 			await dataspaceState.testConnection(dataspace.id);
 			toastState.add('Connection Tested', `Connection to "${dataspace.endpoint}" tested successfully.`, 'info');
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err)) return;
 			toastState.add('Test Failed', `Failed to test connection: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			const next = new Set(testingIds);
@@ -71,6 +94,8 @@
 			await dataspaceState.sync(dataspace.id);
 			toastState.add('Sync Triggered', `Sync started for "${dataspace.endpoint}".`, 'info');
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err)) return;
 			toastState.add('Sync Failed', `Failed to sync: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			const next = new Set(syncingIds);
@@ -84,6 +109,8 @@
 			await dataspaceState.delete(dataspace.id);
 			toastState.add('Dataspace Deleted', `"${dataspace.endpoint}" has been removed.`, 'info');
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err)) return;
 			toastState.add('Error', `Failed to delete dataspace: ${err instanceof Error ? err.message : err}`, 'error');
 		}
 	}
@@ -112,6 +139,8 @@
 			await dataspaceState.unpublishAsset(dataspace.id, assetUri);
 			toastState.add('Asset Unpublished', `Asset removed from "${dataspace.endpoint}".`, 'info');
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err)) return;
 			toastState.add('Error', `Failed to unpublish asset: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			const next = new Set(unpublishingIds);
