@@ -23,6 +23,10 @@ import { fetchAllPages } from '$lib/pagination';
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=kg`;
 
+// The fields of a node update, named by the node's URI (or, from older callers, its id)
+type NodeUpdate = Record<string, unknown> &
+	({ uri: string; id?: string } | { uri?: undefined; id: string });
+
 // A relationship as the backend sends it: `uri` and `class_uri` instead of `id` and `nodeType`
 type BackendRelationship = Omit<Relationship, 'id' | 'nodeType'> & {
 	uri: string;
@@ -56,7 +60,7 @@ export async function getNode(nodeId: string, depth: number = 1) {
 	return response.json();
 }
 
-export async function updateNode(node: Record<string, unknown>, overwrite: boolean = true) {
+export async function updateNode(node: NodeUpdate, overwrite: boolean = true) {
 	const endpoint = 'node';
 	let doOverwrite = 'false';
 	if (overwrite) {
@@ -66,7 +70,7 @@ export async function updateNode(node: Record<string, unknown>, overwrite: boole
 	}
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?overwrite=${doOverwrite}`;
 	// Resolve URI — prefer node.uri, fall back to node.id for backwards compat
-	const resolvedUri = getBackendUri((node.uri ?? node.id) as string);
+	const resolvedUri = getBackendUri(node.uri ?? node.id);
 	// Strip frontend-only fields that backend models don't accept
 	const {
 		id: _id,

@@ -909,7 +909,9 @@
 			const nodeId = originalNode.id;
 			// Only the fields the user changed: the backend's update clears a key sent as null
 			// and leaves a missing one as stored, so untouched values keep their type
-			const updatedNode: Record<string, unknown> = { uri: originalNode.uri ?? originalNode.id };
+			const updatedNode: Record<string, unknown> & { uri: string } = {
+				uri: originalNode.uri ?? originalNode.id
+			};
 			const form = formFields();
 			const put = (key: string, field: keyof typeof form, toValue?: (text: string) => unknown) =>
 				putIfChanged(updatedNode, key, form[field], initialForm[field], toValue);

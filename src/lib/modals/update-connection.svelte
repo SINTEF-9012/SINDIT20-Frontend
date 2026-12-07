@@ -133,7 +133,7 @@
 		// Only the fields the user changed (the backend's update leaves a missing key as stored,
 		// so a change made elsewhere meanwhile is kept); a cleared one is sent as null, which the
 		// update needs to remove it. Type and connection status aren't edited here.
-		const updatedNode: Record<string, unknown> = { uri: connection.id };
+		const updatedNode: Record<string, unknown> & { uri: string } = { uri: connection.id };
 		const put = (key: string, field: keyof typeof form, toValue?: (text: string) => unknown) =>
 			putIfChanged(updatedNode, key, String(form[field]), String(initialForm[field]), toValue);
 		put('label', 'label');
