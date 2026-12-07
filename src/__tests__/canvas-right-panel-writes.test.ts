@@ -55,7 +55,7 @@ const pump = {
 	uri: uri('ws/pump'),
 	class_uri: nodeClasses.AbstractAsset,
 	label: 'Pump',
-	assetProperties: []
+	assetProperties: [{ uri: uri('ws/flow') }]
 };
 const speed = {
 	uri: uri('ws/speed'),
@@ -158,9 +158,37 @@ describe('relationship edit (FE-17)', () => {
 		await editDescription('Drive shaft');
 
 		await waitFor(() => expect(errors()).toHaveLength(1));
-		expect(errors()[0].message).toMatch(/previous relationship .*could not be removed/i);
+		expect(errors()[0].message).toMatch(
+			/removing the previous relationship could not be confirmed/i
+		);
 		const created = backend.createRelationship.mock.calls[0][0];
 		expect(relationships()).toEqual([original, created]);
+	});
+
+	it('reuses the replacement URI when the edit is saved again', async () => {
+		// The first create may have been stored although its answer was lost
+		backend.createRelationship.mockRejectedValueOnce(new Error('Gateway Timeout'));
+		await editDescription('Drive shaft');
+		await waitFor(() => expect(errors()).toHaveLength(1));
+
+		await fireEvent.click(button('Save Changes'));
+		await waitFor(() => expect(backend.deleteRelationship).toHaveBeenCalledWith('rel-1'));
+		const [first, second] = backend.createRelationship.mock.calls.map((c) => c[0]);
+		expect(second.id).toBe(first.id);
+		expect(relationships()).toEqual([second]);
+	});
+
+	it('replaces an earlier replacement shown after a failed delete when saved again', async () => {
+		backend.deleteRelationship.mockRejectedValueOnce(new Error('Gateway Timeout'));
+		await editDescription('Drive shaft');
+		await waitFor(() => expect(errors()).toHaveLength(1));
+		const first = backend.createRelationship.mock.calls[0][0];
+
+		await editDescription('Main shaft');
+		await waitFor(() => expect(backend.deleteRelationship).toHaveBeenCalledTimes(2));
+		const second = backend.createRelationship.mock.calls[1][0];
+		expect(second.id).toBe(first.id);
+		await waitFor(() => expect(relationships()).toEqual([second]));
 	});
 });
 
@@ -205,11 +233,79 @@ describe('asset creation (FE-21, FE-22)', () => {
 		expect(motor).toMatchObject({ assetProperties: [{ uri: uri('ws/flow') }] });
 	});
 
+	it('links the properties to the URI the asset was created under', async () => {
+		await createAsset({ 'rp-asset-label': 'Motor' }, ['Speed']);
+
+		await waitFor(() => expect(backend.getNode).toHaveBeenCalledTimes(1));
+		const [created] = backend.createAbstractNode.mock.calls[0];
+		expect(backend.addPropertyToAssetNode.mock.calls).toEqual([[created, 'ws/speed']]);
+		expect(backend.getNode).toHaveBeenCalledWith(created);
+	});
+
+	it('writes what was submitted when the panel shows another node meanwhile', async () => {
+		let created!: () => void;
+		backend.createAbstractNode.mockImplementation(
+			() => new Promise<void>((resolve) => (created = resolve))
+		);
+		await createAsset({ 'rp-asset-label': 'Motor', 'rp-asset-type': 'Electric' }, ['Speed']);
+		await waitFor(() => expect(backend.createAbstractNode).toHaveBeenCalledTimes(1));
+
+		// The user opens the pump, linked to Flow, before the create has answered
+		const editPump = {
+			type: 'node' as const,
+			mode: 'update' as const,
+			data: states.nodesState.getNodeById('ws/pump')
+		};
+		rightPanelState.set(editPump);
+		await waitFor(() => expect(field('rp-asset-label').value).toBe('Pump'));
+		created();
+
+		await waitFor(() => expect(toasts().some((t) => t.title === 'Node Created')).toBe(true));
+		expect(backend.addPropertyToAssetNode.mock.calls.map((c) => c[1])).toEqual(['ws/speed']);
+		const motor = states.nodesState
+			.getAllVisualizableNodes()
+			.find((n) => n.nodeType === 'AbstractAsset' && n.nodeName === 'Motor');
+		expect(motor).toMatchObject({
+			assetType: 'Electric',
+			assetProperties: [{ uri: uri('ws/speed') }]
+		});
+		expect(toasts().find((t) => t.title === 'Node Created')?.message).toContain('"Motor"');
+		// The pump's panel stays open
+		expect(get(rightPanelState)).toBe(editPump);
+	});
+
 	it('links every chosen property without an error when all succeed', async () => {
 		await createAsset({ 'rp-asset-label': 'Motor' }, ['Speed', 'Flow']);
 
 		await waitFor(() => expect(backend.addPropertyToAssetNode).toHaveBeenCalledTimes(2));
 		await waitFor(() => expect(toasts().some((t) => t.title === 'Node Created')).toBe(true));
 		expect(errors()).toEqual([]);
+	});
+});
+
+describe('generic property creation (FE-21)', () => {
+	it('keeps the generic type and sends the chosen connection', async () => {
+		rightPanelState.set({ type: 'node', mode: 'create' });
+		await waitFor(() => expect(field('rp-node-type')).not.toBeNull());
+		const nodeType = field<HTMLSelectElement>('rp-node-type');
+		nodeType.value = 'AbstractAssetProperty';
+		await fireEvent.change(nodeType);
+		await waitFor(() => expect(field('rp-prop-name')).not.toBeNull());
+		await type('rp-prop-name', 'Running');
+		const connection = field<HTMLSelectElement>('rp-prop-conn');
+		connection.value = 'ws/mqtt';
+		await fireEvent.change(connection);
+		await tick();
+
+		expect(field<HTMLSelectElement>('rp-node-type').value).toBe('AbstractAssetProperty');
+		expect(field('rp-stream-topic')).toBeNull();
+		await fireEvent.click(button('Create Node'));
+		await waitFor(() => expect(backend.createAbstractPropertyNode).toHaveBeenCalledTimes(1));
+		expect(backend.createAbstractPropertyNode.mock.calls[0][0]).toMatchObject({
+			nodeType: 'AbstractAssetProperty',
+			propertyName: 'Running',
+			propertyConnection: { uri: 'ws/mqtt' }
+		});
+		expect(backend.createStreamingPropertyNode).not.toHaveBeenCalled();
 	});
 });

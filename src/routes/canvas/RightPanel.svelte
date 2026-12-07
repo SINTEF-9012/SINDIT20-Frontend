@@ -239,8 +239,9 @@
 	})();
 
 	function onConnectionChange() {
-		// The type of an existing node can't be changed (the update keeps the stored class)
-		if (isEditMode || !propertyConnectionId) return;
+		// The type of an existing node can't be changed (the update keeps the stored class); a
+		// generic property can have a connection of any kind and keeps its type
+		if (isEditMode || !propertyConnectionId || selectedNodeType === 'AbstractAssetProperty') return;
 		const conn = allConnections.find((c) => c.id === propertyConnectionId);
 		if (!conn) return;
 		const mapped = CONNECTION_TYPE_TO_NODE_TYPE[conn.connectionType];
@@ -470,48 +471,60 @@
 				};
 			const uri = formUri.trim();
 			const localId = getNodeIdFromBackendUri(uri);
+			// The form as submitted: while the writes run, the panel may be switched to another
+			// node, which refills the form
+			const panel = $rightPanelState;
+			const nodeType = selectedNodeType;
+			const displayName =
+				nodeType === 'SINDITKG'
+					? kgLabel.trim()
+					: nodeType === 'AbstractAsset'
+						? assetLabel.trim()
+						: propertyName.trim();
+			// Assets and KG roots are created under the form's URI, properties under their id
+			const createdId = nodeType === 'SINDITKG' || nodeType === 'AbstractAsset' ? uri : localId;
 
-			if (selectedNodeType === 'SINDITKG') {
-				await createSINDITKGNode(uri, kgLabel.trim(), kgLinkedAssetIds);
+			if (nodeType === 'SINDITKG') {
+				const linkedAssetIds = [...kgLinkedAssetIds];
+				await createSINDITKGNode(uri, displayName, linkedAssetIds);
 				nodesState.addSINDITKGNode(
 					localId,
-					kgLabel.trim(),
+					displayName,
 					uri,
-					kgLinkedAssetIds.map((id) => ({ uri: getBackendUri(id) }))
+					linkedAssetIds.map((id) => ({ uri: getBackendUri(id) }))
 				);
-			} else if (selectedNodeType === 'AbstractAsset') {
-				await createAbstractNode(
-					uri,
-					assetLabel.trim(),
-					assetDescription.trim(),
-					assetType.trim() || undefined
-				);
-				// Link the selected properties one by one; the asset shows only the links written
+			} else if (nodeType === 'AbstractAsset') {
+				const description = assetDescription.trim();
+				const type = assetType.trim() || undefined;
+				const chosen = assetLinkedPropertyIds.map((id) => {
+					const prop = allPropertyNodes.find((p) => p.id === id);
+					return { id, name: prop ? getPropertyDisplayName(prop) : id };
+				});
+				await createAbstractNode(uri, displayName, description, type);
+				// Link the chosen properties one by one; the asset shows only the links written
 				const linkedProps: Array<{ uri: string }> = [];
 				const failedLinks: string[] = [];
-				for (const propId of assetLinkedPropertyIds) {
+				for (const { id, name } of chosen) {
 					try {
-						await addPropertyToAssetNode(localId, propId);
-						linkedProps.push({ uri: getBackendUri(propId) });
+						await addPropertyToAssetNode(uri, id);
+						linkedProps.push({ uri: getBackendUri(id) });
 					} catch (err) {
-						const prop = allPropertyNodes.find((p) => p.id === propId);
-						const name = prop ? getPropertyDisplayName(prop) : propId;
 						failedLinks.push(`${name} (${err instanceof Error ? err.message : err})`);
 					}
 				}
 				nodesState.addVisualizableNode({
 					id: localId,
 					nodeType: 'AbstractAsset',
-					nodeName: assetLabel.trim(),
-					description: assetDescription.trim(),
+					nodeName: displayName,
+					description,
 					position,
 					assetProperties: linkedProps,
-					assetType: assetType.trim() || undefined
+					assetType: type
 				});
 				if (failedLinks.length > 0) {
 					toastState.add(
 						'Properties Not Linked',
-						`Asset "${assetLabel.trim()}" was created, but these properties could not be linked to it: ${failedLinks.join(', ')}. Edit the asset to link them.`,
+						`Asset "${displayName}" was created, but these properties could not be linked to it: ${failedLinks.join(', ')}. Edit the asset to link them.`,
 						'error'
 					);
 				}
@@ -629,23 +642,19 @@
 				nodesState.addVisualizableNode(prop);
 			}
 
-			const displayName =
-				selectedNodeType === 'SINDITKG' ? kgLabel.trim()
-				: selectedNodeType === 'AbstractAsset' ? assetLabel.trim() : propertyName.trim();
-			toastState.add(
-				'Node Created',
-				`${selectedNodeType} "${displayName}" has been created.`,
-				'info'
-			);
+			toastState.add('Node Created', `${nodeType} "${displayName}" has been created.`, 'info');
 			// Sync the data inspector by fetching the freshly-created node from the backend
 			try {
-				const backendNode = await getNode(localId);
+				const backendNode = await getNode(createdId);
 				if (backendNode) {
 					backendNodesData.update((nodes) => [...nodes, backendNode]);
 				}
-			} catch (_) { /* non-fatal — inspector will update on next full reload */ }
+			} catch (_) {
+				/* non-fatal — inspector will update on next full reload */
+			}
 			kgRefreshTrigger.update((n) => n + 1);
-			closePanel();
+			// Leave a panel opened meanwhile for another node as it is
+			if (get(rightPanelState) === panel) closePanel();
 		} catch (err) {
 			toastState.add(
 				'Error',
@@ -874,6 +883,9 @@
 		}
 	}
 
+	// The replacement URI of each relationship whose edit hasn't finished (original id → URI id)
+	const replacementIds = new Map<string, string>();
+
 	async function handleUpdateRelationship() {
 		if (!isRelFormValid) return;
 		relFormSubmitting = true;
@@ -889,9 +901,15 @@
 					: relValue.trim()
 						? fromFormText(relValue.trim(), originalRel.relationshipValue, 'Value')
 						: undefined;
+			const panel = $rightPanelState;
+			const relLabel =
+				relType === 'AbstractRelationship' ? relCustomType.trim() : selectedRelOption.label;
 			// The replacement gets a new URI (its class may differ from the stored one's). It is
-			// created before the old relationship is deleted, so a failed create changes nothing
-			const newRelId = crypto.randomUUID();
+			// created before the old relationship is deleted, so a failed create changes nothing.
+			// Saving the same relationship again reuses the URI (the create replaces a node with
+			// that URI), so a create whose answer was lost doesn't leave a second replacement
+			const newRelId = replacementIds.get(originalRel.id) ?? crypto.randomUUID();
+			replacementIds.set(originalRel.id, newRelId);
 			const updatedRel: any = {
 				id: newRelId,
 				nodeType: selectedRelOption.nodeType,
@@ -907,37 +925,29 @@
 			let oldRemoved = true;
 			try {
 				await deleteRelationship(originalRel.id);
+				replacementIds.delete(originalRel.id);
 			} catch (err) {
 				oldRemoved = false;
-				// Both are stored now: show both, and say which one is left over
-				linksState.addRelationship(updatedRel);
+				// The delete may have happened with its answer lost: the refresh below shows what
+				// is stored; until then both are shown
 				toastState.add(
-					'Previous Relationship Kept',
-					`The updated relationship was saved, but the previous relationship could not be removed: ${err instanceof Error ? err.message : err}. Delete it to avoid a duplicate.`,
+					'Previous Relationship May Remain',
+					`The updated relationship was saved, but removing the previous relationship could not be confirmed: ${err instanceof Error ? err.message : err}. If it is still shown after the refresh, delete it.`,
 					'error'
 				);
 			}
+			linksState.relationships.update((arr) => {
+				// A replacement saved by an earlier attempt is replaced too
+				const others = arr.filter((r) => r.id !== newRelId);
+				const idx = others.findIndex((r) => r.id === originalRel.id);
+				if (!oldRemoved || idx < 0) return [...others, updatedRel];
+				return [...others.slice(0, idx), updatedRel, ...others.slice(idx + 1)];
+			});
 			if (oldRemoved) {
-				// Replace old relationship in local state with the newly created one
-				const rels = get(linksState.relationships);
-				const idx = rels.findIndex((r) => r.id === originalRel.id);
-				if (idx >= 0) {
-					linksState.relationships.update((arr) => [
-						...arr.slice(0, idx),
-						updatedRel,
-						...arr.slice(idx + 1)
-					]);
-				} else {
-					linksState.addRelationship(updatedRel);
-				}
-				toastState.add(
-					'Relationship Updated',
-					`${relType === 'AbstractRelationship' ? relCustomType.trim() : selectedRelOption.label} relationship updated.`,
-					'info'
-				);
+				toastState.add('Relationship Updated', `${relLabel} relationship updated.`, 'info');
 			}
 			kgRefreshTrigger.update((n) => n + 1);
-			closePanel();
+			if (get(rightPanelState) === panel) closePanel();
 		} catch (err) {
 			toastState.add(
 				'Error',

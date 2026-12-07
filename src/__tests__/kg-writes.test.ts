@@ -129,6 +129,11 @@ describe('attaching a property to an asset (FE-20)', () => {
 	it('rejects when the backend refuses the link', async () => {
 		await expect(addPropertyToAssetNode('ws/missing', 'ws/flow')).rejects.toThrow();
 	});
+
+	it('names the status of a refused link without a reason phrase', async () => {
+		api.authenticatedFetch.mockResolvedValueOnce(new Response('{}', { status: 422 }));
+		await expect(addPropertyToAssetNode('ws/pump', 'ws/flow')).rejects.toThrow(/\b422\b/);
+	});
 });
 
 describe('create helpers keep the asset type and the connection (FE-21)', () => {

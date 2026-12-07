@@ -23,6 +23,12 @@ import { fetchAllPages } from '$lib/pagination';
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=kg`;
 
+// The status for an error message: the code, and the reason phrase when there is one (a proxied
+// answer may have none)
+function statusOf(response: Response): string {
+	return `${response.status} ${response.statusText}`.trim();
+}
+
 export async function getNodes(depth: number = 1, skip: number = 0, limit: number = 10) {
 	const endpoint = 'nodes';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?depth=${depth}&skip=${skip}&limit=${limit}`;
@@ -66,7 +72,7 @@ export async function updateNode(node: any, overwrite: boolean = true) {
 		body: JSON.stringify(nodePayload)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -82,7 +88,7 @@ export async function deleteNode(nodeId: string): Promise<Response> {
 		}
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing DELETE request ${response.statusText}`);
+		throw new Error(`Error performing DELETE request ${statusOf(response)}`);
 	}
 	return response;
 }
@@ -164,7 +170,7 @@ export async function createAbstractNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -234,7 +240,7 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -291,7 +297,7 @@ export async function createStreamingPropertyNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -360,7 +366,7 @@ export async function createTimeseriesPropertyNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -406,7 +412,7 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -456,7 +462,7 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -480,7 +486,7 @@ export async function createSINDITKGNode(uri: string, label: string, assetIds?: 
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -524,7 +530,7 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -646,7 +652,7 @@ export async function createRelationship(relationship: Relationship) {
 		body: JSON.stringify(relPayload)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -657,7 +663,7 @@ export async function deleteRelationship(relationshipId: string): Promise<void> 
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?relationship_uri=${encodeURIComponent(uri)}`;
 	const response = await authenticatedFetch(url, { method: 'DELETE' });
 	if (!response.ok) {
-		throw new Error(`Error deleting relationship: ${response.statusText}`);
+		throw new Error(`Error deleting relationship: ${statusOf(response)}`);
 	}
 }
 
