@@ -8,6 +8,12 @@
 	import { getLinksState } from '$lib/components/states/links-state.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
 	import {
+		currentScope,
+		isCurrentScope,
+		workspaceSwitching,
+		workspaceUnconfirmed
+	} from '$lib/session-state';
+	import {
 		createRelationship,
 		deleteRelationship,
 		deleteNode,
@@ -40,6 +46,19 @@
 	// ---- Shared ----
 	function closePanel() {
 		rightPanelState.set({ type: null, mode: 'create' });
+	}
+
+	// While a workspace switch runs, or while the active workspace is unknown (after a switch
+	// whose outcome is unknown, or before a new session has looked it up), the backend may be
+	// in another workspace: a write from this panel waits until the active one is known
+	function refuseWhileSwitching(): boolean {
+		if (!get(workspaceSwitching) && !get(workspaceUnconfirmed)) return false;
+		toastState.add(
+			'Workspace Switch Running',
+			'Wait until any workspace switch has finished and the active workspace is known (the Workspaces page shows it), then try again.',
+			'error'
+		);
+		return true;
 	}
 
 	// ---- Node form ----
@@ -462,7 +481,11 @@
 
 	async function handleCreateNode() {
 		if (!isNodeFormValid) return;
+		if (refuseWhileSwitching()) return;
 		formSubmitting = true;
+		// Signed out or switched workspace while the writes run: what follows belongs to the
+		// earlier session or workspace, so nothing more is written, shown or stored (FE-05)
+		const scope = currentScope();
 		try {
 			const position =
 				$rightPanelState.position ?? {
@@ -487,6 +510,7 @@
 			if (nodeType === 'SINDITKG') {
 				const linkedAssetIds = [...kgLinkedAssetIds];
 				await createSINDITKGNode(uri, displayName, linkedAssetIds);
+				if (!isCurrentScope(scope)) return;
 				nodesState.addSINDITKGNode(
 					localId,
 					displayName,
@@ -501,6 +525,7 @@
 					return { id, name: prop ? getPropertyDisplayName(prop) : id };
 				});
 				await createAbstractNode(uri, displayName, description, type);
+				if (!isCurrentScope(scope)) return;
 				// Link the chosen properties one by one; the asset shows only the links written
 				const linkedProps: Array<{ uri: string }> = [];
 				const failedLinks: string[] = [];
@@ -511,6 +536,8 @@
 					} catch (err) {
 						failedLinks.push(`${name} (${err instanceof Error ? err.message : err})`);
 					}
+					// No more links once the backend may be in another workspace
+					if (!isCurrentScope(scope)) return;
 				}
 				nodesState.addVisualizableNode({
 					id: localId,
@@ -543,6 +570,7 @@
 					position
 				};
 				await createAbstractPropertyNode(prop);
+				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'DatabaseProperty') {
 				const prop: any = {
@@ -560,6 +588,7 @@
 					position
 				};
 				await createDatabasePropertyNode(prop);
+				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'StreamingProperty') {
 				const prop: any = {
@@ -578,6 +607,7 @@
 					position
 				};
 				await createStreamingPropertyNode(prop);
+				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'TimeseriesProperty') {
 				const tsIdentifiers = parseJsonField(tsIdentifiersJson, 'tsIdentifiersError');
@@ -604,6 +634,7 @@
 					position
 				};
 				await createTimeseriesPropertyNode(prop);
+				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'S3ObjectProperty') {
 				const prop: any = {
@@ -623,6 +654,7 @@
 					position
 				};
 				await createS3PropertyNode(prop);
+				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'PropertyCollection') {
 				const prop: any = {
@@ -639,6 +671,7 @@
 					position
 				};
 				await createPropertyCollectionNode(prop);
+				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			}
 
@@ -646,16 +679,18 @@
 			// Sync the data inspector by fetching the freshly-created node from the backend
 			try {
 				const backendNode = await getNode(createdId);
-				if (backendNode) {
+				if (backendNode && isCurrentScope(scope)) {
 					backendNodesData.update((nodes) => [...nodes, backendNode]);
 				}
 			} catch (_) {
 				/* non-fatal — inspector will update on next full reload */
 			}
+			if (!isCurrentScope(scope)) return;
 			kgRefreshTrigger.update((n) => n + 1);
 			// Leave a panel opened meanwhile for another node as it is
 			if (get(rightPanelState) === panel) closePanel();
 		} catch (err) {
+			if (!isCurrentScope(scope)) return;
 			toastState.add(
 				'Error',
 				`Failed to create node: ${err instanceof Error ? err.message : err}`,
@@ -722,7 +757,9 @@
 
 	async function handleCreateRelationship() {
 		if (!isRelFormValid) return;
+		if (refuseWhileSwitching()) return;
 		relFormSubmitting = true;
+		const scope = currentScope();
 		try {
 			const relId = crypto.randomUUID();
 			const sourceUri = getBackendUri(relSourceId);
@@ -739,6 +776,7 @@
 				relationshipTarget: { uri: targetUri }
 			};
 			await createRelationship(rel);
+			if (!isCurrentScope(scope)) return;
 			linksState.addRelationship({
 				...rel,
 				relationshipSource: { uri: sourceUri },
@@ -753,6 +791,7 @@
 			kgRefreshTrigger.update((n) => n + 1);
 			closePanel();
 		} catch (err) {
+			if (!isCurrentScope(scope)) return;
 			toastState.add(
 				'Error',
 				`Failed to create relationship: ${err instanceof Error ? err.message : err}`,
@@ -765,7 +804,9 @@
 
 	async function handleUpdateNode() {
 		if (!isNodeFormValid) return;
+		if (refuseWhileSwitching()) return;
 		formSubmitting = true;
+		const scope = currentScope();
 		try {
 			const originalNode = $rightPanelState.data;
 			const nodeId = originalNode.id;
@@ -842,6 +883,7 @@
 			}
 
 			await updateNode(updatedNode, true);
+			if (!isCurrentScope(scope)) return;
 
 			const displayName =
 				selectedNodeType === 'SINDITKG' ? kgLabel.trim()
@@ -851,7 +893,7 @@
 			// backend; the canvas node is built as the loader builds it, keeping its place and pin
 			try {
 				const backendNode = await getNode(nodeId);
-				if (backendNode) {
+				if (backendNode && isCurrentScope(scope)) {
 					const nodeUri = backendNode.uri ?? getBackendUri(nodeId);
 					backendNodesData.update((nodes) =>
 						nodes.map((n: any) => (n.uri === nodeUri ? backendNode : n))
@@ -870,9 +912,11 @@
 					}
 				}
 			} catch (_) { /* non-fatal: the refresh below reloads the node */ }
+			if (!isCurrentScope(scope)) return;
 			kgRefreshTrigger.update((n) => n + 1);
 			closePanel();
 		} catch (err) {
+			if (!isCurrentScope(scope)) return;
 			toastState.add(
 				'Error',
 				`Failed to update node: ${err instanceof Error ? err.message : err}`,
@@ -888,7 +932,9 @@
 
 	async function handleUpdateRelationship() {
 		if (!isRelFormValid) return;
+		if (refuseWhileSwitching()) return;
 		relFormSubmitting = true;
+		const scope = currentScope();
 		try {
 			const originalRel = $rightPanelState.data;
 			const sourceUri = getBackendUri(relSourceId);
@@ -922,11 +968,16 @@
 				relationshipTarget: { uri: targetUri }
 			};
 			await createRelationship(updatedRel);
+			// Not deleted then: the backend may be in another workspace by now, where the same
+			// URI could name another relationship (the replacement stays next to the original)
+			if (!isCurrentScope(scope)) return;
 			let oldRemoved = true;
 			try {
 				await deleteRelationship(originalRel.id);
+				if (!isCurrentScope(scope)) return;
 				replacementIds.delete(originalRel.id);
 			} catch (err) {
+				if (!isCurrentScope(scope)) return;
 				oldRemoved = false;
 				// The delete may have happened with its answer lost: the refresh below shows what
 				// is stored; until then both are shown
@@ -936,6 +987,7 @@
 					'error'
 				);
 			}
+			if (!isCurrentScope(scope)) return;
 			linksState.relationships.update((arr) => {
 				// A replacement saved by an earlier attempt is replaced too
 				const others = arr.filter((r) => r.id !== newRelId);
@@ -949,6 +1001,7 @@
 			kgRefreshTrigger.update((n) => n + 1);
 			if (get(rightPanelState) === panel) closePanel();
 		} catch (err) {
+			if (!isCurrentScope(scope)) return;
 			toastState.add(
 				'Error',
 				`Failed to update relationship: ${err instanceof Error ? err.message : err}`,
@@ -960,15 +1013,19 @@
 	}
 
 	async function handleDeleteNode() {
+		if (refuseWhileSwitching()) return;
 		formSubmitting = true;
+		const scope = currentScope();
 		try {
 			const node = $rightPanelState.data;
 			await deleteNode(node.id);
+			if (!isCurrentScope(scope)) return;
 			nodesState.deleteNode(node.id);
 			toastState.add('Node Deleted', 'Node removed.', 'info');
 			kgRefreshTrigger.update((n) => n + 1);
 			closePanel();
 		} catch (err) {
+			if (!isCurrentScope(scope)) return;
 			toastState.add(
 				'Error',
 				`Failed to delete node: ${err instanceof Error ? err.message : err}`,
@@ -980,10 +1037,13 @@
 	}
 
 	async function handleDeleteRelationship() {
+		if (refuseWhileSwitching()) return;
 		relFormSubmitting = true;
+		const scope = currentScope();
 		try {
 			const rel = $rightPanelState.data;
 			await deleteRelationship(rel.id);
+			if (!isCurrentScope(scope)) return;
 			// An unfinished edit of this relationship is over: a relationship later stored under
 			// its URI gets a new replacement
 			replacementIds.delete(rel.id);
@@ -992,6 +1052,7 @@
 			kgRefreshTrigger.update((n) => n + 1);
 			closePanel();
 		} catch (err) {
+			if (!isCurrentScope(scope)) return;
 			toastState.add(
 				'Error',
 				`Failed to delete relationship: ${err instanceof Error ? err.message : err}`,

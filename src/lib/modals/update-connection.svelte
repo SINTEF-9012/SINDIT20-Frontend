@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
+	import { isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
@@ -120,17 +122,24 @@
 		put('passwordPath', 'passwordPath');
 		put('tokenPath', 'tokenPath');
 		put('configuration', 'configuration', (t) => JSON.parse(t));
+		const scope = currentScope();
 		try {
 			await updateNode(updatedNode, true);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Connection Updated', `"${form.label}" has been updated.`, 'info');
 			modalStore.close();
 			// Re-test so isConnected reflects any host/port/credential changes
 			try {
 				await refreshConnectionByUri(connection.id, true);
 				await new Promise(resolve => setTimeout(resolve, 1500));
+				// Not for a session or workspace that ended meanwhile
+				if (!isCurrentScope(scope)) return;
 				await connectionsState.updateConnectionsFromBackend();
 			} catch (_) { /* non-critical */ }
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to update connection: ${err instanceof Error ? err.message : err}`, 'error');
 		}
 	}

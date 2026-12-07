@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
+	import { isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
@@ -131,6 +133,7 @@
 		if (form.configuration.trim()) {
 			try { parsedConfig = JSON.parse(form.configuration); } catch { return; }
 		}
+		const scope = currentScope();
 		try {
 			await connectionsState.createConnectionNode(
 				form.label.trim(),
@@ -144,15 +147,21 @@
 				form.tokenPath.trim() || undefined,
 				parsedConfig
 			);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Connection Created', `Connection "${form.label}" has been created.`, 'info');
 			modalStore.close();
 			// Trigger backend refresh for this specific connection so isConnected is populated
 			try {
 				await refreshConnectionByUri(form.uri.trim());
 				await new Promise(resolve => setTimeout(resolve, 1500));
+				// Not for a session or workspace that ended meanwhile
+				if (!isCurrentScope(scope)) return;
 				await connectionsState.updateConnectionsFromBackend();
 			} catch (_) { /* non-critical */ }
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to create connection: ${err instanceof Error ? err.message : err}`, 'error');
 		}
 	}

@@ -29,12 +29,17 @@ export async function switchWorkspace(workspaceUri: string) {
 	const endpoint = 'switch';
 	const base_url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const url = `${base_url}?workspace_name=${encodeURIComponent(workspaceUri)}`;
-	const response = await authenticatedFetch(url, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json'
-		}
-	});
+	// The switch itself is the one write sent while a switch runs
+	const response = await authenticatedFetch(
+		url,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json'
+			}
+		},
+		true
+	);
 	if (!response.ok) {
 		throw new Error(`Error performing POST request ${url}`);
 	}

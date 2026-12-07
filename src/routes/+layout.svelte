@@ -3,7 +3,7 @@
 	import { Avatar } from '@skeletonlabs/skeleton';
 	import { LightSwitch } from '@skeletonlabs/skeleton';
 	import { AlertTriangleIcon } from 'svelte-feather-icons';
-	import { initializeStores, Drawer, getDrawerStore, Modal } from '@skeletonlabs/skeleton';
+	import { initializeStores, Drawer, getDrawerStore, getModalStore, Modal } from '@skeletonlabs/skeleton';
 	import Toaster from '$lib/components/toaster.svelte';
 	import { setToastState, getToastState } from '$lib/components/states/toast-state.svelte';
 	import { setNodesState, getNodesState } from '$lib/components/states/nodes-state.svelte';
@@ -16,12 +16,13 @@
 	import InfoDrawerNode from '$lib/components/info-drawer-node.svelte';
 	import InfoDrawerLink from '$lib/components/info-drawer-link.svelte';
 	import type { ModalComponent } from '@skeletonlabs/skeleton';
-	import { isBackendRunning, selectedWorkspace, isWorkspaceSelected, backendNodesData } from '$lib/stores';
+	import { isBackendRunning, selectedWorkspace } from '$lib/stores';
 	import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
 	import { addNodesToStates, getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte.ts';
+	import { setSessionState, currentScope, isCurrentScope } from '$lib/session-state';
 	import { BriefcaseIcon, LinkIcon, Share2Icon, InfoIcon, GlobeIcon, KeyIcon } from 'svelte-feather-icons';
 	import { page } from '$app/stores';
 	import { env } from '$env/dynamic/public';
@@ -60,7 +61,7 @@
 	const linksState = getLinksState();
 
 	// Initialize Dataspaces State
-	setDataspacesState();
+	const dataspacesState = setDataspacesState();
 
 	// Initialize Auth State
 	setAuthState();
@@ -75,6 +76,17 @@
 
 	// Get Drawer Store
 	const drawerStore = getDrawerStore();
+	const modalStore = getModalStore();
+
+	// Sign-out and workspace switch clear every user- and workspace-scoped state (FE-04)
+	const session = setSessionState(
+		{ nodesState, propertiesState, connectionsState, linksState, dataspacesState, toastState },
+		() => {
+			// Drawers and modals may show or act on the previous session's or workspace's data
+			drawerStore.close();
+			modalStore.clear();
+		}
+	);
 
 	// Open Drawer
 	function openNavDrawer() {
@@ -108,9 +120,31 @@
 
 	// Reactive statement: Load workspace info when backend is ready and authenticated
 	$: if ($isBackendRunning && $isAuthenticated && !hasLoadedWorkspace) {
+		const scope = currentScope();
 		getCurrentWorkspace().then(() => {
-			hasLoadedWorkspace = true;
+			// Not if the session ended meanwhile: the next one loads its own workspace
+			if (isCurrentScope(scope)) hasLoadedWorkspace = true;
 		});
+	}
+
+	// Forced sign-out when an API call gets a 401 (e.g. after a backend restart). Transient
+	// failures (502, 504, network) don't come here and keep the session (F1.4b).
+	function handleUnauthorized() {
+		endSession();
+		authState.signOut();
+	}
+
+	// Clears the previous session's data, so whoever signs in next starts empty; that
+	// includes the sign-in form, which must not offer the previous account's credentials
+	function endSession() {
+		session.reset('sign-out');
+		hasLoadedWorkspace = false;
+		signInEmail = '';
+		signInPassword = '';
+		signInError = '';
+		signInLoading = false;
+		showSignInModal = false;
+		showLogoutModal = false;
 	}
 
 	onMount(async () => {
@@ -122,16 +156,16 @@
 			checkBackendRunningStatus();
 		}, 10000); // Check every 10 seconds
 
-		// Force sign-out when any API call gets a 401 (e.g. after backend restart)
-		window.addEventListener('sindit:unauthorized', () => {
-			authState.signOut();
-		});
+		window.addEventListener('sindit:unauthorized', handleUnauthorized);
 	});
 
 	onDestroy(() => {
 		// Clear health check interval
 		if (healthCheckInterval) {
 			clearInterval(healthCheckInterval);
+		}
+		if (typeof window !== 'undefined') {
+			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
 		}
 		toastState.destroy();
 		nodesState.destroy();
@@ -156,6 +190,8 @@
 		authState.signIn(signInEmail, signInPassword).then(() => {
 			signInLoading = false;
 			if ($isAuthenticated) {
+				// The password is not kept once it has been used
+				signInPassword = '';
 				showSignInModal = false;
 				goto('/workspaces');
 			} else {
@@ -173,15 +209,8 @@
 	}
 
 	function handleLogout() {
-		toastState.toasts.set([]); // Clear all toasts immediately
+		endSession();
 		authState.signOut();
-		nodesState.destroy();
-		connectionsState.destroy();
-		propertiesState.destroy();
-		linksState.destroy();
-		selectedWorkspace.set('');
-		isWorkspaceSelected.set(false);
-		backendNodesData.set([]);
 		showLogoutModal = false;
 		goto('/');
 	}

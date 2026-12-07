@@ -7,21 +7,33 @@
 	import { setConnectionsState } from '$lib/components/states/connections.svelte';
 	import { setPropertiesState } from '$lib/components/states/properties.svelte';
 	import { setLinksState } from '$lib/components/states/links-state.svelte';
+	import { setDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import CanvasPage from '../../routes/canvas/+page.svelte';
 
 	export let onStates: (states: {
 		nodesState: ReturnType<typeof setNodesState>;
 		linksState: ReturnType<typeof setLinksState>;
 		propertiesState: ReturnType<typeof setPropertiesState>;
+		connectionsState: ReturnType<typeof setConnectionsState>;
+		dataspacesState: ReturnType<typeof setDataspacesState>;
+		toastState: ReturnType<typeof setToastState>;
 	}) => void;
 
 	initializeStores();
-	setToastState();
+	const toastState = setToastState();
 	const nodesState = setNodesState();
-	setConnectionsState();
+	const connectionsState = setConnectionsState();
 	const propertiesState = setPropertiesState();
 	const linksState = setLinksState();
-	onStates({ nodesState, linksState, propertiesState });
+	const dataspacesState = setDataspacesState();
+	onStates({
+		nodesState,
+		linksState,
+		propertiesState,
+		connectionsState,
+		dataspacesState,
+		toastState
+	});
 </script>
 
 <CanvasPage />

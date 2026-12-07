@@ -1,6 +1,21 @@
 import { browser } from '$app/environment';
 import { goto } from '$app/navigation';
-import { AuthError, NetworkError } from '$lib/errors';
+import { get } from 'svelte/store';
+import {
+	AuthError,
+	NetworkError,
+	StaleResponseError,
+	WorkspaceSwitchRunningError
+} from '$lib/errors';
+import {
+	currentLogin,
+	currentScope,
+	isCurrentLogin,
+	isCurrentScope,
+	workspaceSwitching,
+	workspaceUnconfirmed,
+	writeStarted
+} from '$lib/session-state';
 
 /**
  * Authenticated fetch wrapper that handles 401 responses globally.
@@ -8,13 +23,43 @@ import { AuthError, NetworkError } from '$lib/errors';
  *
  * @param url - The URL to fetch
  * @param options - Fetch options
+ * @param duringSwitch - Send a write while a workspace switch runs (only the switch itself)
  * @returns Response object
  * @throws {AuthError} When authentication fails (401)
  * @throws {NetworkError} When network request fails
+ * @throws {StaleResponseError} When the answer arrives after the session scope it was
+ *   requested in ended (sign-out, workspace switch): the caller must not use it (FE-05)
+ * @throws {WorkspaceSwitchRunningError} For a write (not GET or HEAD) while a workspace
+ *   switch runs, or after one whose outcome is unknown until the active workspace is known
+ *   again: the backend may already be in another workspace (FE-05)
  */
-export async function authenticatedFetch(url: string, options?: RequestInit): Promise<Response> {
+export async function authenticatedFetch(
+	url: string,
+	options?: RequestInit,
+	duringSwitch = false
+): Promise<Response> {
+	const method = (options?.method ?? 'GET').toUpperCase();
+	const isWrite = method !== 'GET' && method !== 'HEAD';
+	if (isWrite && !duringSwitch && (get(workspaceSwitching) || get(workspaceUnconfirmed))) {
+		throw new WorkspaceSwitchRunningError(url);
+	}
+	const scope = currentScope();
+	const login = currentLogin();
 	try {
-		const response = await fetch(url, options);
+		// A switch waits until the writes sent before it are answered
+		const finished = isWrite && !duringSwitch ? writeStarted() : () => {};
+		let response: Response;
+		try {
+			response = await fetch(url, options);
+		} finally {
+			finished();
+		}
+
+		// A 401 to a request of an earlier sign-in says nothing about the current one: it
+		// doesn't sign the current user out (FE-04)
+		if (response.status === 401 && !isCurrentLogin(login)) {
+			throw new StaleResponseError(url);
+		}
 
 		if (response.status === 401) {
 			// Clear authentication state
@@ -35,11 +80,19 @@ export async function authenticatedFetch(url: string, options?: RequestInit): Pr
 			});
 		}
 
+		// Signed out or switched workspace meanwhile: the answer belongs to the earlier one
+		if (!isCurrentScope(scope)) {
+			throw new StaleResponseError(url);
+		}
+
 		return response;
 	} catch (error) {
-		// Re-throw AuthError as-is
-		if (error instanceof AuthError) {
+		// Re-throw AuthError and StaleResponseError as-is
+		if (error instanceof AuthError || error instanceof StaleResponseError) {
 			throw error;
+		}
+		if (!isCurrentScope(scope)) {
+			throw new StaleResponseError(url);
 		}
 
 		// Wrap network errors

@@ -15,6 +15,7 @@ import { processNode } from '$lib/utils/node-processor';
 import { getWorkspaceNameFromUri } from '$lib/utils/uri';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
+import { currentScope, isCurrentScope, setWorkspaceUnconfirmed } from '$lib/session-state';
 
 // Re-export URI utilities for backward compatibility
 export { getBackendUri, getNodeIdFromBackendUri, getNodeClassTypeFromUri as getNodeClassTypeFromBackendClassUri } from '$lib/utils/uri';
@@ -26,13 +27,18 @@ export { getBackendUri, getNodeIdFromBackendUri, getNodeClassTypeFromUri as getN
  * @param nodesState - Nodes state store
  * @param propertiesState - Properties state store
  * @param connectionsState - Connections state store
+ * @param isCurrent - Whether the caller still wants the nodes; checked, together with the
+ *   session scope, after the property fetch: if either changed meanwhile, nothing more is
+ *   written (FE-05)
  */
 export async function addNodesToStates(
 	nodes: unknown[],
 	nodesState: ReturnType<typeof getNodesState>,
 	propertiesState: ReturnType<typeof getPropertiesState>,
-	connectionsState: ReturnType<typeof getConnectionsState>
+	connectionsState: ReturnType<typeof getConnectionsState>,
+	isCurrent: () => boolean = () => true
 ): Promise<void> {
+	const scope = currentScope();
 	// Validate and filter to backend nodes only
 	const validNodes = nodes.filter(isBackendNode);
 
@@ -50,6 +56,8 @@ export async function addNodesToStates(
 
 	// Only fetch properties that aren't already in the loaded nodes
 	const fetchedProperties = await propertyFetcher.fetchAllProperties(validNodes);
+	// Signed out, switched workspace or no longer wanted while the properties loaded
+	if (!isCurrentScope(scope) || !isCurrent()) return;
 
 	// Deduplicate by URI: create a map of all nodes
 	const nodeMap = new Map<string, BackendNode>();
@@ -97,25 +105,46 @@ export function getWorkspaceDictFromUri(workspaceUri: string | { uri: string } |
 	};
 }
 
+// Lookups of the active workspace, numbered: only the latest one writes the stores, so an
+// older answer (or failure) can't overwrite a newer one
+let workspaceLookups = 0;
+let latestWorkspaceLookup: Promise<Workspace> = Promise.resolve({ name: '', uri: '' });
+
 /**
  * Get the current workspace from backend and update stores
- * @returns Current workspace object
+ * @returns Current workspace object; an empty one, with the stores left as they are, if the
+ *   session scope changed (sign-out, workspace switch) while the request ran. A lookup that a
+ *   later one superseded leaves the stores to it and returns its result.
  */
-export async function getCurrentWorkspace(): Promise<Workspace> {
+export function getCurrentWorkspace(): Promise<Workspace> {
+	const lookup = lookUpCurrentWorkspace(++workspaceLookups);
+	latestWorkspaceLookup = lookup;
+	return lookup;
+}
+
+async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
+	const scope = currentScope();
 	try {
 		const response = await getWorkspace();
+		// An answer for an earlier session or workspace: the stores belong to the new one
+		if (!isCurrentScope(scope)) return { name: '', uri: '' };
+		// A later lookup speaks for the stores (it never rejects)
+		if (id !== workspaceLookups) return latestWorkspaceLookup;
 
 		// Check if response is already a Workspace object with name/uri
 		if (response && typeof response === 'object' && 'name' in response && 'uri' in response) {
 			const workspace = response as Workspace;
 			selectedWorkspace.set(workspace.name);
 			isWorkspaceSelected.set(true);
+			// The active workspace is known again (after a switch whose outcome was unknown)
+			if (workspace.name) setWorkspaceUnconfirmed(false);
 			logger.info('Current workspace loaded', { workspaceName: workspace.name });
 			return workspace;
 		}
 
 		// Otherwise handle legacy format with workspace_uri
 		if (!response.workspace_uri) {
+			// No workspace confirmed: a refusal of writes after an unconfirmed switch stays
 			selectedWorkspace.set('');
 			isWorkspaceSelected.set(false);
 			logger.warn('No workspace selected');
@@ -125,9 +154,12 @@ export async function getCurrentWorkspace(): Promise<Workspace> {
 		const workspaceDict = getWorkspaceDictFromUri(response.workspace_uri);
 		selectedWorkspace.set(workspaceDict.name);
 		isWorkspaceSelected.set(true);
+		if (workspaceDict.name) setWorkspaceUnconfirmed(false);
 		logger.info('Current workspace loaded from URI', { workspaceName: workspaceDict.name });
 		return workspaceDict;
 	} catch (error) {
+		if (!isCurrentScope(scope)) return { name: '', uri: '' };
+		if (id !== workspaceLookups) return latestWorkspaceLookup;
 		logger.error('Failed to get current workspace', error);
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);

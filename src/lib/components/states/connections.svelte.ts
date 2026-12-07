@@ -3,6 +3,8 @@ import { writable, get } from 'svelte/store';
 import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { nodeClasses } from '$lib/stores';
+import { currentScope, isCurrentScope, throwIfStale } from '$lib/session-state';
+import { isStaleResponse, StaleResponseError } from '$lib/errors';
 import {
 	getAllNodesByClass as getAllNodesByClassQuery,
 	createConnectionNode as createConnectionNodeQuery
@@ -77,7 +79,10 @@ export class Connections {
 	async updateConnectionsFromBackend() {
 		const connections_node_class = nodeClasses['Connection'];
 		// Fetch ALL connections using pagination to ensure we get every connection
+		const scope = currentScope();
 		const backendNodes = await getAllNodesByClassQuery(connections_node_class);
+		// Signed out or switched workspace meanwhile: the list belongs to the earlier one
+		if (!isCurrentScope(scope)) return;
 
 		// Clear existing connections first
 		this.deleteAllConnections();
@@ -180,6 +185,7 @@ export class Connections {
 			false,
 			id ?? null
 		);
+		const scope = currentScope();
 		try {
 			await createConnectionNodeQuery(
 				newNode.id,
@@ -193,18 +199,17 @@ export class Connections {
 				tokenPath,
 				configuration
 			);
+			throwIfStale(scope, 'connection create');
 			this.addConnection(newNode);
 		} catch (error: any) {
-			this.deleteConnection(newNode.id);
-			if (error instanceof Error && error.message === 'NOT_AUTHENTICATED') {
-				this.toastState.add(
-					'Authentication Required',
-					'You must sign in to create a connection.',
-					'error'
-				);
-			} else {
-				this.toastState.add('Error creating Connection', error?.message || String(error), 'error');
+			// Signed out (also by this request's 401) or switched meanwhile: the caller shows
+			// and sends nothing more (FE-05)
+			if (isStaleResponse(error) || !isCurrentScope(scope)) {
+				throw isStaleResponse(error) ? error : new StaleResponseError('connection create');
 			}
+			this.deleteConnection(newNode.id);
+			// The caller reports the failure; it must not announce a connection not created
+			throw error;
 		}
 	}
 }

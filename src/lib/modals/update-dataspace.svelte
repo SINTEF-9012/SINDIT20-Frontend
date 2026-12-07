@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
+	import { isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
@@ -66,6 +68,7 @@
 		form.sinditApiBaseUrl.trim().length > 0;
 
 	async function handleUpdate() {
+		const scope = currentScope();
 		if (!isFormValid || !dataspace) return;
 		try {
 			await createDataspaceManagement({
@@ -79,6 +82,8 @@
 				sinditWorkspaceUri: form.sinditWorkspaceUri.trim() || undefined,
 				sinditCallbackKeyPath: form.sinditCallbackKeyPath.trim() || undefined
 			});
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Updated', `"${form.label}" has been updated.`, 'info');
 			modalStore.close();
 			// Refresh from backend so isActive reflects the connector restart
@@ -86,6 +91,8 @@
 				await dataspaceState.updateDataspacesFromBackend();
 			} catch (_) { /* non-critical */ }
 		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to update dataspace: ${err instanceof Error ? err.message : err}`, 'error');
 		}
 	}

@@ -3,9 +3,10 @@
 // Credentials are stored in secure HTTP-only cookies, and the proxy automatically renews tokens as needed.
 // All frontend API calls should go through this endpoint for secure, centralized authentication and backend access.
 
-import { json } from '@sveltejs/kit';
+import { json, type Cookies } from '@sveltejs/kit';
 import { env as envPublic } from '$env/dynamic/public';
 import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint';
+import { afterSwitch, runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
@@ -15,6 +16,46 @@ const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
 const BACKEND_TIMEOUT_MS = 60_000;
 const TOKEN_TIMEOUT_MS = 15_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+// Time limit for a request body to arrive: a write holds a switch of its user until it has
+// finished, so an upload that stalls must not hold it longer than this
+const BODY_TIMEOUT_MS = 15_000;
+
+// The request body did not arrive completely (interrupted or too slow): nothing is forwarded.
+class BodyNotReceived extends Error {}
+
+// Reads a JSON body. An empty or non-JSON body is passed on as none, as before; a body that
+// fails to arrive in time throws BodyNotReceived, and the rest of the upload is not read.
+async function readBody(request: Request): Promise<unknown> {
+    const reader = request.body?.getReader();
+    if (!reader) return undefined;
+    const decoder = new TextDecoder();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new BodyNotReceived()), BODY_TIMEOUT_MS);
+    });
+    expired.catch(() => {});
+    let text = '';
+    try {
+        for (;;) {
+            const { done, value } = await Promise.race([reader.read(), expired]);
+            if (done) break;
+            text += decoder.decode(value, { stream: true });
+        }
+        text += decoder.decode();
+    } catch {
+        // Interrupted or too slow: stop reading (and buffering) what is still arriving
+        reader.cancel().catch(() => {});
+        throw new BodyNotReceived();
+    } finally {
+        clearTimeout(timer);
+    }
+    if (!text) return undefined;
+    try {
+        return JSON.parse(text);
+    } catch {
+        return undefined;
+    }
+}
 
 // Why an upstream call gave no usable answer. Messages to the page are generic and logs
 // name the path only, never the query or the error text.
@@ -147,50 +188,66 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
             return toPageResponse(backendRes, method, target.path);
         }
 
-        let token = cookies.get('api_token');
+        const token = cookies.get('api_token');
         // Use provided env for username/password if not in cookies
         const username = cookies.get('session_username');
         const password = cookies.get('session_password');
         if (!username || !password) return json({ error: 'Not authenticated' }, { status: 401 });
 
-        let body = undefined;
-        if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
-            try {
-                body = await request.json();
-            } catch {
-                body = undefined;
+        const forward = async () => {
+            let body = undefined;
+            if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+                body = await readBody(request);
             }
-        }
-
-        let backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
-
-        if (backendRes.status === 401) {
-            // Token expired, renew. Only a rejection of the stored credentials ends the
-            // session; a slow or failing token endpoint gives 502/504 and the page keeps
-            // its session (FE-10).
-            try {
-                token = await getToken(username, password);
-            } catch (e) {
-                if (e instanceof CredentialsRejected) {
-                    return json({ error: 'Session expired, please log in again.' }, { status: 401 });
-                }
-                throw e;
-            }
-            // The new token is kept even if the retry below fails: it was issued for the
-            // stored credentials, and the next request can use it without renewing again.
-            cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-            backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
-            // The token service has just accepted the credentials, so a second 401 means the
-            // backend cannot check tokens right now, not that the session ended: no retry,
-            // and the page keeps its session.
-            if (backendRes.status === 401) return failureResponse('error', method, target.path);
-        }
-
-        return toPageResponse(backendRes, method, target.path);
+            return forwardWithRenewal(target, method, token, body, username, password, cookies);
+        };
+        // The user's requests are ordered around a switch of the active workspace (FE-05,
+        // see $lib/server/proxy-writes): a switch waits for the user's writes, reads wait for
+        // a switch in progress, a write arriving during one is refused; a write counts from
+        // its arrival
+        if (target.path === 'ws/switch') return await runSwitch(username, forward);
+        if (method !== 'GET') return await runWrite(username, forward);
+        await afterSwitch(username);
+        return await forward();
     } catch (e) {
         if (e instanceof UpstreamError) return failureResponse(e.kind, method, target.path);
+        if (e instanceof SwitchInProgress) {
+            return json({ error: 'A workspace switch is in progress. Reload the page and try again.' }, { status: 409 });
+        }
+        if (e instanceof BodyNotReceived) {
+            return json({ error: 'The request did not arrive completely. Please try again.' }, { status: 400 });
+        }
         throw e;
     }
+}
+
+// Sends the request; on a 401 renews the token from the stored credentials and sends it once more
+async function forwardWithRenewal(target: ProxyTarget, method: string, token: string, body: unknown, username: string, password: string, cookies: Pick<Cookies, 'set'>) {
+    let backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
+
+    if (backendRes.status === 401) {
+        // Token expired, renew. Only a rejection of the stored credentials ends the
+        // session; a slow or failing token endpoint gives 502/504 and the page keeps
+        // its session (FE-10).
+        try {
+            token = await getToken(username, password);
+        } catch (e) {
+            if (e instanceof CredentialsRejected) {
+                return json({ error: 'Session expired, please log in again.' }, { status: 401 });
+            }
+            throw e;
+        }
+        // The new token is kept even if the retry below fails: it was issued for the
+        // stored credentials, and the next request can use it without renewing again.
+        cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
+        backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
+        // The token service has just accepted the credentials, so a second 401 means the
+        // backend cannot check tokens right now, not that the session ended: no retry,
+        // and the page keeps its session.
+        if (backendRes.status === 401) return failureResponse('error', method, target.path);
+    }
+
+    return toPageResponse(backendRes, method, target.path);
 }
 
 // Add a login endpoint for storing username/password in session cookies and generating a token

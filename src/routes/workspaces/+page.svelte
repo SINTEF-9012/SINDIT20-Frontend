@@ -3,16 +3,26 @@
     import type { Workspace } from '$lib/types';
     import type { ModalSettings } from "@skeletonlabs/skeleton";
     import { getModalStore } from '@skeletonlabs/skeleton';
-    import { getNodesState } from '$lib/components/states/nodes-state.svelte';
-    import { getConnectionsState } from '$lib/components/states/connections.svelte';
-    import { getPropertiesState } from '$lib/components/states/properties.svelte';
+    import {
+        getSessionState,
+        currentScope,
+        isCurrentScope,
+        currentLogin,
+        isCurrentLogin,
+        beginWorkspaceSwitch,
+        endWorkspaceSwitch,
+        workspaceSwitching,
+        writesSettled,
+        sessionScope,
+        setWorkspaceUnconfirmed,
+    } from '$lib/session-state';
+    import { isStaleResponse } from '$lib/errors';
+    import { get } from 'svelte/store';
 	import { onMount } from 'svelte';
     import { goto } from '$app/navigation';
     import {
 	    isWorkspaceSelected,
         selectedWorkspace,
-        backendNodesData,
-        canvasDataLoadedForWorkspace,
     } from '$lib/stores';
     import {
         getAllNodes as getNodesBackendQuery,
@@ -31,14 +41,10 @@
     const API_BASE_URI = env.PUBLIC_SINDIT_BACKEND_API_BASE_URI
 
 
-    let workspace: Workspace;
     let workspaces: Workspace[] = [];
 	let searchQuery = '';
-	let _selectedWorkspace = '';
 	let filteredWorkspaces: Workspace[] = [];
-    const nodesState = getNodesState();
-    const connectionsState = getConnectionsState();
-    const propertiesState = getPropertiesState();
+    const session = getSessionState();
 	$: {
 		if (searchQuery === '') {
             filteredWorkspaces = workspaces.map(workspace => workspace);
@@ -57,63 +63,150 @@
         }
     };
 
+    // A switch (or a create, which switches) runs one at a time for the whole app. From its
+    // start no write is sent, it waits for the writes already sent, and answers to earlier
+    // requests are dropped: the backend may switch before it answers (FE-05). The data shown
+    // stays until the backend has switched.
 	async function selectWorkspace(workspace: Workspace) {
+        if (get(workspaceSwitching)) return;
+        const previous = get(selectedWorkspace);
+        const login = currentLogin();
+        const token = beginWorkspaceSwitch();
+        const scope = currentScope();
         try {
-            // Set the selected workspace
+            await writesSettled();
+            if (!isCurrentScope(scope)) return;
             await switchWorkspace(workspace.uri);
-            _selectedWorkspace = workspace.name;
-            selectedWorkspace.set(_selectedWorkspace);
-            // Clear all state data - each page will load its own data when needed
-            nodesState.deleteAllNodes();
-            connectionsState.deleteAllConnections();
-            propertiesState.deleteAllProperties();
-            // Clear the JSON editor data
-            backendNodesData.set([]);
-            // Reset canvas data loaded cache so it reloads on next visit
-            canvasDataLoadedForWorkspace.set('');
+            // Signed out meanwhile: nothing of this switch is shown
+            if (!isCurrentScope(scope)) return;
+            // Clear the previous workspace's data; each page loads the new workspace's data
+            // when it needs it (FE-04)
+            session.reset('workspace');
+            selectedWorkspace.set(workspace.name);
+            isWorkspaceSelected.set(true);
+            setWorkspaceUnconfirmed(false);
 
             toastState.add('Workspace Switched', `Switched to workspace: ${workspace.name}`, 'success');
         } catch (err) {
+            if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             if (err) console.error('Error switching workspace:', err);
-            if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
+            const active = await settleFailedSwitch(previous, scope);
+            // Signed out meanwhile
+            if (!isCurrentLogin(login)) return;
+            if (active === workspace.name) {
+                // Switched, with the answer lost
+                toastState.add('Workspace Switched', `Switched to workspace: ${workspace.name}`, 'info');
+            } else if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
                 toastState.add('Authentication Required', 'You must sign in to switch workspaces.', 'error');
             } else {
                 toastState.add('Error', 'Failed to switch workspace.', 'error');
             }
+        } finally {
+            endWorkspaceSwitch(token);
         }
 	}
+
+    /**
+     * After a failed switch (or create): the backend may have switched with the answer lost.
+     * Asks it which workspace is active before writes are allowed again; the data shown stays
+     * only if that is still `previous`, otherwise it is cleared. Returns the active name. If it
+     * couldn't be read, none is selected and writes stay refused until the active workspace
+     * is known again (a switch, or a later lookup); switching to a workspace still works.
+     */
+    async function settleFailedSwitch(previous: string, scope: number): Promise<string> {
+        // Unknown until a lookup names the active workspace (this one, or a later one)
+        setWorkspaceUnconfirmed(true);
+        const active = await getCurrentWorkspace();
+        if (!isCurrentScope(scope)) return '';
+        if (!active.name || active.name !== previous) session.reset('workspace');
+        return active.name;
+    }
 
     function onCreateWorkspace() {
         modalStore.trigger(modalCreateNewDashboard);
     }
 
     async function createWorkspace(workspaceName: string) {
+        if (get(workspaceSwitching)) return;
+        const previous = get(selectedWorkspace);
+        const login = currentLogin();
+        const token = beginWorkspaceSwitch();
+        let scope = currentScope();
         try {
+            await writesSettled();
+            if (!isCurrentScope(scope)) return;
             await switchWorkspace(workspaceName);
-            // Reload list and get the now-active workspace from backend
-            await getWorkspaces();
+            if (!isCurrentScope(scope)) return;
+            // The backend is in the new workspace now: clear the previous one's data, and
+            // select none until the backend has said which one is active
+            session.reset('workspace');
+            selectedWorkspace.set('');
+            isWorkspaceSelected.set(false);
+            // Writes wait until a lookup names the active workspace (this one, or a later one,
+            // e.g. from the page opened again meanwhile)
+            setWorkspaceUnconfirmed(true);
+            scope = currentScope();
             const activeWorkspace = await getCurrentWorkspace();
-            _selectedWorkspace = activeWorkspace.name;
-            // Clear stale state so pages reload fresh for the new workspace
-            nodesState.deleteAllNodes();
-            connectionsState.deleteAllConnections();
-            propertiesState.deleteAllProperties();
-            backendNodesData.set([]);
-            canvasDataLoadedForWorkspace.set('');
+            if (!isCurrentScope(scope)) return;
+            await getWorkspaces();
+            if (!isCurrentScope(scope)) return;
+            if (!activeWorkspace.name) {
+                // Which workspace is active is unknown: writes stay refused until it is known
+                toastState.add('Error', 'The workspace was created, but the active workspace could not be read. Reload the page.', 'error');
+                return;
+            }
             toastState.add('Workspace Created', `Workspace "${activeWorkspace.name}" has been created and activated.`, 'success');
         } catch (err) {
+            if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             if (err) console.error('Error creating workspace:', err);
+            const active = await settleFailedSwitch(previous, scope);
+            if (!isCurrentLogin(login)) return;
+            if (active && active === workspaceName) {
+                // The answer was lost, but the backend says the workspace asked for is active
+                // (it may have existed before): report only that
+                const listedIn = currentScope();
+                await getWorkspaces();
+                if (!isCurrentScope(listedIn)) return;
+                toastState.add('Workspace Active', `Workspace "${active}" is now active.`, 'info');
+                return;
+            }
             if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
                 toastState.add('Authentication Required', 'You must sign in to create a workspace.', 'error');
             } else {
                 toastState.add('Error', 'Failed to create workspace.', 'error');
             }
+        } finally {
+            endWorkspaceSwitch(token);
         }
     }
 
+    // The session scope the list shown was loaded in (null: not loaded yet), and the sign-in
+    // the page opened in
+    let listScope: number | null = null;
+    const pageLogin = currentLogin();
+    // A switch that settled while the page was open (also one started before it opened)
+    // dropped the list's answer: load it again for the new scope, whatever the outcome, so
+    // the user can choose a workspace (not after a sign-out)
+    $: if (listScope !== null && listScope !== $sessionScope && !$workspaceSwitching) {
+        if (isCurrentLogin(pageLogin)) reloadAfterSwitch();
+    }
+
+    async function reloadAfterSwitch() {
+        const scope = currentScope();
+        await getWorkspaces();
+        // Signed out meanwhile (e.g. the list got a 401): send nothing more
+        if (!isCurrentScope(scope)) return;
+        // None selected (the outcome of a switch was unknown): ask again which one is active
+        if (!get(selectedWorkspace)) await getCurrentWorkspace();
+    }
+
     async function getWorkspaces(): Promise<void> {
+        const scope = currentScope();
+        listScope = scope;
         try {
             const workspaceList = await listWorkspaces();
+            // Signed out or switched meanwhile: the list belongs to the earlier session
+            if (!isCurrentScope(scope)) return;
 
             // Backend returns array of workspace objects with name, uri, and is_default
             if (Array.isArray(workspaceList)) {
@@ -122,6 +215,7 @@
                 console.error('Unexpected workspace response format:', workspaceList);
             }
         } catch (err) {
+            if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             if (err) console.error('Error listing workspaces:', err);
             if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
                 toastState.add('Authentication Required', 'You must sign in to view workspaces.', 'error');
@@ -134,12 +228,12 @@
 
 
     onMount(async () => {
+        const scope = currentScope();
         await getWorkspaces();
+        // Signed out (e.g. the list got a 401) or a switch began meanwhile: send nothing more
+        if (!isCurrentScope(scope)) return;
         try {
-            workspace = await getCurrentWorkspace();
-            if (isWorkspaceSelected) {
-                _selectedWorkspace = workspace.name;
-            }
+            await getCurrentWorkspace();
         } catch (err) {
             if (err) console.error('Error getting current workspace:', err);
             if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
@@ -187,6 +281,7 @@
           <div class="flex gap-3 w-full sm:w-auto">
             <button
               class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex-1 sm:flex-none justify-center"
+              disabled={$workspaceSwitching}
               on:click={onCreateWorkspace}
             >
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -228,6 +323,7 @@
             {#if !searchQuery}
               <button
                 class="px-6 py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5"
+                disabled={$workspaceSwitching}
                 on:click={onCreateWorkspace}
               >
                 Create Your First Workspace
@@ -241,7 +337,7 @@
             <div class="group relative">
               <div
                 class="w-full bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6 transition-all duration-300 hover:shadow-xl hover:-translate-y-1 transform
-                  {workspace.name === _selectedWorkspace ? 'ring-2 ring-violet-500 bg-violet-50 dark:bg-violet-900/20' : 'hover:border-violet-300 dark:hover:border-violet-600'}"
+                  {workspace.name === $selectedWorkspace ? 'ring-2 ring-violet-500 bg-violet-50 dark:bg-violet-900/20' : 'hover:border-violet-300 dark:hover:border-violet-600'}"
                 id={"workspace-" + workspace.name}
                 title={workspace.uri}
               >
@@ -251,7 +347,7 @@
                 </h3>
 
                 <!-- Status Badge -->
-                {#if workspace.name === _selectedWorkspace}
+                {#if workspace.name === $selectedWorkspace}
                   <div class="inline-flex items-center gap-1 px-3 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 text-sm font-medium rounded-full">
                     <div class="w-2 h-2 bg-green-500 rounded-full"></div>
                     Active
@@ -264,8 +360,9 @@
                 {/if}
 
                 <!-- Switch Button (shown on hover) -->
-                {#if workspace.name !== _selectedWorkspace}
+                {#if workspace.name !== $selectedWorkspace}
                   <button
+                    disabled={$workspaceSwitching}
                     class="absolute inset-x-0 bottom-0 w-full py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-b-2xl transition-all duration-200 opacity-0 group-hover:opacity-100 transform translate-y-full group-hover:translate-y-0"
                     on:click={() => selectWorkspace(workspace)}
                   >

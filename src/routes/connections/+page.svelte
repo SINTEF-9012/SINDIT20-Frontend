@@ -1,5 +1,9 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { isStaleResponse } from '$lib/errors';
+    import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '$lib/session-state';
+    import { selectedWorkspace } from '$lib/stores';
+    import { get } from 'svelte/store';
     import { getConnectionsState } from "$lib/components/states/connections.svelte";
     import type { Connection } from "$lib/types";
     import { deleteNode as deleteNodeQuery } from "$apis/sindit-backend/kg";
@@ -24,10 +28,27 @@
         }
 	}
 
-    // Load connections data when the page mounts
-    onMount(async () => {
-        await connectionsState.updateConnectionsFromBackend();
-    });
+    // Load connections when the page opens, and again when the session scope or workspace
+    // changes while it is open (a switch that finishes meanwhile): the reset cleared the list
+    // and dropped the earlier answer (FE-04, FE-05)
+    let loadedFor: string | null = null;
+    async function loadConnections() {
+        loadedFor = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
+        try {
+            await connectionsState.updateConnectionsFromBackend();
+        } catch (err) {
+            if (!isStaleResponse(err)) console.error('Error loading connections:', err);
+        }
+    }
+    onMount(loadConnections);
+    $: if (
+        loadedFor !== null &&
+        !$workspaceSwitching &&
+        $selectedWorkspace &&
+        `${$sessionScope}\n${$selectedWorkspace}` !== loadedFor
+    ) {
+        loadConnections();
+    }
 
     function handleDeleteConnection(event: MouseEvent, connection: Connection) {
         event.preventDefault();
@@ -35,19 +56,26 @@
     }
 
     async function onRefreshConnections() {
+        const scope = currentScope();
         try {
             // First, trigger backend to refresh connections
             await refreshConnectionsQuery();
+            // Signed out or switched workspace meanwhile: nothing more to show or send
+            if (!isCurrentScope(scope)) return;
             toastState.add('Refresh Triggered', 'Refreshing connections from sources...', 'info');
 
             // Wait a bit for backend to complete refresh
             await new Promise(resolve => setTimeout(resolve, 1000));
+            // Not for a session or workspace that ended meanwhile
+            if (!isCurrentScope(scope)) return;
 
             // Then reload connections from backend into state
             await connectionsState.updateConnectionsFromBackend();
             connections = connectionsState.connections;
             toastState.add('Connections Refreshed', 'Connections list has been updated.', 'success');
         } catch (err) {
+            // Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+            if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
                 toastState.add('Authentication Required', 'You must sign in to refresh connections.', 'error');
             } else {
@@ -73,8 +101,22 @@
     }
 
     async function onDeleteConnection(connection: Connection): Promise<void> {
+        const scope = currentScope();
         console.log("Deleting connection", connection);
-        await deleteNodeQuery(connection.id);
+        try {
+            await deleteNodeQuery(connection.id);
+        } catch (err) {
+            // Signed out or switched workspace meanwhile: the list belongs to another one now
+            if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+            // Refused (e.g. while a workspace switch runs) or failed: say so, keep the entry
+            toastState.add(
+                'Error',
+                `Failed to delete connection: ${err instanceof Error ? err.message : err}`,
+                'error'
+            );
+            return;
+        }
+        if (!isCurrentScope(scope)) return;
         connectionsState.deleteConnection(connection.id);
         connections = connectionsState.connections;
     }
@@ -83,13 +125,19 @@
 
     async function onTestConnection(connection: Connection) {
         testingConnectionId = connection.id;
+        const scope = currentScope();
         try {
             await refreshConnectionByUri(connection.id);
+            // Signed out or switched workspace meanwhile: nothing more to show or send
+            if (!isCurrentScope(scope)) return;
             await new Promise(resolve => setTimeout(resolve, 1500));
+            if (!isCurrentScope(scope)) return;
             await connectionsState.updateConnectionsFromBackend();
             connections = connectionsState.connections;
             toastState.add('Connection Tested', `Status updated for "${connection.connectionName}".`, 'info');
         } catch (err) {
+            // Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+            if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             toastState.add('Test Failed', 'Could not test connection.', 'error');
         } finally {
             testingConnectionId = null;
