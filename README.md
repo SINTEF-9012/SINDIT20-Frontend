@@ -39,6 +39,8 @@ Limits (constants in `src/lib/contact-form.ts` and `src/lib/server/contact.ts`):
 
 ## Developing
 
+Use Node.js 22, as the Docker image does (20.9 or newer works; CI uses 23): `.npmrc` sets `engine-strict`, so `npm install` stops on an older version.
+
 Install dependencies with `npm install`, and start a development server:
 
 ```bash
