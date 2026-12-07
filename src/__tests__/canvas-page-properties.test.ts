@@ -320,7 +320,7 @@ describe('nodes without a label (FE-14)', () => {
 		return rest;
 	};
 	const foreignAsset = {
-		uri: 'https://example.org/plant/pump',
+		uri: 'urn:example:plant:pump',
 		class_uri: nodeClasses.AbstractAsset,
 		assetDescription: '',
 		assetProperties: []
@@ -329,6 +329,8 @@ describe('nodes without a label (FE-14)', () => {
 		unlabelled(backendAsset('ws/pump', ['ws/plain'])),
 		foreignAsset,
 		unlabelled(backendProperty('ws/plain', 'AbstractAssetProperty', { propertyName: undefined })),
+		// A blank label counts as none
+		backendProperty('ws/group', 'PropertyCollection', { label: '  ', propertyName: undefined }),
 		{
 			uri: uri('ws/broker'),
 			class_uri: nodeClasses.Connection,
@@ -342,22 +344,25 @@ describe('nodes without a label (FE-14)', () => {
 		await openCanvas(nodes);
 
 		await waitFor(() =>
-			expect(drawnNodeIds()).toEqual(['https://example.org/plant/pump', 'ws/plain', 'ws/pump'])
+			expect(drawnNodeIds()).toEqual(['urn:example:plant:pump', 'ws/group', 'ws/plain', 'ws/pump'])
 		);
+		expect(drawnName('ws/group')).toBe('ws/group');
 		expect(drawnName('ws/pump')).toBe('ws/pump');
 		expect(drawnName('ws/plain')).toBe('ws/plain');
-		expect(drawnName('https://example.org/plant/pump')).toBe('https://example.org/plant/pump');
+		expect(drawnName('urn:example:plant:pump')).toBe('urn:example:plant:pump');
 		await waitFor(() => expect(drawnLinkIds()).toEqual(['asset-property-ws/pump-ws/plain']));
 	});
 
 	it('keeps an unlabelled connection, named by its URI', async () => {
 		await openCanvas(nodes);
-		await waitFor(() => expect(drawnNodeIds()).toHaveLength(3));
+		await waitFor(() => expect(drawnNodeIds()).toHaveLength(4));
 
 		expect(states.connectionsState.getAllConnectionNodes()).toEqual([
 			expect.objectContaining({ id: uri('ws/broker'), connectionName: 'ws/broker' })
 		]);
 		expect(storedProperty('ws/plain')).toMatchObject({ propertyName: 'ws/plain' });
+		// The properties state names them as the canvas does
+		expect(storedProperty('ws/group')).toMatchObject({ propertyName: 'ws/group' });
 	});
 });
 

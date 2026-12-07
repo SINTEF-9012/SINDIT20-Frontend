@@ -312,7 +312,6 @@ export class Properties {
 			);
 		} else if (class_type === 'PropertyCollection') {
 			// Add PropertyCollection to properties state so lookups and UI can resolve labels
-			const propertyName = node.propertyName || node.label || node.uri || 'PropertyCollection';
 			const newProperty = {
 				id: node.uri,
 				nodeType: 'PropertyCollection',
