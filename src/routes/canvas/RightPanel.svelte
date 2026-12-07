@@ -984,6 +984,9 @@
 		try {
 			const rel = $rightPanelState.data;
 			await deleteRelationship(rel.id);
+			// An unfinished edit of this relationship is over: a relationship later stored under
+			// its URI gets a new replacement
+			replacementIds.delete(rel.id);
 			linksState.relationships.update((arr) => arr.filter((r) => r.id !== rel.id));
 			toastState.add('Relationship Deleted', 'Relationship removed.', 'info');
 			kgRefreshTrigger.update((n) => n + 1);

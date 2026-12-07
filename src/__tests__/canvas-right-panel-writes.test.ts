@@ -190,6 +190,25 @@ describe('relationship edit (FE-17)', () => {
 		expect(second.id).toBe(first.id);
 		await waitFor(() => expect(relationships()).toEqual([second]));
 	});
+
+	it('uses a new replacement URI after the relationship was deleted by hand', async () => {
+		// The first create may have been stored although its answer was lost
+		backend.createRelationship.mockRejectedValueOnce(new Error('Gateway Timeout'));
+		await editDescription('Drive shaft');
+		await waitFor(() => expect(errors()).toHaveLength(1));
+		const first = backend.createRelationship.mock.calls[0][0];
+
+		// The user deletes the relationship from the open form instead
+		await fireEvent.click(button('Delete'));
+		await waitFor(() => expect(backend.deleteRelationship).toHaveBeenCalledWith('rel-1'));
+		await waitFor(() => expect(relationships()).toEqual([]));
+
+		// A relationship stored again under that URI is edited later
+		states.linksState.setRelationships([original]);
+		await editDescription('Main shaft');
+		await waitFor(() => expect(backend.createRelationship).toHaveBeenCalledTimes(2));
+		expect(backend.createRelationship.mock.calls[1][0].id).not.toBe(first.id);
+	});
 });
 
 describe('asset creation (FE-21, FE-22)', () => {
