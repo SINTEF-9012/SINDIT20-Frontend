@@ -222,6 +222,16 @@ function drag(id: string, dx: number, dy: number, shift = false, over = id) {
 	drawnNode(over).dispatchEvent(mouse('mouseup', dx, dy));
 }
 
+/** A touch event for touch point `identifier` at (x, y), sent to drawn node `id`. */
+function touch(type: string, id: string, identifier: number, x: number, y: number) {
+	const e = new Event(type, { bubbles: true, cancelable: true });
+	Object.defineProperty(e, 'view', { value: document.defaultView });
+	Object.defineProperty(e, 'changedTouches', {
+		value: [{ identifier, clientX: x, clientY: y }]
+	});
+	drawnNode(id).dispatchEvent(e);
+}
+
 function chooseLayout(layout: string) {
 	const select = container.querySelector<HTMLSelectElement>('#layout-select')!;
 	select.value = layout;
@@ -532,6 +542,47 @@ describe('canvas page with a fixed layout (grid)', () => {
 		expect(storedNode('b')?.fx ?? null).toBeNull(); // grid places are not stored as pins
 	});
 
+	it('stores the new place of each pinned node when two touch drags overlap', async () => {
+		await addNodes('a', 'b', 'c');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		drag('a', 0, 0, true); // Shift-clicks pin both where they are
+		drag('b', 0, 0, true);
+		const a = { x: nodeDatum('a').x!, y: nodeDatum('a').y! };
+		const b = { x: nodeDatum('b').x!, y: nodeDatum('b').y! };
+
+		touch('touchstart', 'a', 1, 0, 0);
+		touch('touchmove', 'a', 1, 40, 30); // the first finger moves a
+		touch('touchstart', 'b', 2, 0, 0); // a second finger takes b
+		touch('touchend', 'a', 1, 40, 30); // the first lets go without moving again
+		touch('touchmove', 'b', 2, -20, 10);
+		touch('touchend', 'b', 2, -20, 10);
+
+		expect(storedNode('a')).toMatchObject({ fx: a.x + 40, fy: a.y + 30 });
+		expect(storedNode('b')).toMatchObject({ fx: b.x - 20, fy: b.y + 10 });
+	});
+
+	it('does not redraw for a layout chosen during a refresh once a newer choice is drawn', async () => {
+		await addNodes('a', 'b');
+		await waitFor(() => expect(allFixed()).toBe(true));
+		let finishNodes!: (nodes: AbstractAsset[]) => void;
+		backend.getAllNodes.mockReturnValue(new Promise((r) => (finishNodes = r)));
+		backend.getAllRelationships.mockResolvedValue([]);
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		chooseLayout('circular'); // waits for the refresh
+
+		finishNodes([asset('a'), asset('b'), asset('c')]);
+		await waitFor(() => expect(storedNode('c')).toBeDefined());
+		await sleep(20); // the refresh has ended; circular waits for the redraw for {a, b, c}
+		chooseLayout('force'); // drawn at once; the redraw is no longer due
+		const forceDrawn = drawnNodes();
+		expect(forceDrawn).toHaveLength(3);
+		await sleep(300); // past circular's 150 ms fallback
+
+		expect(drawnNodes()).toEqual(forceDrawn);
+		forceDrawn.forEach((el, i) => expect(drawnNodes()[i]).toBe(el)); // the same elements
+	});
+
 	it('applies a layout chosen during a refresh once, to the loaded nodes', async () => {
 		await addNodes('a', 'b');
 		await waitFor(() => expect(allFixed()).toBe(true));
@@ -604,5 +655,49 @@ describe('canvas page with a fixed layout (grid)', () => {
 
 		expect(nodeDatum('a')).toMatchObject({ x: 777, y: 888, fx: 777, fy: 888 });
 		expect(String(svg.__zoom)).toBe(zoomBefore);
+	});
+});
+
+describe('canvas page switching back to the force layout', () => {
+	beforeEach(async () => {
+		await mountCanvas();
+	});
+
+	const place = (id: string) => ({ x: nodeDatum(id).x, y: nodeDatum(id).y });
+	const gridPlace = (id: string) => ({ x: nodeDatum(id).fx, y: nodeDatum(id).fy });
+
+	it("starts from the force layout's places, not the fixed layout's", async () => {
+		await addNodes('a', 'b', 'c');
+		await sleep(300);
+		const forcePlaces = { a: place('a'), b: place('b'), c: place('c') };
+		chooseLayout('grid'); // remembers where the force layout had the nodes
+		await addNodes('a', 'b', 'c', 'd'); // d arrives under the grid
+		await waitFor(() => expect(nodeDatum('d').fx).not.toBeNull());
+		const grid = { a: gridPlace('a'), d: gridPlace('d') };
+		expect(grid.a).not.toEqual(forcePlaces.a);
+		// The grid's places reach the store as the nodes' positions
+		await waitFor(() => expect(storedNode('a')?.position).toEqual(grid.a));
+
+		chooseLayout('force');
+
+		for (const id of ['a', 'b', 'c'] as const) {
+			expect(place(id)).toEqual(forcePlaces[id]);
+			expect(nodeDatum(id).fx ?? null).toBeNull();
+		}
+		// A node the force layout never placed starts somewhere new, not on its grid place
+		expect(place('d')).not.toEqual(grid.d);
+	});
+
+	it('keeps a pinned node where it is pinned', async () => {
+		await addNodes('a', 'b');
+		await sleep(300);
+		chooseLayout('grid');
+		await waitFor(() => expect(nodeDatum('a').fx).not.toBeNull());
+		drag('a', 15, 25, true); // Shift-drag pins a under the grid
+		const pinned = { fx: storedNode('a')!.fx, fy: storedNode('a')!.fy };
+
+		chooseLayout('force');
+
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, x: pinned.fx, y: pinned.fy });
 	});
 });
