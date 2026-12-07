@@ -3,9 +3,12 @@
 	import { listSecretPaths, storeSecret } from '$apis/sindit-backend/vault';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
+	import { getModalStore } from '@skeletonlabs/skeleton';
+	import { confirmDialog } from '$lib/utils/confirm';
 	import { KeyIcon, PlusIcon, RefreshCwIcon, EyeIcon, EyeOffIcon } from 'svelte-feather-icons';
 
 	const toastState = getToastState();
+	const modalStore = getModalStore();
 
 	let secretPaths: string[] = [];
 	let loading = false;
@@ -49,22 +52,60 @@
 
 	onMount(loadPaths);
 
+	// The path is trimmed, the value never: spaces can be part of a secret (FE-32). A path that
+	// is already stored is replaced only after the user confirmed it (FE-33).
 	async function handleStore() {
-		if (!newPath.trim() || !newValue.trim()) return;
+		const path = newPath.trim();
+		const value = newValue;
+		if (!path || !value.trim()) return;
+		submitting = true;
+		// Whether the path is stored; undefined when the list can't be read
+		let exists: boolean | undefined;
+		try {
+			// A fresh list: the one on the page may be older than a save from another tab
+			exists = ((await listSecretPaths()).secret_paths ?? []).includes(path);
+		} catch {
+			exists = undefined;
+		}
+		if (exists === false) {
+			await saveSecret(path, value);
+			return;
+		}
+		submitting = false;
+		// Replacing loses the stored value, so ask also when it can't be told
+		modalStore.trigger(
+			confirmDialog(
+				'Replace secret?',
+				exists
+					? `A secret is already stored at "${path}". Saving replaces its value.`
+					: `Could not check whether a secret is stored at "${path}". If one is, saving replaces its value.`,
+				'Save',
+				() => saveSecret(path, value)
+			)
+		);
+	}
+
+	async function saveSecret(path: string, value: string) {
 		submitting = true;
 		try {
-			await storeSecret(newPath.trim(), newValue.trim());
-			toastState.add('Secret Stored', `Secret at "${newPath.trim()}" has been saved.`, 'info');
-			// Refresh list and reset form
-			await loadPaths();
+			await storeSecret(path, value);
+			toastState.add('Secret Stored', `Secret at "${path}" has been saved.`, 'info');
+			// Reset the form, masked again for the next secret (FE-49), and refresh the list
 			newPath = '';
 			newValue = '';
+			showValue = false;
 			showAddForm = false;
+			await loadPaths();
 		} catch (err) {
 			toastState.add('Error', `Failed to store secret: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			submitting = false;
 		}
+	}
+
+	function openAddForm() {
+		showValue = false;
+		showAddForm = true;
 	}
 
 	function cancelAdd() {
@@ -112,7 +153,7 @@
 					<div class="flex gap-3 w-full sm:w-auto">
 						<button
 							class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex-1 sm:flex-none justify-center"
-							on:click={() => (showAddForm = true)}
+							on:click={openAddForm}
 						>
 							<PlusIcon size="20" />
 							Add Secret
@@ -236,7 +277,7 @@
 						{#if !searchQuery}
 							<button
 								class="px-6 py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-medium rounded-xl transition-all duration-200 shadow-lg"
-								on:click={() => (showAddForm = true)}
+								on:click={openAddForm}
 							>
 								Add First Secret
 							</button>
