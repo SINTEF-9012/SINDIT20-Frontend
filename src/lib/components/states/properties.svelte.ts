@@ -510,7 +510,7 @@ export class Properties {
 			this.addProperty(newProperty);
 			await createAbstractAssetPropertyQuery(newProperty);
 			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function! (See create-new-node-property.svelte)
+			// Property needs to be added to the asset node outside this function!
 		} catch (error) {
 			this.toastState.add('Failed to create property node', error as string, 'error');
 			this.deleteProperty(newProperty.id);
@@ -552,7 +552,7 @@ export class Properties {
 				propertyConnection: { uri: connectionURI }
 			});
 			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function! (See create-new-node-property.svelte)
+			// Property needs to be added to the asset node outside this function!
 		} catch (error) {
 			this.toastState.add('Failed to create property node', error as string, 'error');
 			this.deleteProperty(newProperty.id);
@@ -587,7 +587,7 @@ export class Properties {
 			this.addProperty(newProperty);
 			await createS3PropertyQuery(newProperty);
 			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function! (See create-new-node-property.svelte)
+			// Property needs to be added to the asset node outside this function!
 		} catch (error) {
 			this.toastState.add('Failed to create property node', error as string, 'error');
 			this.deleteProperty(newProperty.id);

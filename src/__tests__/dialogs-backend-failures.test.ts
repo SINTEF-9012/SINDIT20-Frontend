@@ -9,7 +9,6 @@ import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import type { DataspacesState } from '$lib/components/states/dataspace-state.svelte';
 import type { Connections } from '$lib/components/states/connections.svelte';
 import type { Nodes } from '$lib/components/states/nodes-state.svelte';
-import { getNodeIdFromBackendUri } from '$lib/utils';
 import { escapeHtml } from '$lib/utils/confirm';
 import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
 
@@ -72,7 +71,6 @@ import DataspacesPage from '../routes/dataspaces/+page.svelte';
 import ConnectionsPage from '../routes/connections/+page.svelte';
 import WorkspacesPage from '../routes/workspaces/+page.svelte';
 import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
-import CreateNewNode from '$lib/modals/create-new-node.svelte';
 import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
 import CreateNew from '$lib/modals/create-new.svelte';
 
@@ -256,40 +254,6 @@ describe('dataspace results (FE-16)', () => {
 });
 
 describe('a failed create keeps its dialog open (FE-31)', () => {
-	it('node: no success message, the dialog and the form stay', async () => {
-		api.createAbstractNode.mockRejectedValue(new Error('Error performing POST request 500'));
-		openModal(CreateNewNode, { type: 'component', component: 'createNewNode' });
-		await waitFor(() => expect(container.querySelector('#node-label')).not.toBeNull());
-
-		await fireEvent.input(container.querySelector('#node-label')!, { target: { value: 'Pump' } });
-		await fireEvent.click(button('Create Node')!);
-
-		await waitFor(() => expect(errors()).toHaveLength(1));
-		expect(errors()[0].message).toContain('500');
-		expect(titles()).not.toContain('Node Created');
-		expect(modals()).toHaveLength(1);
-		expect((container.querySelector('#node-label') as HTMLInputElement).value).toBe('Pump');
-	});
-
-	it('node: a failed create under an id already shown leaves that node', async () => {
-		openModal(CreateNewNode, { type: 'component', component: 'createNewNode' });
-		const pump = 'http://sindit#ws-a/pump';
-		const existing = states.nodesState.addAbstractAssetNode(
-			getNodeIdFromBackendUri(pump),
-			'Pump',
-			'Stored',
-			[]
-		);
-		api.createAbstractNode.mockRejectedValue(new Error('Error performing POST request 500'));
-
-		await expect(
-			states.nodesState.createAbstractAssetNode('Pump', '', { x: 2, y: 2 }, pump)
-		).rejects.toThrow('500');
-
-		expect(get(states.nodesState.visualizableNodes)).toEqual([existing]);
-		expect(titles()).toEqual([]);
-	});
-
 	it('connection: no success message, the dialog stays', async () => {
 		api.createConnectionNode.mockRejectedValue(new Error('Error performing POST request 422'));
 		openModal(CreateNewConnection, { type: 'component', component: 'createNewConnection' });

@@ -40,8 +40,6 @@ export const nodeClasses = {
 
 // node
 export const selectedNodes = writable<string[]>([]);
-export const selectedNodeId = writable('');
-export const nodeSize = 100;
 export const createNodeMode = writable(false);
 export const backendNodesData = writable<unknown[]>([]);
 // Track whether canvas data has been loaded for the current workspace
@@ -52,7 +50,6 @@ export const kgRefreshTrigger = writable<number>(0);
 // was open is still due when the canvas opens again
 export const kgRefreshLoaded = writable<number>(0);
 // links
-export const selectedLinkId = writable('');
 export const createLinkMode = writable(false);
 
 // connections

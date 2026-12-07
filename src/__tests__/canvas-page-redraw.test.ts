@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { render, waitFor, cleanup } from '@testing-library/svelte';
 import { tick } from 'svelte';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { get } from 'svelte/store';
 import type { StoredNode } from '$lib/utils/canvas-redraw';
 import type { AbstractAsset, Relationship } from '$lib/types';
@@ -457,6 +459,46 @@ describe('canvas page redraws when the graph changes (FE-02)', () => {
 
 		await waitFor(() => expect(drawnNodeIds()).toEqual([]));
 		expect(tooltip.style.opacity).toBe('0');
+	});
+});
+
+// Every component's and style sheet's source: a global style in any of them applies to the
+// whole app. Read from disk: the tests' module loader returns style sheets empty.
+const srcDir = join(process.cwd(), 'src'); // vitest runs from the repository root
+const styleSources = Object.fromEntries(
+	readdirSync(srcDir, { recursive: true, encoding: 'utf8' })
+		.filter((file) => /\.(svelte|css|postcss)$/.test(file))
+		.map((file) => [`/src/${file.split(sep).join('/')}`, readFileSync(join(srcDir, file), 'utf8')])
+);
+
+describe('canvas link colours (FE-44)', () => {
+	it('draws each link in its relationship type colour', async () => {
+		await mountCanvas();
+		await addNodes('a', 'b', 'c');
+		const dependsOn = { ...relationship('r2', 'b', 'c'), relationshipType: 'dependsOn' };
+		states.linksState.setRelationships([relationship('r1', 'a', 'b'), dependsOn]);
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1', 'relationship-r2']));
+
+		const stroke = (id: string) =>
+			Array.from(container.querySelectorAll('g.link'))
+				.find((el) => datum(el).id === id)!
+				.querySelector('.link-line')!
+				.getAttribute('stroke');
+		expect(stroke('relationship-r1')).toBe('#34d399'); // connectedTo
+		expect(stroke('relationship-r2')).toBe('#f87171'); // dependsOn
+	});
+
+	// The legacy `svg/link.svelte` styled every `.link-line` (one grey stroke, opacity 0.8):
+	// CSS wins over SVG attributes, so the colours per type and the highlight dimming were lost.
+	// The tests don't load component CSS, hence a check of the sources.
+	it('has no style that sets the stroke or opacity of every link line', () => {
+		// `.link-line` or `:global(.link-line)` alone as a selector (not e.g. under `:hover`)
+		const rule = /(?:^|[(,}])\s*\.link-line\)?\s*\{[^}]*(?<![-\w])(stroke|opacity)\s*:/m;
+		const overriding = Object.entries(styleSources)
+			.filter(([, source]) => rule.test(source))
+			.map(([file]) => file);
+		expect(Object.keys(styleSources)).toContain('/src/app.postcss');
+		expect(overriding).toEqual([]);
 	});
 });
 

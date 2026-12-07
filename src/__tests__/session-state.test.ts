@@ -9,8 +9,6 @@ import {
 	isWorkspaceSelected,
 	nodeClasses,
 	rightPanelState,
-	selectedLinkId,
-	selectedNodeId,
 	selectedNodes,
 	selectedWorkspace
 } from '$lib/stores';
@@ -129,8 +127,6 @@ async function fillSession() {
 	isWorkspaceSelected.set(true);
 	canvasDataLoadedForWorkspace.set('ws-a');
 	selectedNodes.set(['ws-a/pump']);
-	selectedNodeId.set('ws-a/pump');
-	selectedLinkId.set('rel-a');
 	createNodeMode.set(true);
 	createLinkMode.set(true);
 	rightPanelState.set({ type: 'node', mode: 'update', data: { id: 'ws-a/pump' } });
@@ -151,8 +147,6 @@ function expectDataCleared() {
 	expect(get(backendNodesData)).toEqual([]);
 	expect(get(canvasDataLoadedForWorkspace)).toBe('');
 	expect(get(selectedNodes)).toEqual([]);
-	expect(get(selectedNodeId)).toBe('');
-	expect(get(selectedLinkId)).toBe('');
 	expect(get(createNodeMode)).toBe(false);
 	expect(get(createLinkMode)).toBe(false);
 	expect(get(rightPanelState)).toEqual({ type: null, mode: 'create' });
