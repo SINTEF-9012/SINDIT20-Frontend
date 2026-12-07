@@ -87,9 +87,9 @@ export function fromFormText(text: string, original: unknown, field = 'The value
 	if (typeof original === 'number') {
 		const t = text.trim();
 		const n = Number(t);
-		// An integer whose JSON number wouldn't read back as the same integer (past 2^53, as
-		// JSON writes the shortest digits) stays text, as it was typed
-		if (INTEGER.test(t) && String(n) !== BigInt(t).toString()) return text;
+		// An integer the number doesn't represent exactly (rounded past 2^53) stays text, as it
+		// was typed
+		if (INTEGER.test(t) && (!Number.isFinite(n) || BigInt(n) !== BigInt(t))) return text;
 		return t !== '' && Number.isFinite(n) ? n : text;
 	}
 	if (typeof original === 'boolean') {

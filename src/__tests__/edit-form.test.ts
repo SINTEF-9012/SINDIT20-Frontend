@@ -95,14 +95,21 @@ describe('fromFormText', () => {
 		expect(JSON.stringify(sent)).toContain('"9223372036854775807"');
 		expect(fromFormText('9007199254740993', 42)).toBe('9007199254740993');
 		expect(fromFormText('9007199254740991', 42)).toBe(9007199254740991);
-		// 2^53 is written exactly as a JSON number; 2^60 is a double but JSON writes it as
-		// 1152921504606847000, another integer for the backend
 		expect(fromFormText('9007199254740992', 42)).toBe(9007199254740992);
-		expect(JSON.stringify(fromFormText('9007199254740992', 42))).toBe('9007199254740992');
-		expect(fromFormText('1152921504606846976', 42)).toBe('1152921504606846976');
 		expect(fromFormText('-0', 42)).toBe(-0);
 		expect(fromFormText('-9007199254740993', 42)).toBe('-9007199254740993');
 		expect(fromFormText('+7', 42)).toBe(7);
+		expect(fromFormText('1' + '0'.repeat(400), 42)).toBe('1' + '0'.repeat(400));
+	});
+
+	it('keeps an integer the number represents exactly a number, however JSON spells it', () => {
+		// 10^21 is written as 1e+21, 2^60 as 1152921504606847000: the same doubles
+		expect(fromFormText('1000000000000000000000', 42)).toBe(1e21);
+		expect(fromFormText('1152921504606846976', 42)).toBe(2 ** 60);
+	});
+
+	it('keeps the successor of 10^21 as text', () => {
+		expect(fromFormText('1000000000000000000001', 42)).toBe('1000000000000000000001');
 	});
 
 	it('leaves other literals unchecked', () => {
