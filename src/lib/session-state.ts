@@ -14,8 +14,6 @@ import {
 	createNodeMode,
 	isWorkspaceSelected,
 	rightPanelState,
-	selectedLinkId,
-	selectedNodeId,
 	selectedNodes,
 	selectedWorkspace
 } from '$lib/stores';
@@ -213,8 +211,6 @@ export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
 	backendNodesData.set([]);
 	canvasDataLoadedForWorkspace.set('');
 	selectedNodes.set([]);
-	selectedNodeId.set('');
-	selectedLinkId.set('');
 	createNodeMode.set(false);
 	createLinkMode.set(false);
 	rightPanelState.set({ type: null, mode: 'create' });

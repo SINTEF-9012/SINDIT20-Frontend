@@ -21,8 +21,6 @@
 	import { setDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import Navigation from '$lib/components/navigation.svelte';
 	import Toolbox from '$lib/components/toolbox.svelte';
-	import InfoDrawerNode from '$lib/components/info-drawer-node.svelte';
-	import InfoDrawerLink from '$lib/components/info-drawer-link.svelte';
 	import type { ModalComponent } from '@skeletonlabs/skeleton';
 	import { isBackendRunning, selectedWorkspace } from '$lib/stores';
 	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
@@ -101,24 +99,18 @@
 	);
 
 	// Modals
-	import CreateNewNode from '$lib/modals/create-new-node.svelte';
-	import CreateNewNodeProperty from '$lib/modals/create-new-node-property.svelte';
 	import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
 	import UpdateConnection from '$lib/modals/update-connection.svelte';
 	import CreateNewDataspace from '$lib/modals/create-new-dataspace.svelte';
 	import UpdateDataspace from '$lib/modals/update-dataspace.svelte';
-	import CreateNewLink from '$lib/modals/create-new-link.svelte';
 	import CreateNew from '$lib/modals/create-new.svelte';
 	import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
 
 	const modalRegistry: Record<string, ModalComponent> = {
-		createNewNode: { ref: CreateNewNode },
-		createNewNodeProperty: { ref: CreateNewNodeProperty },
 		createNewConnection: { ref: CreateNewConnection },
 		updateConnection: { ref: UpdateConnection },
 		createNewDataspace: { ref: CreateNewDataspace },
 		updateDataspace: { ref: UpdateDataspace },
-		createNewLink: { ref: CreateNewLink },
 		createNew: { ref: CreateNew },
 		publishToDataspace: { ref: PublishToDataspace }
 	};
@@ -233,10 +225,6 @@
 		<Navigation />
 	{:else if $drawerStore.id === 'toolbox'}
 		<Toolbox />
-	{:else if $drawerStore.id === 'info-drawer-node'}
-		<InfoDrawerNode />
-	{:else if $drawerStore.id === 'info-drawer-link'}
-		<InfoDrawerLink />
 	{/if}
 </Drawer>
 
