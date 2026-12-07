@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import type { ModalStore } from '@skeletonlabs/skeleton';
+import type { SessionState } from '$lib/session-state';
+import { AuthError } from '$lib/errors';
 
 // The vault page keeps spaces in a secret value (FE-32), asks before replacing a stored path
 // (FE-33), masks the next secret after a save (FE-49) and drops an older list response (FE-50).
@@ -18,12 +20,16 @@ import VaultPage from '../routes/vault/+page.svelte';
 
 let container: HTMLElement;
 let modalStore: ModalStore;
+let session: SessionState;
 
 function open() {
 	({ container } = render(SessionHarness, {
 		props: {
 			page: VaultPage,
-			onStates: (s: { modalStore: ModalStore }) => (modalStore = s.modalStore)
+			onStates: (s: { modalStore: ModalStore; session: SessionState }) => {
+				modalStore = s.modalStore;
+				session = s.session;
+			}
 		}
 	}));
 }
@@ -165,5 +171,89 @@ describe('vault page', () => {
 		await older.promise;
 		await new Promise((r) => setTimeout(r, 0));
 		expect(container.textContent).toContain('opcua/server');
+	});
+
+	it('saves a value of only spaces as typed (FE-32)', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+
+		await fillForm('opcua/server', '   ');
+		await fireEvent.click(button('Save Secret'));
+
+		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', '   '));
+	});
+
+	it('asks when the list answer has no list of paths (FE-33)', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		api.listSecretPaths.mockResolvedValue({});
+
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		expect(modals()[0].body).toContain('Could not check');
+		expect(api.storeSecret).not.toHaveBeenCalled();
+	});
+
+	it('neither writes nor asks when Cancel was clicked during the path check', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		const check = deferred<{ secret_paths: string[] }>();
+		api.listSecretPaths.mockReturnValueOnce(check.promise);
+
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await fireEvent.click(button('Cancel'));
+		check.resolve({ secret_paths: [] });
+		await check.promise;
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(modals()).toHaveLength(0);
+	});
+
+	it('neither writes nor asks after a sign-out during the path check', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		const check = deferred<{ secret_paths: string[] }>();
+		api.listSecretPaths.mockReturnValueOnce(check.promise);
+
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		session.reset('sign-out');
+		check.resolve({ secret_paths: [] });
+		await check.promise;
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(modals()).toHaveLength(0);
+	});
+
+	it('does not ask when the path check needs a sign-in', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		api.listSecretPaths.mockRejectedValue(new AuthError('Authentication required.'));
+
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(button('Save Secret').disabled).toBe(false));
+
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(modals()).toHaveLength(0);
+	});
+
+	it('does not write when confirmed after a sign-out', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+
+		await fillForm('mqtt/broker', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		session.reset('sign-out');
+		modals()[0].response!(true);
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.storeSecret).not.toHaveBeenCalled();
 	});
 });
