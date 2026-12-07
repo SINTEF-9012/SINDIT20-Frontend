@@ -7,6 +7,8 @@ import { json, type Cookies } from '@sveltejs/kit';
 import { env as envPublic } from '$env/dynamic/public';
 import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint';
 import { afterSwitch, runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
+import { endSignIn, hasEnded, requestStarted } from '$lib/server/proxy-sessions';
+import { randomUUID } from 'node:crypto';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
@@ -19,6 +21,16 @@ const HEALTH_TIMEOUT_MS = 5_000;
 // Time limit for a request body to arrive: a write holds a switch of its user until it has
 // finished, so an upload that stalls must not hold it longer than this
 const BODY_TIMEOUT_MS = 15_000;
+
+const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const;
+
+// Stores a token for sign-in `session` (see $lib/server/proxy-sessions, FE-11); a session from
+// before sign-in ids has none, so its token is marked as belonging to no sign-in.
+function setToken(cookies: Pick<Cookies, 'set'>, token: string, session: string | undefined) {
+    cookies.set('api_token', token, COOKIE_OPTIONS);
+    if (session) cookies.set('api_token_session', session, COOKIE_OPTIONS);
+    else cookies.set('api_token_session', '', { ...COOKIE_OPTIONS, maxAge: 0 });
+}
 
 // The request body did not arrive completely (interrupted or too slow): nothing is forwarded.
 class BodyNotReceived extends Error {}
@@ -182,24 +194,30 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
         }
     }
 
+    let finished = () => {};
     try {
         if (target.path === 'openapi.json') {
             const backendRes = await proxyToBackend({ target, method, token: '', body: undefined });
             return toPageResponse(backendRes, method, target.path);
         }
 
-        const token = cookies.get('api_token');
+        // The sign-in this request belongs to; a token cookie of another sign-in (stored by a
+        // renewal that finished after a new sign-in) is not used (FE-11)
+        const session: string | undefined = cookies.get('session_id') || undefined;
+        const tokenSession: string | undefined = cookies.get('api_token_session') || undefined;
+        const token: string | undefined = tokenSession === session ? cookies.get('api_token') || undefined : undefined;
         // Use provided env for username/password if not in cookies
         const username = cookies.get('session_username');
         const password = cookies.get('session_password');
         if (!username || !password) return json({ error: 'Not authenticated' }, { status: 401 });
+        finished = requestStarted(session);
 
         const forward = async () => {
             let body = undefined;
             if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
                 body = await readBody(request);
             }
-            return forwardWithRenewal(target, method, token, body, username, password, cookies);
+            return forwardWithRenewal(target, method, token, body, { username, password, session }, cookies);
         };
         // The user's requests are ordered around a switch of the active workspace (FE-05,
         // see $lib/server/proxy-writes): a switch waits for the user's writes, reads wait for
@@ -218,14 +236,17 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
             return json({ error: 'The request did not arrive completely. Please try again.' }, { status: 400 });
         }
         throw e;
+    } finally {
+        finished();
     }
 }
 
-// Sends the request; on a 401 renews the token from the stored credentials and sends it once more
-async function forwardWithRenewal(target: ProxyTarget, method: string, token: string, body: unknown, username: string, password: string, cookies: Pick<Cookies, 'set'>) {
-    let backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
+// Sends the request; on a 401 (or without a token of this sign-in) renews the token from the
+// stored credentials and sends it once more
+async function forwardWithRenewal(target: ProxyTarget, method: string, token: string | undefined, body: unknown, { username, password, session }: { username: string, password: string, session: string | undefined }, cookies: Pick<Cookies, 'set'>) {
+    let backendRes = token ? await proxyToBackend({ target, method, token, body, withSession: true }) : undefined;
 
-    if (backendRes.status === 401) {
+    if (!backendRes || backendRes.status === 401) {
         // Token expired, renew. Only a rejection of the stored credentials ends the
         // session; a slow or failing token endpoint gives 502/504 and the page keeps
         // its session (FE-10).
@@ -237,10 +258,21 @@ async function forwardWithRenewal(target: ProxyTarget, method: string, token: st
             }
             throw e;
         }
-        // The new token is kept even if the retry below fails: it was issued for the
-        // stored credentials, and the next request can use it without renewing again.
-        cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-        backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
+        // The sign-in this request belongs to ended while the token was renewed (sign-out, or
+        // another sign-in in this browser): its token must not replace the current one (FE-11).
+        // The page that sent the request ignores a 401 of an earlier sign-in.
+        if (hasEnded(session)) {
+            return json({ error: 'Session ended, please log in again.' }, { status: 401 });
+        }
+        try {
+            backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
+        } finally {
+            // The new token is kept even if the retry fails: it was issued for the stored
+            // credentials, and the next request can use it without renewing again. It is set
+            // once the retry is over (the cookie leaves with the response), and only if the
+            // sign-in has not ended during the retry (FE-11).
+            if (!hasEnded(session)) setToken(cookies, token, session);
+        }
         // The token service has just accepted the credentials, so a second 401 means the
         // backend cannot check tokens right now, not that the session ended: no retry,
         // and the page keeps its session.
@@ -261,9 +293,14 @@ export async function POST({ request, cookies, url }) {
         // Try to get a token to verify credentials
         try {
             const token = await getToken(username, password);
-            cookies.set('session_username', username, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-            cookies.set('session_password', password, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-            cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
+            // A new sign-in replaces the browser's earlier one: renewals still running for it
+            // must not store their tokens (FE-11)
+            endSignIn(cookies.get('session_id') || undefined);
+            const session = randomUUID();
+            cookies.set('session_username', username, COOKIE_OPTIONS);
+            cookies.set('session_password', password, COOKIE_OPTIONS);
+            cookies.set('session_id', session, COOKIE_OPTIONS);
+            setToken(cookies, token, session);
             // The HTTP-only cookie is the only copy of the token: page scripts never see it.
             return json({ success: true });
         } catch (e) {
@@ -271,7 +308,11 @@ export async function POST({ request, cookies, url }) {
         }
     }
     if (url.searchParams.get('endpoint') === 'logout') {
-        // Clear all auth/session cookies
+        // Clear all auth/session cookies; renewals still running for this sign-in must not
+        // store their tokens (FE-11)
+        endSignIn(cookies.get('session_id') || undefined);
+        cookies.set('session_id', '', { ...COOKIE_OPTIONS, maxAge: 0 });
+        cookies.set('api_token_session', '', { ...COOKIE_OPTIONS, maxAge: 0 });
         cookies.set('session_username', '', { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 0 });
         cookies.set('session_password', '', { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 0 });
         cookies.set('api_token', '', { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 0 });
