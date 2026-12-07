@@ -60,7 +60,9 @@
 		}
 	});
 
+	// The selection is fixed while a publish runs: its result sets it (FE-16)
 	function toggleNode(uri: string) {
+		if (publishing) return;
 		const next = new Set(selected);
 		if (next.has(uri)) {
 			next.delete(uri);
@@ -71,6 +73,7 @@
 	}
 
 	function toggleAll() {
+		if (publishing) return;
 		if (selected.size === filtered.length && filtered.length > 0) {
 			selected = new Set();
 		} else {
@@ -151,7 +154,8 @@
 		{#if !loading && filtered.length > 0}
 			<div class="flex items-center justify-between text-sm">
 				<button
-					class="text-blue-600 dark:text-blue-400 hover:underline"
+					class="text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
+					disabled={publishing}
 					on:click={toggleAll}
 				>
 					{selected.size === filtered.length && filtered.length > 0 ? 'Deselect all' : 'Select all'} ({filtered.length})
@@ -185,6 +189,7 @@
 								{isSelected
 									? 'bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-700'
 									: 'hover:bg-slate-50 dark:hover:bg-slate-700/50 border border-transparent'}"
+							disabled={publishing}
 							on:click={() => toggleNode(uri)}
 						>
 							<!-- Checkbox -->

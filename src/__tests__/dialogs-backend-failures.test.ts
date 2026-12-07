@@ -8,6 +8,8 @@ import type { DataspaceManagement } from '$lib/types';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import type { DataspacesState } from '$lib/components/states/dataspace-state.svelte';
 import type { Connections } from '$lib/components/states/connections.svelte';
+import type { Nodes } from '$lib/components/states/nodes-state.svelte';
+import { getNodeIdFromBackendUri } from '$lib/utils';
 import { escapeHtml } from '$lib/utils/confirm';
 import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
 
@@ -78,6 +80,7 @@ type States = {
 	toastState: ToastState;
 	dataspacesState: DataspacesState;
 	connectionsState: Connections;
+	nodesState: Nodes;
 	modalStore: ModalStore;
 };
 let states!: States;
@@ -224,6 +227,20 @@ describe('dataspace results (FE-16)', () => {
 			expect(button('Publish (1)')).toBeDefined();
 		});
 
+		it('keeps the selection while a publish runs', async () => {
+			let answer!: (r: unknown) => void;
+			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
+			await publishBoth();
+
+			await fireEvent.click(button('Deselect all')!);
+			await fireEvent.click(Array.from(container.querySelectorAll('li button'))[0]);
+			expect(container.textContent).toContain('2 selected');
+
+			answer({ requested: [a, b], published: [a] });
+			await waitFor(() => expect(titles()).toContain('Partly Published'));
+			expect(container.textContent).toContain('1 selected');
+		});
+
 		it('closes the dialog when every node was published', async () => {
 			api.publishToDataspace.mockResolvedValue({ requested: [a, b], published: [a, b] });
 			await publishBoth();
@@ -252,6 +269,25 @@ describe('a failed create keeps its dialog open (FE-31)', () => {
 		expect(titles()).not.toContain('Node Created');
 		expect(modals()).toHaveLength(1);
 		expect((container.querySelector('#node-label') as HTMLInputElement).value).toBe('Pump');
+	});
+
+	it('node: a failed create under an id already shown leaves that node', async () => {
+		openModal(CreateNewNode, { type: 'component', component: 'createNewNode' });
+		const pump = 'http://sindit#ws-a/pump';
+		const existing = states.nodesState.addAbstractAssetNode(
+			getNodeIdFromBackendUri(pump),
+			'Pump',
+			'Stored',
+			[]
+		);
+		api.createAbstractNode.mockRejectedValue(new Error('Error performing POST request 500'));
+
+		await expect(
+			states.nodesState.createAbstractAssetNode('Pump', '', { x: 2, y: 2 }, pump)
+		).rejects.toThrow('500');
+
+		expect(get(states.nodesState.visualizableNodes)).toEqual([existing]);
+		expect(titles()).toEqual([]);
 	});
 
 	it('connection: no success message, the dialog stays', async () => {
@@ -303,11 +339,16 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 			{ name: 'line-9', uri: 'http://sindit#line-9' }
 		]);
 
-		settings.response!({ name: 'line 9' });
+		// False: the dialog stays open, and its check now knows the name
+		expect(await settings.response!({ name: 'line 9' })).toBe(false);
 
-		await waitFor(() => expect(titles()).toContain('Workspace Exists'));
+		expect(titles()).toContain('Workspace Exists');
 		expect(api.switchWorkspace).not.toHaveBeenCalled();
 		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect((settings.meta.validate as (name: string) => string)('line 9')).toContain(
+			'already exists'
+		);
+		expect(container.textContent).toContain('line-9');
 	});
 
 	it('a new name selects the workspace the backend names in its answer', async () => {
@@ -321,9 +362,9 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 
 		settings.response!({ name: 'line 9' });
 
-		await waitFor(() => expect(titles()).toContain('Workspace Created'));
+		await waitFor(() => expect(titles()).toContain('Workspace Active'));
 		expect(api.switchWorkspace).toHaveBeenCalledWith('line 9');
-		expect(toasts().find((t) => t.title === 'Workspace Created')?.message).toContain('"line-9"');
+		expect(toasts().find((t) => t.title === 'Workspace Active')?.message).toContain('"line-9"');
 		expect(get(selectedWorkspace)).toBe('line-9');
 		expect(api.getWorkspace.mock.calls.length).toBe(lookups);
 	});
@@ -348,6 +389,28 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 		await fireEvent.keyDown(container.querySelector('[role="dialog"]')!, { key: 'Enter' });
 		expect(response).not.toHaveBeenCalled();
 		expect(modals()).toHaveLength(1);
+	});
+
+	it('the dialog stays open while the create runs and when nothing was created', async () => {
+		let answer!: (created: boolean) => void;
+		openModal(CreateNew, {
+			type: 'component',
+			component: 'createNew',
+			meta: { name: 'workspace', validate: () => '' },
+			response: () => new Promise<boolean>((r) => (answer = r))
+		});
+		await fireEvent.input(container.querySelector('#ws-name')!, { target: { value: 'line 9' } });
+
+		await fireEvent.click(button('Create Workspace')!);
+		expect(button('Creating')!.disabled).toBe(true);
+		answer(false);
+		await waitFor(() => expect(button('Create Workspace')!.disabled).toBe(false));
+		expect(modals()).toHaveLength(1);
+		expect((container.querySelector('#ws-name') as HTMLInputElement).value).toBe('line 9');
+
+		await fireEvent.click(button('Create Workspace')!);
+		answer(true);
+		await waitFor(() => expect(modals()).toHaveLength(0));
 	});
 
 	it('names are compared as the backend stores them', () => {

@@ -335,8 +335,11 @@ export class Nodes {
 			// API call to create a new AbstractNode in the backend
 			await createAbstractNodeQuery(newNode.id, newNode.nodeName, newNode.description);
 		} catch (error) {
-			this.deleteAbstractAssetNode(newNode.id);
-			// The caller reports the failure; it must not announce a node not created (FE-31)
+			// Takes back only the node this call added (one stored under the id before stays),
+			// without a message: the caller reports the failure and must not announce a node
+			// not created (FE-31)
+			this.visualizableNodes.update((nodes) => nodes.filter((n) => n !== newNode));
+			this.assets.update((assets) => assets.filter((a) => a !== newNode));
 			throw error;
 		}
 	}
