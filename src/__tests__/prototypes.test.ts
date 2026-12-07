@@ -1,18 +1,12 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/svelte';
-import { writable } from 'svelte/store';
 import { isHttpError } from '@sveltejs/kit';
 import { env } from '$env/dynamic/public';
 
-// Decision 14 (FE-44): the /dashboards and /3d prototypes are served and linked only with
-// PUBLIC_ENABLE_PROTOTYPES=true.
-
-vi.mock('$lib/components/states/auth.svelte', () => ({
-	getAuthState: () => ({ isAuthenticated: writable(true) })
-}));
+// Decision 14 (FE-44): the /dashboards and /3d prototypes are served only with
+// PUBLIC_ENABLE_PROTOTYPES=true (reached by URL; layout-session.test.ts: not linked).
 
 import StoresHarness from './harness/StoresHarness.svelte';
-import Navigation from '$lib/components/navigation.svelte';
 import DashboardsPage from '../routes/dashboards/+page.svelte';
 import { load as loadDashboards } from '../routes/dashboards/+layout';
 import { load as load3d } from '../routes/3d/+layout';
@@ -50,24 +44,12 @@ describe('prototype pages with the flag off (default)', () => {
 			for (const [, load] of prototypeRoutes) expect(statusOf(load)).toBe(404);
 		});
 	}
-
-	it('has no 3D Model entry in the navigation', () => {
-		const { queryByText, getByText } = render(StoresHarness, { props: { component: Navigation } });
-		expect(getByText('Canvas')).toBeTruthy();
-		expect(queryByText('3D Model')).toBeNull();
-	});
 });
 
 describe('prototype pages with PUBLIC_ENABLE_PROTOTYPES=true', () => {
 	it('serves both routes', () => {
 		setFlag('true');
 		for (const [, load] of prototypeRoutes) expect(statusOf(load)).toBeUndefined();
-	});
-
-	it('links the 3D model in the navigation', () => {
-		setFlag('true');
-		const { getByText } = render(StoresHarness, { props: { component: Navigation } });
-		expect(getByText('3D Model')).toBeTruthy();
 	});
 
 	it('renders the dashboards page', () => {

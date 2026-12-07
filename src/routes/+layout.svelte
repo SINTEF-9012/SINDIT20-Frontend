@@ -2,13 +2,7 @@
 	import '../app.postcss';
 	import { Avatar } from '@skeletonlabs/skeleton';
 	import { LightSwitch } from '@skeletonlabs/skeleton';
-	import {
-		initializeStores,
-		Drawer,
-		getDrawerStore,
-		getModalStore,
-		Modal
-	} from '@skeletonlabs/skeleton';
+	import { initializeStores, getDrawerStore, getModalStore, Modal } from '@skeletonlabs/skeleton';
 	import Toaster from '$lib/components/toaster.svelte';
 	import { setToastState, getToastState } from '$lib/components/states/toast-state.svelte';
 	import { setNodesState, getNodesState } from '$lib/components/states/nodes-state.svelte';
@@ -19,8 +13,6 @@
 	import { setPropertiesState, getPropertiesState } from '$lib/components/states/properties.svelte';
 	import { setLinksState, getLinksState } from '$lib/components/states/links-state.svelte';
 	import { setDataspacesState } from '$lib/components/states/dataspace-state.svelte';
-	import Navigation from '$lib/components/navigation.svelte';
-	import Toolbox from '$lib/components/toolbox.svelte';
 	import type { ModalComponent } from '@skeletonlabs/skeleton';
 	import { isBackendRunning, selectedWorkspace } from '$lib/stores';
 	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
@@ -218,15 +210,6 @@
 
 <!-- Toaster for messages-->
 <Toaster />
-
-<!-- Drawers -->
-<Drawer on:backdropClick={() => drawerStore.close()}>
-	{#if $drawerStore.id === 'navigation'}
-		<Navigation />
-	{:else if $drawerStore.id === 'toolbox'}
-		<Toolbox />
-	{/if}
-</Drawer>
 
 <!-- Modals -->
 <Modal components={modalRegistry} />
