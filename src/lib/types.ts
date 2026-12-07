@@ -59,6 +59,10 @@ export interface AbstractAsset extends Node {
 	nodeType: 'AbstractAsset';
 }
 
+// A stored property value as the backend returns it: text, a number, a boolean, or a JSON
+// record or list
+export type StoredValue = string | number | boolean | Record<string, unknown> | unknown[];
+
 export interface Property {
 	id: string;
 	nodeType: PropertyNodeType;
@@ -67,15 +71,15 @@ export interface Property {
 	propertyDataType?: NodeUri;
 	propertyUnit?: NodeUri;
 	propertySemanticID?: NodeUri | string;
-	propertyValue?: string;
-	propertyValueTimestamp?: string;
+	propertyValue?: StoredValue;
+	propertyValueTimestamp?: string | number;
 	propertyConnection?: NodeUri;
 	position?: Position; // Add position for visualization
 }
 
 export interface AbstractAssetProperty extends Property {
 	nodeType: 'AbstractAssetProperty';
-	propertyValue: string;
+	propertyValue: StoredValue;
 }
 
 // A property's connection is optional in the backend; loaded properties may have none.

@@ -1,7 +1,15 @@
 import type { getNodesState } from '$lib/components/states/nodes-state.svelte';
 import type { getPropertiesState } from '$lib/components/states/properties.svelte';
 import type { getConnectionsState } from '$lib/components/states/connections.svelte';
-import type { PropertyNodeType } from '$lib/types';
+import type {
+	AbstractAsset,
+	NodeUri,
+	Property,
+	PropertyNodeType,
+	SINDITKG,
+	StoredValue,
+	VisualizableNode
+} from '$lib/types';
 import { getNodeIdFromBackendUri, getNodeClassTypeFromUri } from '$lib/utils/uri';
 import {
 	isAssetNodeType,
@@ -42,6 +50,21 @@ export function processNode(
 }
 
 /**
+ * The node the canvas stores for a backend node, as the loader builds it, without a position;
+ * null for connections and other nodes the canvas doesn't draw.
+ */
+export function toVisualizableNode(node: BackendNode): VisualizableNode | null {
+	const classType = getNodeClassTypeFromUri(node.class_uri);
+	const nodeId = getNodeIdFromBackendUri(node.uri);
+	if (isAssetNodeType(classType)) return assetNodeObject(node, nodeId);
+	if (classType === 'SINDITKG') return sinditKGNodeObject(node, nodeId);
+	if (isPropertyNodeType(classType) && isVisualizablePropertyType(classType)) {
+		return createPropertyNodeObject(node, nodeId, classType);
+	}
+	return null;
+}
+
+/**
  * Process an AbstractAsset node
  */
 function processAssetNode(
@@ -49,17 +72,18 @@ function processAssetNode(
 	nodeId: string,
 	nodesState: ReturnType<typeof getNodesState>
 ): void {
-	const assetDescription = getNodeProperty(node, 'assetDescription', '');
-	const assetProperties = getNodeProperty(node, 'assetProperties');
-	const assetType = getNodeProperty(node, 'assetType');
+	nodesState.addVisualizableNode(assetNodeObject(node, nodeId));
+}
 
-	nodesState.addAbstractAssetNode(
-		nodeId,
-		node.label,
-		assetDescription,
-		assetProperties,
-		assetType
-	);
+function assetNodeObject(node: BackendNode, nodeId: string): AbstractAsset {
+	return {
+		id: nodeId,
+		nodeName: node.label,
+		description: getNodeProperty(node, 'assetDescription', ''),
+		nodeType: 'AbstractAsset',
+		assetProperties: getNodeProperty<NodeUri[]>(node, 'assetProperties') ?? [],
+		assetType: getNodeProperty<string>(node, 'assetType')
+	} as AbstractAsset;
 }
 
 /**
@@ -131,14 +155,17 @@ function processSINDITKGNode(
 	nodeId: string,
 	nodesState: ReturnType<typeof getNodesState>
 ): void {
-	const assets = getNodeProperty(node, 'assets');
+	nodesState.addVisualizableNode(sinditKGNodeObject(node, nodeId));
+}
 
-	nodesState.addSINDITKGNode(
-		nodeId,
-		node.label,
-		node.uri,
-		assets
-	);
+function sinditKGNodeObject(node: BackendNode, nodeId: string): SINDITKG {
+	return {
+		id: nodeId,
+		uri: node.uri,
+		label: node.label,
+		assets: getNodeProperty<NodeUri[]>(node, 'assets'),
+		nodeType: 'SINDITKG'
+	};
 }
 
 /**
@@ -148,26 +175,28 @@ function createPropertyNodeObject(
 	node: BackendNode,
 	nodeId: string,
 	classType: PropertyNodeType
-): Record<string, unknown> {
+): VisualizableNode {
 	// Ensure we always have a propertyName
 	const propertyName =
-		getNodeProperty(node, 'propertyName') ||
+		getNodeProperty<string>(node, 'propertyName') ||
 		node.label ||
 		nodeId.split('/').pop() ||
 		'Unknown Property';
 
-	const propertyNode: Record<string, unknown> = {
+	// The fields every property has, in their declared types (values as the backend stores
+	// them: text, numbers, booleans or records), and the type-specific ones below
+	const propertyNode: Property & Record<string, unknown> = {
 		id: nodeId,
 		nodeType: classType,
 		propertyName,
-		description: getNodeProperty(node, 'propertyDescription') ||
-		             getNodeProperty(node, 'description', ''),
-		propertyDataType: getNodeProperty(node, 'propertyDataType'),
-		propertyUnit: getNodeProperty(node, 'propertyUnit'),
-		propertySemanticID: getNodeProperty(node, 'propertySemanticID'),
-		propertyValue: getNodeProperty(node, 'propertyValue'),
-		propertyValueTimestamp: getNodeProperty(node, 'propertyValueTimestamp'),
-		propertyConnection: getNodeProperty(node, 'propertyConnection')
+		description: getNodeProperty<string>(node, 'propertyDescription') ||
+		             getNodeProperty<string>(node, 'description', '') || '',
+		propertyDataType: getNodeProperty<NodeUri>(node, 'propertyDataType'),
+		propertyUnit: getNodeProperty<NodeUri>(node, 'propertyUnit'),
+		propertySemanticID: getNodeProperty<NodeUri | string>(node, 'propertySemanticID'),
+		propertyValue: getNodeProperty<StoredValue>(node, 'propertyValue'),
+		propertyValueTimestamp: getNodeProperty<string | number>(node, 'propertyValueTimestamp'),
+		propertyConnection: getNodeProperty<NodeUri>(node, 'propertyConnection')
 	};
 
 	// Add type-specific fields
@@ -190,10 +219,11 @@ function createPropertyNodeObject(
 	} else if (classType === 'PropertyCollection') {
 		propertyNode.collectionProperties = getNodeProperty(node, 'collectionProperties');
 	} else if (classType === 'AbstractAssetProperty') {
-		propertyNode.propertyValue = getNodeProperty(node, 'propertyValue', '');
+		propertyNode.propertyValue = getNodeProperty<StoredValue>(node, 'propertyValue', '');
 	}
 
-	return propertyNode;
+	// classType is a drawable property type (checked by the callers)
+	return propertyNode as VisualizableNode;
 }
 
 /**

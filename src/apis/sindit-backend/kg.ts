@@ -9,7 +9,8 @@ import type {
 	PropertyCollection,
 	NodeUri,
 	Relationship,
-	RelationshipNodeType
+	RelationshipNodeType,
+	StoredValue
 } from '$lib/types';
 import {
 	getBackendUri,
@@ -180,6 +181,11 @@ export async function addPropertyToAssetNode(nodeId: string, propertyURI: string
 	return response.json();
 }
 
+// A value to send: 0 and false are values; only a missing or empty one is left out
+function isPresent(value: unknown): boolean {
+	return value !== undefined && value !== null && value !== '';
+}
+
 export async function createAbstractPropertyNode(newProperty: AbstractAssetProperty) {
 	const endpoint = 'asset_property';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
@@ -188,8 +194,8 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		label: string;
 		propertyName: string;
 		propertyDescription: string;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -199,10 +205,10 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description
 	};
-	if (newProperty.propertyValue) {
+	if (isPresent(newProperty.propertyValue)) {
 		data.propertyValue = newProperty.propertyValue;
 	}
-	if (newProperty.propertyValueTimestamp) {
+	if (isPresent(newProperty.propertyValueTimestamp)) {
 		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	}
 	if (newProperty.propertySemanticID) {
@@ -246,8 +252,8 @@ export async function createStreamingPropertyNode(
 		propertyConnection: { uri: string };
 		streamingPath: string;
 		streamingTopic: string;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -260,8 +266,8 @@ export async function createStreamingPropertyNode(
 		streamingPath: newProperty.streamingPath,
 		streamingTopic: newProperty.streamingTopic
 	};
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
@@ -305,8 +311,8 @@ export async function createTimeseriesPropertyNode(
 		timeseriesIdentifiers?: Record<string, any>;
 		timeseriesRetrievalMethod?: string;
 		timeseriesTags?: Record<string, any>;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -329,8 +335,8 @@ export async function createTimeseriesPropertyNode(
 	if (newProperty.timeseriesTags) {
 		data.timeseriesTags = newProperty.timeseriesTags;
 	}
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
@@ -369,8 +375,8 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		query?: string;
 		propertyIdentifiers?: Record<string, any>;
 		propertyConnection?: { uri: string };
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -385,8 +391,8 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 	if (newProperty.propertyConnection?.uri) {
 		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
 	}
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
@@ -416,8 +422,8 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		key: string;
 		urlMode?: string;
 		propertyConnection?: { uri: string };
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -433,8 +439,8 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 	if (newProperty.propertyConnection?.uri) {
 		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
 	}
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
@@ -487,8 +493,8 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		propertyName: string;
 		propertyDescription: string;
 		collectionProperties: any[];
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -503,8 +509,8 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 			  )
 			: []
 	};
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp)) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
