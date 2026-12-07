@@ -324,6 +324,16 @@ describe('withDrawnPositions', () => {
 		expect(reloaded[0].position).toEqual({ x: 1, y: 1 }); // input not changed
 	});
 
+	it("stores the user's pin, not the place a fixed layout moved the pinned node to", () => {
+		const drawn: PositionedNode[] = [
+			{ id: 'a', x: 30, y: 40, fx: 30, fy: 40, isPinned: true, pin: { fx: 1, fy: 2 } }
+		];
+
+		expect(withDrawnPositions([{ id: 'a' }], drawn)).toEqual([
+			{ id: 'a', position: { x: 30, y: 40 }, fx: 1, fy: 2 }
+		]);
+	});
+
 	it('ignores drawn nodes without a position', () => {
 		const reloaded = [{ id: 'a', position: { x: 1, y: 2 } }];
 		expect(withDrawnPositions(reloaded, [{ id: 'a', x: NaN, y: 3 }])).toEqual(reloaded);

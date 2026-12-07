@@ -42,6 +42,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		y?: number;
 		position?: { x: number; y: number };
 		isPinned?: boolean; // Track if node is deliberately pinned
+		pin?: { fx: number; fy: number } | null; // where the user pinned it (a fixed layout moves fx/fy)
 		description?: string; // For tooltips
 		nodeType: string; // Original node type (PropertyCollection, AbstractAsset, etc.)
 		originalNode: any; // Store full original node data for tooltips
@@ -110,7 +111,9 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	let layoutType: 'force' | 'tree' | 'radial' | 'circular' | 'grid' =
 		(typeof localStorage !== 'undefined' && localStorage.getItem('canvasLayoutType') as any) || 'force';
 
-	// Saved positions from force layout stabilization
+	// The layout drawn now (null until the graph is first laid out), and where the force layout
+	// last had each node: a switch from a fixed layout back to force starts from there
+	let drawnLayout: typeof layoutType | null = null;
 	let savedForcePositions: Map<string, { x: number; y: number }> = new Map();
 
 	// Store reference to SVG for updating node selection visuals (must be declared before subscriptions)
@@ -162,6 +165,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	// or workspace stays drawn and clickable while the next one loads (FE-04)
 	const unsubscribeScope = sessionScope.subscribe((scope) => {
 		if (scope === drawnScope) return;
+		savedForcePositions = new Map(); // they belong to the previous session or workspace
 		void Promise.resolve().then(() => {
 			if (!canvasDestroyed && currentScope() !== drawnScope) redrawForDataChange('nodes');
 		});
@@ -285,7 +289,10 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	let releaseAllPinnedNodes = () => {};
 
 	// Function to update graph - declared here so it's accessible to layout switcher
-	let updateGraphFunction = () => {};
+	let updateGraphFunction: (
+		keepPositions?: boolean,
+		forceStart?: Map<string, { x: number; y: number }>
+	) => void = () => {};
 
 	// A layout chosen while data was loading, applied once it has loaded
 	let layoutDeferred = false;
@@ -299,11 +306,10 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 				// The redraw that is due applies it; if that redraw is cancelled (the stores
 				// return to the drawn graph), apply it here once the redraw would have run
 				layoutAwaitingRedraw = true;
-				setTimeout(() => {
-					if (layoutAwaitingRedraw) {
-						layoutAwaitingRedraw = false;
-						applyLayout();
-					}
+				if (layoutFallback) clearTimeout(layoutFallback);
+				layoutFallback = setTimeout(() => {
+					layoutFallback = null;
+					if (layoutAwaitingRedraw) applyLayout();
 				}, 150);
 				return;
 			}
@@ -311,10 +317,17 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		});
 	}
 	let layoutAwaitingRedraw = false;
+	let layoutFallback: ReturnType<typeof setTimeout> | null = null;
 
 	// Function to apply different layout algorithms
 	function applyLayout() {
 		if (canvasDestroyed) return;
+		// This choice supersedes one waiting for a redraw (applyDeferredLayout's fallback)
+		layoutAwaitingRedraw = false;
+		if (layoutFallback) {
+			clearTimeout(layoutFallback);
+			layoutFallback = null;
+		}
 		if (isLoadingGraph) {
 			// The drawn nodes are what a refresh restores positions and pins from: switch the
 			// layout once the loaded data is in the stores
@@ -322,9 +335,13 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			return;
 		}
 		if (layoutType === 'force') {
-			// For force layout, just refresh the graph to get natural layout
+			// For force layout, just refresh the graph to get natural layout; coming from a
+			// fixed layout, the nodes start where the force layout had them, not at the fixed
+			// layout's places (stored as their positions)
+			const fromFixedLayout = drawnLayout !== null && drawnLayout !== 'force';
+			drawnLayout = 'force';
 			if (updateGraphFunction) {
-				updateGraphFunction();
+				updateGraphFunction(false, fromFixedLayout ? savedForcePositions : undefined);
 				// Fit view after refresh completes
 				setTimeout(() => fitGraphToView(), 300);
 			}
@@ -341,6 +358,14 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 
 		// Get the actual nodes from the simulation
 		const nodes = simulation.nodes() as D3Node[];
+
+		// Leaving the force layout: remember where it had the nodes
+		if (drawnLayout === 'force') {
+			savedForcePositions = new Map(
+				nodes.filter((n) => n.x != null && n.y != null).map((n) => [n.id, { x: n.x!, y: n.y! }])
+			);
+		}
+		drawnLayout = layoutType;
 
 		if (nodes.length === 0) {
 			console.log('No nodes in simulation');
@@ -973,7 +998,10 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			.alphaMin(0.001) // Lower minimum alpha for better stabilization
 			.alphaTarget(0) // No target energy - allow simulation to come to rest
 			.stop(); // Start paused - we'll start it manually			// Function to update the graph based on changes to nodes and links
-		function updateGraph(keepPositions = false) {
+		function updateGraph(
+			keepPositions = false,
+			forceStart?: Map<string, { x: number; y: number }>
+		) {
 			drawnScope = currentScope();
 			// First ensure all nodes have valid positions
 			nodesState.ensureNodePositions();
@@ -1006,6 +1034,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 					x: node.position.x,
 					y: node.position.y,
 					isPinned: storedPin(node) !== null, // Track if node was previously pinned
+					pin: storedPin(node),
 					description: node.nodeType === 'AbstractAsset' ? node.description :
 						node.nodeType === 'StreamingProperty' ? node.description :
 						node.nodeType === 'SINDITKG' ? `Knowledge Graph - ${node.uri}` : 'No description',
@@ -1023,6 +1052,19 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			}
 			// A redraw for a data change keeps the nodes already on screen where they are (and pinned)
 			if (keepPositions) keepDrawnPositions(nodes, previousNodes);
+			// Back to the force layout: nodes not pinned start where it had them, or, if it never
+			// placed them, at a random place as on a first load
+			if (forceStart) {
+				for (const d of nodes) {
+					if (d.fx != null || d.fy != null) continue;
+					const start = forceStart.get(d.id) ?? {
+						x: Math.random() * 800 + 100,
+						y: Math.random() * 600 + 100
+					};
+					d.x = start.x;
+					d.y = start.y;
+				}
+			}
 			redrawScheduler.markDrawn(graphSnapshot($visualizableNodes, linksToDraw));
 
 			// Compute curvature so parallel links between the same two nodes don't overlap
@@ -1263,6 +1305,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 						d.fx = null;
 						d.fy = null;
 						d.isPinned = false;
+						d.pin = null;
 
 						// Update appearance to show unpinned state
 						d3.select(event.target as Element)
@@ -1273,6 +1316,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 						d.fx = d.x;
 						d.fy = d.y;
 						d.isPinned = true;
+						d.pin = { fx: d.x!, fy: d.y! };
 
 						// Update appearance to show pinned state
 						d3.select(event.target as Element)
@@ -1467,15 +1511,6 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 							// Do one final position update to the store
 							for (const node of nodes) {
 								nodesState.updateNodePosition(node.id, { x: node.x!, y: node.y! });
-							}
-
-							// Save the stabilized force layout positions
-							if (layoutType === 'force' && savedForcePositions.size === 0) {
-								savedForcePositions.clear();
-								for (const node of nodes) {
-									savedForcePositions.set(node.id, { x: node.x!, y: node.y! });
-								}
-								console.log('Saved force layout positions for', nodes.length, 'nodes');
 							}
 
 							return; // Skip further updates
@@ -1758,6 +1793,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 						node.fx = null;
 						node.fy = null;
 						node.isPinned = false;
+						node.pin = null;
 						hasPinnedNodes = true;
 
 						// Also update in store
@@ -1795,11 +1831,12 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		}
 
 		// Define drag behavior functions
-		// d3 also reports a click as a drag without movement: only a moved node gets a new pin
-		let dragMoved = false;
+		// d3 also reports a click as a drag without movement: only a moved node gets a new pin.
+		// Tracked per gesture (mouse or touch point), as touch drags can overlap
+		const movedGestures = new Set<unknown>();
 		function dragStarted(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
 			if (!event.active) simulation.alphaTarget(0.3).restart();
-			dragMoved = false;
+			movedGestures.delete(event.identifier);
 
 			// If shift is held during drag start, prepare to pin the node; a pinned node stays
 			// pinned (dragEnded stores it at its new place)
@@ -1811,10 +1848,13 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			event: d3.D3DragEvent<SVGGElement, D3Node, any>,
 			d: D3Node
 		) {
-			dragMoved = true;
+			const moved = event.dx !== 0 || event.dy !== 0;
+			if (moved) movedGestures.add(event.identifier);
 			// Update node position directly
 			d.x = event.x;
 			d.y = event.y;
+			// A pinned node moves its pin with it (a refresh may store it before the drag ends)
+			if (moved && d.isPinned) d.pin = { fx: event.x, fy: event.y };
 
 		// If node has fixed position (non-force layouts), update fixed coordinates too
 		if (d.fx !== null && d.fx !== undefined) {
@@ -1847,6 +1887,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		d: D3Node
 	) {
 		if (!event.active) simulation.alphaTarget(0);
+		const dragMoved = movedGestures.delete(event.identifier);
 
 		if (d.isPinned && !dragMoved && !event.sourceEvent.shiftKey) {
 			// A click on a pinned node: its pin stays where it is stored
@@ -1855,6 +1896,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			d.fx = d.x;
 			d.fy = d.y;
 			d.isPinned = true;
+			d.pin = { fx: d.x!, fy: d.y! };
 
 			// Update store with pinned state
 			nodesState.updateNodePosition(d.id, {
@@ -1932,6 +1974,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 
 		// Initial graph update
 		updateGraph();
+		if (layoutType === 'force') drawnLayout = 'force';
 		// Explicitly start the simulation after initial update
 		simulation.alpha(0.3).restart(); // Make sure simulation is started
 
@@ -2120,6 +2163,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		unsubscribeScope();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
+		if (layoutFallback) clearTimeout(layoutFallback);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
 		const canvas = canvasRef;
 		if (!canvas) return;
