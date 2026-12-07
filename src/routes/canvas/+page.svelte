@@ -6,16 +6,14 @@
 
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
-	import Node from '$lib/components/node.svelte';
-	import type { Node as NodeType, VisualizableNode } from '$lib/types';
-	import type { Link as LinkType } from '$lib/types';
+	import type { VisualizableNode } from '$lib/types';
 	import { getNodesState } from '$lib/components/states/nodes-state.svelte';
 	import { getLinksState } from '$lib/components/states/links-state.svelte';
 	import { getPropertiesState } from '$lib/components/states/properties.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
-	import { getDrawerStore } from '@skeletonlabs/skeleton';
-	import Link from '$lib/components/nodes-link.svelte';
-	import { createNodeMode, createLinkMode, selectedNodes, modalMetadata } from '$lib/stores';
+	// Not drawn here, but its global `.link-line` style (svg/link.svelte) applies to the canvas links
+	import '$lib/components/nodes-link.svelte';
+	import { createLinkMode, selectedNodes } from '$lib/stores';
 	import RightPanel from './RightPanel.svelte';
 	import { rightPanelState } from '$lib/stores';
 	import { get } from 'svelte/store';
@@ -72,7 +70,7 @@
 		pin?: { fx: number; fy: number } | null; // where the user pinned it (a fixed layout moves fx/fy)
 		description?: string; // For tooltips
 		nodeType: string; // Original node type (PropertyCollection, AbstractAsset, etc.)
-		originalNode: any; // Store full original node data for tooltips
+		originalNode: VisualizableNode; // Store full original node data for tooltips
 	}
 
 	interface D3Link extends d3.SimulationLinkDatum<D3Node> {
@@ -84,8 +82,6 @@
 		curvature: number; // perpendicular offset for parallel links
 		relType: string; // relationship type for per-type color
 	}
-
-	const drawerStore = getDrawerStore();
 
 	const zoomSpeed = 0.001;
 	const maxZoom = 6;
@@ -101,7 +97,6 @@
 
 	let nodesState = getNodesState();
 	$: visualizableNodes = nodesState.visualizableNodes;
-	$: abstractAssetNodes = nodesState.assets; // Keep for backward compatibility
 
 	let linksState = getLinksState();
 	$: explicitLinks = linksState.links;
@@ -129,15 +124,12 @@
 		isLoadingGraph && drawnScope === $sessionScope
 	);
 
-	let isCreateNodeMode: boolean;
-	let isCreateLinkMode: boolean;
-	let createNodeModeMetadata: { toolName: string; operationMode: string };
-	let selectedCanvasPosition = { x: 0, y: 0 };
 	let selectedNodesIds: string[] = [];
 
 	// Layout type selection - load from localStorage if available
 	let layoutType: 'force' | 'tree' | 'radial' | 'circular' | 'grid' =
-		(typeof localStorage !== 'undefined' && (localStorage.getItem('canvasLayoutType') as any)) ||
+		(typeof localStorage !== 'undefined' &&
+			(localStorage.getItem('canvasLayoutType') as typeof layoutType | null)) ||
 		'force';
 
 	// The layout drawn now (null until the graph is first laid out), and where the force layout
@@ -147,28 +139,22 @@
 
 	// Store reference to SVG for updating node selection visuals (must be declared before subscriptions)
 	let svgElement: d3.Selection<SVGSVGElement, unknown, null, undefined> | null = null;
-	let jsonEditor: any = null; // Reference to JSONEditor instance (must be declared before subscriptions)
+	// Reference to JSONEditor instance (must be declared before subscriptions). Untyped: the page
+	// passes index paths (and a path to select), which svelte-jsoneditor's typings don't take
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	let jsonEditor: any = null;
 
 	// JSON Editor state (must be declared before subscriptions)
-	let isResizing = false;
-	let startX: number;
-	let pageWidth: number;
-	let canvasWidth: number;
-	let editorWidth: number;
 	let showJSONEditor = true;
 
 	// Subscriptions, released when the page is destroyed (FE-25)
 	// When createLinkMode is set, open the right panel immediately
 	const unsubscribeLinkMode = createLinkMode.subscribe((value) => {
-		isCreateLinkMode = value;
 		if (value) {
 			createLinkMode.set(false);
 			rightPanelState.set({ type: 'relationship', mode: 'create' });
 		}
 	});
-	const unsubscribeModalMetadata = modalMetadata.subscribe(
-		(value) => (createNodeModeMetadata = value)
-	);
 	const unsubscribeSelection = selectedNodes.subscribe((value) => {
 		selectedNodesIds = value;
 		// Update visual highlighting when selection changes
@@ -221,10 +207,6 @@
 	let darkMode = '';
 	$: darkMode = $modeCurrent === false ? 'dark' : '';
 
-	function openToolbox(): void {
-		drawerStore.open({ id: 'toolbox' });
-	}
-
 	async function handleCanvasClick(_event: MouseEvent): Promise<void> {
 		// Canvas click — close panel if open
 		const panelState = get(rightPanelState);
@@ -242,7 +224,7 @@
 		}
 	}
 
-	function handleCanvasDoubleClick(event: MouseEvent): void {
+	function handleCanvasDoubleClick(): void {
 		// Clear the selected nodes and close panel
 		selectedNodes.set([]);
 		rightPanelState.set({ type: null, mode: 'create' });
@@ -269,7 +251,7 @@
 		applyZoom(mouseOriginX, mouseOriginY, scaleFactor);
 	}
 
-	function applyZoom(originX: number, originY: number, scaleFactor: number): void {
+	function applyZoom(_originX: number, _originY: number, _scaleFactor: number): void {
 		const canvas = canvasRef;
 		const context = canvas.getContext('2d');
 
@@ -319,6 +301,8 @@
 	let fitGraphToView = () => {};
 
 	// Function to release all pinned nodes - declared here to be accessible to button click handlers
+	// (its button is commented out in the markup below)
+	// eslint-disable-next-line @typescript-eslint/no-unused-vars
 	let releaseAllPinnedNodes = () => {};
 
 	// Function to update graph - declared here so it's accessible to layout switcher
@@ -700,7 +684,8 @@
 			const selectedId = selectedNodeIds[0];
 
 			// Find the node in backendNodesData array
-			const nodeIndex = $backendNodesData.findIndex((node: any) => {
+			const nodeIndex = $backendNodesData.findIndex((entry) => {
+				const node = entry as { uri?: string };
 				// Match by URI without the backend base URL
 				const nodeId = node.uri ? getNodeIdFromBackendUri(node.uri) : null;
 				return nodeId === selectedId || node.uri === selectedId;
@@ -718,7 +703,7 @@
 								jsonEditor.collapse([i]).catch(() => {});
 							}
 						}
-					} catch (err) {
+					} catch {
 						// Collapse not supported in this mode
 					}
 				}
@@ -741,7 +726,7 @@
 					}
 				}, 100);
 			}
-		} catch (error) {
+		} catch {
 			// Silently fail - editor might be in an incompatible state
 		}
 	}
@@ -756,46 +741,6 @@
 			.attr('stroke-width', (d: D3Node) => (selectedNodesIds.includes(d.id) ? 5 : 1.5))
 			.attr('stroke', (d: D3Node) => (selectedNodesIds.includes(d.id) ? '#ffd700' : '#ffffff'))
 			.attr('stroke-opacity', (d: D3Node) => (selectedNodesIds.includes(d.id) ? 1 : 0.6));
-	}
-
-	function handleMouseDownEditorResize(event: MouseEvent) {
-		isResizing = true;
-		startX = event.clientX;
-		const editorEl = document.querySelector('.json-editor') as HTMLElement;
-		const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
-		const pageEl = document.querySelector('.container') as HTMLElement;
-
-		if (editorEl && canvasEl && pageEl) {
-			editorWidth = editorEl.clientWidth;
-			canvasWidth = canvasEl.offsetWidth;
-			pageWidth = pageEl.clientWidth;
-		}
-	}
-
-	function handleMouseMoveEditorResize(event: MouseEvent) {
-		if (!isResizing) return;
-		const dx = event.clientX - startX;
-		const canvasNewWidth = canvasWidth + dx;
-		const editorNewWidth = pageWidth - canvasNewWidth;
-
-		const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
-		const editorEl = document.querySelector('.json-editor') as HTMLElement;
-
-		if (canvasEl && editorEl) {
-			canvasEl.style.width = `${canvasNewWidth}px`;
-			editorEl.style.width = `${editorNewWidth}px`;
-		}
-	}
-
-	function handleMouseUpEditorResize() {
-		isResizing = false;
-		const editorEl = document.querySelector('.json-editor') as HTMLElement;
-		const canvasEl = document.querySelector('.canvas-container') as HTMLElement;
-
-		if (editorEl && canvasEl) {
-			editorWidth = editorEl.clientWidth;
-			canvasWidth = canvasEl.offsetWidth;
-		}
 	}
 
 	function toggleJSONEditor() {
@@ -831,17 +776,12 @@
 
 	onMount(() => {
 		const canvas = canvasRef;
-		const context = canvas.getContext('2d');
 
 		// Set the canvas size to match the parent container
 		const parent = canvas.parentElement;
 		const { width, height } = parent ? parent.getBoundingClientRect() : { width: 100, height: 100 };
 		canvas.width = width;
 		canvas.height = height;
-
-		// Your canvas drawing code goes here
-		const centerX = canvas.width / 2;
-		const centerY = canvas.height / 2;
 
 		canvas.addEventListener('mousedown', handleMouseDown);
 		window.addEventListener('mouseup', handleMouseUp);
@@ -1421,7 +1361,7 @@
 						highlightConnections(d.id);
 					}
 				})
-				.on('mouseleave', (event: MouseEvent, d: D3Node) => {
+				.on('mouseleave', (event: MouseEvent) => {
 					// Hide tooltip
 					tooltip.transition().duration(200).style('opacity', 0);
 
@@ -1850,7 +1790,7 @@
 				connectedNodeIds.add(nodeId); // Include the selected node
 
 				// Find links connected to this node
-				const connectedLinks = links.filter((link) => {
+				links.forEach((link) => {
 					const sourceId = typeof link.source === 'string' ? link.source : link.source.id;
 					const targetId = typeof link.target === 'string' ? link.target : link.target.id;
 
@@ -1858,9 +1798,7 @@
 						// Add connected nodes to the set
 						if (sourceId !== nodeId) connectedNodeIds.add(sourceId);
 						if (targetId !== nodeId) connectedNodeIds.add(targetId);
-						return true;
 					}
-					return false;
 				});
 
 				// Highlight the connected nodes
@@ -1991,7 +1929,10 @@
 		// d3 also reports a click as a drag without movement: only a moved node gets a new pin.
 		// Tracked per gesture (mouse or touch point), as touch drags can overlap
 		const movedGestures = new Set<unknown>();
-		function dragStarted(event: d3.D3DragEvent<SVGGElement, D3Node, any>, d: D3Node) {
+		function dragStarted(
+			event: d3.D3DragEvent<SVGGElement, D3Node, D3Node | d3.SubjectPosition>,
+			d: D3Node
+		) {
 			if (!event.active) simulation.alphaTarget(0.3).restart();
 			movedGestures.delete(event.identifier);
 
@@ -2002,7 +1943,7 @@
 
 		function dragged(
 			this: SVGGElement,
-			event: d3.D3DragEvent<SVGGElement, D3Node, any>,
+			event: d3.D3DragEvent<SVGGElement, D3Node, D3Node | d3.SubjectPosition>,
 			d: D3Node
 		) {
 			const moved = event.dx !== 0 || event.dy !== 0;
@@ -2041,7 +1982,7 @@
 
 		function dragEnded(
 			this: SVGGElement,
-			event: d3.D3DragEvent<SVGGElement, D3Node, any>,
+			event: d3.D3DragEvent<SVGGElement, D3Node, D3Node | d3.SubjectPosition>,
 			d: D3Node
 		) {
 			if (!event.active) simulation.alphaTarget(0);
@@ -2070,63 +2011,6 @@
 
 			// Additional visual update (in case the simulation doesn't trigger another tick)
 			d3.select(this).attr('transform', `translate(${d.x || 0}, ${d.y || 0})`);
-		}
-
-		// Highlighting functions for connected nodes
-		function highlightConnections(nodeId: string) {
-			// Dim all nodes and links first
-			g.selectAll('.node-circle').attr('opacity', 0.3);
-
-			g.selectAll('.link-line').attr('opacity', 0.2);
-
-			// Find all connected links
-			const connectedLinks = links.filter(
-				(link) =>
-					link.source === nodeId ||
-					(typeof link.source === 'object' && link.source.id === nodeId) ||
-					link.target === nodeId ||
-					(typeof link.target === 'object' && link.target.id === nodeId)
-			);
-
-			// Highlight the source node
-			g.selectAll<SVGGElement, D3Node>('.node')
-				.filter((d: D3Node) => d.id === nodeId)
-				.select('.node-circle')
-				.attr('opacity', 1);
-
-			// Highlight all connected nodes and links
-			connectedLinks.forEach((link) => {
-				const sourceId = typeof link.source === 'string' ? link.source : link.source.id;
-				const targetId = typeof link.target === 'string' ? link.target : link.target.id;
-
-				// Highlight connected nodes
-				g.selectAll<SVGGElement, D3Node>('.node')
-					.filter((d: D3Node) => d.id === sourceId || d.id === targetId)
-					.select('.node-circle')
-					.attr('opacity', 1);
-
-				// Highlight the link
-				g.selectAll<SVGPathElement, D3Link>('.link-line')
-					.filter((d: D3Link) => {
-						const dSourceId = typeof d.source === 'string' ? d.source : d.source.id;
-						const dTargetId = typeof d.target === 'string' ? d.target : d.target.id;
-						return (
-							(dSourceId === sourceId && dTargetId === targetId) ||
-							(dSourceId === targetId && dTargetId === sourceId)
-						);
-					})
-					.attr('opacity', 1)
-					.attr('stroke-width', (d: D3Link) => Math.max(Math.sqrt(d.weight) * 1.5, 3));
-			});
-		}
-
-		function resetHighlighting() {
-			// Reset all nodes and links to full opacity
-			g.selectAll('.node-circle').attr('opacity', 1);
-
-			g.selectAll<SVGPathElement, D3Link>('.link-line')
-				.attr('opacity', 1)
-				.attr('stroke-width', (d: D3Link) => Math.max(Math.sqrt(d.weight) * 1.2, 1.8));
 		}
 
 		// Initial graph update
@@ -2166,7 +2050,7 @@
 			setTimeout(() => {
 				if (canvasDestroyed) return;
 				// Get the bounds of all nodes
-				const nodeElements = g.selectAll('.node');
+				const nodeElements = g.selectAll<SVGGElement, D3Node>('.node');
 				if (nodeElements.size() === 0) {
 					// If no nodes, restart simulation if it was running
 					if (wasRunning) simulation.alpha(currentAlpha).restart();
@@ -2178,7 +2062,7 @@
 					maxX = -Infinity,
 					minY = Infinity,
 					maxY = -Infinity;
-				nodeElements.each(function (d: any) {
+				nodeElements.each(function (d: D3Node) {
 					const x = d.x || 0;
 					const y = d.y || 0;
 
@@ -2320,7 +2204,6 @@
 		unsubscribeRefreshTrigger();
 		unsubscribeScope();
 		unsubscribeLinkMode();
-		unsubscribeModalMetadata();
 		unsubscribeSelection();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);

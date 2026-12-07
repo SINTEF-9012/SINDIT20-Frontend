@@ -3,10 +3,6 @@
 	import type { S3ObjectProperty } from '$lib/types';
 	import { FileDropzone } from '@skeletonlabs/skeleton';
 	import { FileIcon, FileTextIcon } from 'svelte-feather-icons';
-	import {
-		deleteNode as deleteNodeQuery,
-		updateNode as updateNodeQuery
-	} from '$apis/sindit-backend/kg';
 
 	export let property: S3ObjectProperty;
 

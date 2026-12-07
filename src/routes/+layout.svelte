@@ -2,7 +2,6 @@
 	import '../app.postcss';
 	import { Avatar } from '@skeletonlabs/skeleton';
 	import { LightSwitch } from '@skeletonlabs/skeleton';
-	import { AlertTriangleIcon } from 'svelte-feather-icons';
 	import {
 		initializeStores,
 		Drawer,
@@ -19,21 +18,14 @@
 	} from '$lib/components/states/connections.svelte';
 	import { setPropertiesState, getPropertiesState } from '$lib/components/states/properties.svelte';
 	import { setLinksState, getLinksState } from '$lib/components/states/links-state.svelte';
-	import {
-		setDataspacesState,
-		getDataspacesState
-	} from '$lib/components/states/dataspace-state.svelte';
+	import { setDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import Navigation from '$lib/components/navigation.svelte';
 	import Toolbox from '$lib/components/toolbox.svelte';
 	import InfoDrawerNode from '$lib/components/info-drawer-node.svelte';
 	import InfoDrawerLink from '$lib/components/info-drawer-link.svelte';
 	import type { ModalComponent } from '@skeletonlabs/skeleton';
 	import { isBackendRunning, selectedWorkspace } from '$lib/stores';
-	import {
-		getAllNodes as getNodesBackendQuery,
-		getAllRelationships
-	} from '$apis/sindit-backend/kg';
-	import { addNodesToStates, getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
+	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte';
@@ -90,10 +82,8 @@
 	const authState = getAuthState();
 
 	// Svelte store references for reactivity
-	import { derived } from 'svelte/store';
 	const authUser = authState.user;
 	const isAuthenticated = authState.isAuthenticated;
-	const authLoading = authState.loading;
 	const authError = authState.error;
 
 	// Get Drawer Store
@@ -109,11 +99,6 @@
 			modalStore.clear();
 		}
 	);
-
-	// Open Drawer
-	function openNavDrawer() {
-		drawerStore.open({ id: 'navigation' });
-	}
 
 	// Modals
 	import CreateNewNode from '$lib/modals/create-new-node.svelte';
@@ -423,6 +408,7 @@
 		on:click={() => (showSignInModal = false)}
 		on:keydown={(e) => e.key === 'Escape' && (showSignInModal = false)}
 	>
+		<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
 		<div
 			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-96 max-w-full flex flex-col gap-5 relative"
 			role="dialog"

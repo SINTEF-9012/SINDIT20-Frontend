@@ -207,8 +207,8 @@
 		}
 	}
 
-	function getAssetUri(asset: any): string {
-		return asset?.uri ?? String(asset);
+	function getAssetUri(asset: unknown): string {
+		return (asset as { uri?: string } | null | undefined)?.uri ?? String(asset);
 	}
 
 	function onUpdateDataspace(dataspace: DataspaceManagement) {

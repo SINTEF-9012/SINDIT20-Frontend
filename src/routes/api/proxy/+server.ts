@@ -187,7 +187,7 @@ async function proxyToBackend({
 	target: ProxyTarget;
 	method: string;
 	token: string;
-	body?: any;
+	body?: unknown;
 	timeoutMs?: number;
 	withSession?: boolean;
 }) {
@@ -232,7 +232,7 @@ async function handleProxy({
 	method
 }: {
 	request: Request;
-	cookies: any;
+	cookies: Cookies;
 	url: URL;
 	method: string;
 }) {
@@ -397,7 +397,7 @@ export async function POST({ request, cookies, url }) {
 			cookies.set(tokenCookie(session), token, COOKIE_OPTIONS);
 			// The HTTP-only cookie is the only copy of the token: page scripts never see it.
 			return json({ success: true });
-		} catch (e) {
+		} catch {
 			return json({ error: 'Invalid username or password' }, { status: 401 });
 		}
 	}

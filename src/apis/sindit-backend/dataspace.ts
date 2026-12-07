@@ -95,7 +95,7 @@ export async function syncDataspace(nodeUri: string): Promise<DataspacePushResul
 	return response.json();
 }
 
-export async function getDataspaceCatalog(nodeUri: string): Promise<any[]> {
+export async function getDataspaceCatalog(nodeUri: string): Promise<unknown[]> {
 	const url = `${API_BASE_ENDPOINT}/catalog?uri=${encodeURIComponent(nodeUri)}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {

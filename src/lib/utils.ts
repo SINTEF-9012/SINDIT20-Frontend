@@ -216,7 +216,7 @@ export function checkBackendRunningStatus(): void {
 		.then((isRunning) => {
 			isBackendRunning.set(isRunning);
 		})
-		.catch((error) => {
+		.catch(() => {
 			isBackendRunning.set(false);
 		});
 }

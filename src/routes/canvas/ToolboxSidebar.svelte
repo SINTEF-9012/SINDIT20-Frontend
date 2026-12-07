@@ -9,20 +9,12 @@
 		DatabaseIcon,
 		ActivityIcon
 	} from 'svelte-feather-icons';
-	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getNodesState } from '$lib/components/states/nodes-state.svelte';
 	import { getLinksState } from '$lib/components/states/links-state.svelte';
-	import {
-		createNodeMode,
-		createLinkMode,
-		modalMetadata,
-		selectedNodes,
-		rightPanelState
-	} from '$lib/stores';
+	import { modalMetadata, selectedNodes, rightPanelState } from '$lib/stores';
 
 	export let collapsed = false;
 
-	const toastState = getToastState();
 	const nodesState = getNodesState();
 	const linksState = getLinksState();
 	const tools = ['node', 'link', 'connection'];
@@ -42,11 +34,9 @@
 
 	// Reactive data
 	$: visualizableNodes = nodesState.visualizableNodes;
-	$: abstractAssetNodes = nodesState.assets; // Keep for backward compatibility
 	$: links = linksState.links;
 	$: relationships = linksState.relationships;
 	$: totalNodes = $visualizableNodes.length;
-	$: totalLinks = $links.length;
 	$: selectedNodesCount = selectedNodeIds.length;
 
 	// Node type statistics
@@ -115,7 +105,7 @@
 				return node.label;
 		}
 		// TypeScript exhaustiveness check - this should never be reached
-		return (node as any).id || 'Unknown Node';
+		return (node as { id?: string }).id || 'Unknown Node';
 	}
 
 	$: filteredLinks = $links.filter(
@@ -532,16 +522,6 @@
 
 	:global(.dark) .tool-name {
 		color: #f1f5f9;
-	}
-
-	.tool-count {
-		display: block;
-		font-size: 11px;
-		color: #6b7280;
-	}
-
-	:global(.dark) .tool-count {
-		color: #94a3b8;
 	}
 
 	.search-container {

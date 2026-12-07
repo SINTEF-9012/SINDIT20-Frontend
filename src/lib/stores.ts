@@ -73,7 +73,7 @@ export interface RightPanelState {
 	type: RightPanelType;
 	mode: RightPanelMode;
 	position?: { x: number; y: number };
-	data?: any;
+	data?: unknown;
 }
 
 export const rightPanelState = writable<RightPanelState>({ type: null, mode: 'create' });

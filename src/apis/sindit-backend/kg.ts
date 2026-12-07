@@ -1,4 +1,3 @@
-import { env } from '$env/dynamic/public';
 import type {
 	ConnectionType,
 	AbstractAssetProperty,
@@ -6,6 +5,7 @@ import type {
 	StreamingProperty,
 	TimeseriesProperty,
 	S3ObjectProperty,
+	Property,
 	PropertyCollection,
 	NodeUri,
 	Relationship,
@@ -22,6 +22,12 @@ import { fetchAllPages } from '$lib/pagination';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=kg`;
+
+// A relationship as the backend sends it: `uri` and `class_uri` instead of `id` and `nodeType`
+type BackendRelationship = Omit<Relationship, 'id' | 'nodeType'> & {
+	uri: string;
+	class_uri: string;
+};
 
 // The status for an error message: the code, and the reason phrase when there is one (a proxied
 // answer may have none)
@@ -50,7 +56,7 @@ export async function getNode(nodeId: string, depth: number = 1) {
 	return response.json();
 }
 
-export async function updateNode(node: any, overwrite: boolean = true) {
+export async function updateNode(node: Record<string, unknown>, overwrite: boolean = true) {
 	const endpoint = 'node';
 	let doOverwrite = 'false';
 	if (overwrite) {
@@ -60,7 +66,7 @@ export async function updateNode(node: any, overwrite: boolean = true) {
 	}
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?overwrite=${doOverwrite}`;
 	// Resolve URI — prefer node.uri, fall back to node.id for backwards compat
-	const resolvedUri = getBackendUri(node.uri ?? node.id);
+	const resolvedUri = getBackendUri((node.uri ?? node.id) as string);
 	// Strip frontend-only fields that backend models don't accept
 	const {
 		id: _id,
@@ -321,10 +327,10 @@ export async function createTimeseriesPropertyNode(
 		propertyDescription: string;
 		propertyConnection: { uri: string };
 		query?: string;
-		propertyIdentifiers?: Record<string, any>;
-		timeseriesIdentifiers?: Record<string, any>;
+		propertyIdentifiers?: Record<string, unknown>;
+		timeseriesIdentifiers?: Record<string, unknown>;
 		timeseriesRetrievalMethod?: string;
-		timeseriesTags?: Record<string, any>;
+		timeseriesTags?: Record<string, unknown>;
 		propertyValue?: StoredValue;
 		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
@@ -388,7 +394,7 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		propertyName: string;
 		propertyDescription: string;
 		query?: string;
-		propertyIdentifiers?: Record<string, any>;
+		propertyIdentifiers?: Record<string, unknown>;
 		propertyConnection?: { uri: string };
 		propertyValue?: StoredValue;
 		propertyValueTimestamp?: string | number;
@@ -487,7 +493,12 @@ export async function createSINDITKGNode(
 ) {
 	const endpoint = 'sindit_kg';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const data: any = {
+	const data: {
+		uri: string;
+		label: string;
+		assets?: NodeUri[];
+		dataConnections?: NodeUri[];
+	} = {
 		uri: getBackendUri(uri),
 		label
 	};
@@ -516,7 +527,7 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		label: string;
 		propertyName: string;
 		propertyDescription: string;
-		collectionProperties: any[];
+		collectionProperties: (Property | NodeUri)[];
 		propertyValue?: StoredValue;
 		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
@@ -528,8 +539,8 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description,
 		collectionProperties: newProperty.collectionProperties
-			? (newProperty.collectionProperties as any[]).map((p) =>
-					'uri' in p ? p : { uri: getBackendUri((p as any).id ?? p) }
+			? (newProperty.collectionProperties as (Property | NodeUri)[]).map((p) =>
+					'uri' in p ? p : { uri: getBackendUri(p.id ?? p) }
 				)
 			: []
 	};
@@ -626,7 +637,7 @@ export async function getAllRelationships(pageSize: number = 100): Promise<Relat
 		pageSize
 	);
 	// Map backend fields (uri, class_uri) to frontend fields (id, nodeType)
-	return (raw as any[]).map((rel) => ({
+	return (raw as BackendRelationship[]).map((rel) => ({
 		...rel,
 		id: getNodeIdFromBackendUri(rel.uri),
 		nodeType: getNodeClassTypeFromBackendClassUri(rel.class_uri) as RelationshipNodeType
@@ -660,7 +671,13 @@ export async function createRelationship(relationship: Relationship) {
 	const endpoint = 'relationship';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	// Transform payload to match backend RDFModel: use uri instead of id, strip frontend-only fields
-	const { id, nodeType, class_uri: _classUri, ...relPayload } = relationship as any;
+	const {
+		id,
+		nodeType: _nodeType,
+		class_uri: _classUri,
+		...fields
+	} = relationship as Relationship & { class_uri?: string };
+	const relPayload: Record<string, unknown> = fields;
 	if (id) relPayload.uri = getBackendUri(id);
 	// Do NOT send class_uri — backend sets it from AbstractRelationship.CLASS_URI automatically
 	const response = await authenticatedFetch(url, {

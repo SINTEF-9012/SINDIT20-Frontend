@@ -7,6 +7,8 @@
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { getApiBaseUri } from '$lib/utils/uri';
 
+	// Skeleton's modal sets `parent`; this modal doesn't use it
+	// svelte-ignore unused-export-let
 	export let parent: SvelteComponent;
 
 	const modalStore = getModalStore();
@@ -47,7 +49,9 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ?? (workspaceResponse as any)?.workspace_uri ?? '';
+				(workspaceResponse as { uri?: string } | null)?.uri ??
+				workspaceResponse?.workspace_uri ??
+				'';
 			if (wsUri) {
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
 				uriPrefix = sepIdx >= 0 ? wsUri.substring(0, sepIdx + 1) : wsUri + '#';
@@ -57,7 +61,9 @@
 			try {
 				uriPrefix = getApiBaseUri();
 				form.uri = `${uriPrefix}node`;
-			} catch (_) {}
+			} catch (_) {
+				// No base URI configured either: the URI field stays empty
+			}
 		}
 	});
 
@@ -112,6 +118,7 @@
 				>
 					Label <span class="text-red-500">*</span>
 				</label>
+				<!-- svelte-ignore a11y-autofocus -->
 				<input
 					id="node-label"
 					name="node-label"
@@ -181,13 +188,3 @@
 		</div>
 	</div>
 {/if}
-
-<style>
-	.error-symbol {
-		margin-left: 8px;
-		color: red;
-		position: absolute;
-		pointer-events: none;
-		z-index: 1;
-	}
-</style>

@@ -37,7 +37,17 @@
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
 	import type {
+		AbstractAssetProperty,
+		AbstractRelationship,
+		DatabaseProperty,
+		NodeUri,
+		PropertyCollection,
+		Relationship,
 		RelationshipNodeType,
+		S3ObjectProperty,
+		StoredValue,
+		StreamingProperty,
+		TimeseriesProperty,
 		VisualizableNode,
 		Connection,
 		ReturnedDataTypeAllDataTypes,
@@ -138,7 +148,7 @@
 	}
 
 	function getPropertyDisplayName(prop: VisualizableNode): string {
-		return (prop as any).propertyName ?? prop.id;
+		return (prop as { propertyName?: string }).propertyName ?? prop.id;
 	}
 
 	// Shared property fields (all non-AbstractAsset types)
@@ -343,7 +353,43 @@
 		};
 	}
 
-	function prefillFormFromNode(node: any) {
+	// What the form reads from the node it edits: a node of any kind, as the canvas or the
+	// backend gave it (each kind has only some of these fields)
+	type NodeFormData = {
+		id: string;
+		uri?: string;
+		nodeType?: string;
+		label?: string;
+		nodeName?: string;
+		description?: string;
+		assetType?: string;
+		assets?: unknown[];
+		assetProperties?: unknown[];
+		collectionProperties?: unknown[];
+		propertyName?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
+		propertySemanticID?: NodeUri | string;
+		propertyDataType?: NodeUri;
+		propertyUnit?: NodeUri;
+		propertyConnection?: NodeUri;
+		query?: string;
+		streamingTopic?: string;
+		streamingPath?: string;
+		timeseriesIdentifiers?: Record<string, unknown>;
+		timeseriesRetrievalMethod?: string;
+		timeseriesTags?: Record<string, unknown>;
+		bucket?: string;
+		key?: string;
+		urlMode?: string;
+	};
+
+	// The URI of a linked node, given as its URI or as `{ uri }`
+	function linkedUri(link: unknown): string {
+		return typeof link === 'string' ? link : ((link as Partial<NodeUri> | null)?.uri ?? '');
+	}
+
+	function prefillFormFromNode(node: NodeFormData) {
 		selectedNodeType = (node.nodeType ?? 'AbstractAsset') as NodeTypeOption;
 		formUri = node.id ?? '';
 		uriManuallyEdited = true;
@@ -351,10 +397,7 @@
 		if (selectedNodeType === 'SINDITKG') {
 			kgLabel = node.label ?? node.nodeName ?? '';
 			kgLinkedAssetIds = (node.assets ?? [])
-				.map((a: any) => {
-					const uri = typeof a === 'string' ? a : (a?.uri ?? '');
-					return getNodeIdFromBackendUri(uri);
-				})
+				.map((a) => getNodeIdFromBackendUri(linkedUri(a)))
 				.filter(Boolean);
 		} else if (selectedNodeType === 'AbstractAsset') {
 			assetLabel = node.nodeName ?? node.label ?? '';
@@ -362,10 +405,7 @@
 			assetType = node.assetType ?? '';
 			// Populate linked properties from assetProperties array
 			assetLinkedPropertyIds = (node.assetProperties ?? [])
-				.map((p: any) => {
-					const uri = typeof p === 'string' ? p : (p?.uri ?? '');
-					return getNodeIdFromBackendUri(uri);
-				})
+				.map((p) => getNodeIdFromBackendUri(linkedUri(p)))
 				.filter(Boolean);
 		} else {
 			propertyName = node.propertyName ?? '';
@@ -373,17 +413,16 @@
 			// Populate linked properties for PropertyCollection
 			if (selectedNodeType === 'PropertyCollection') {
 				collectionLinkedPropertyIds = (node.collectionProperties ?? [])
-					.map((p: any) => {
-						const uri = typeof p === 'string' ? p : (p?.uri ?? '');
-						return getNodeIdFromBackendUri(uri);
-					})
+					.map((p) => getNodeIdFromBackendUri(linkedUri(p)))
 					.filter(Boolean);
 			} else {
 				collectionLinkedPropertyIds = [];
 			}
 			propertyValue = toFormText(node.propertyValue);
 			propertyValueTimestamp = toFormText(node.propertyValueTimestamp);
-			propertySemanticID = node.propertySemanticID?.uri ?? node.propertySemanticID ?? '';
+			propertySemanticID = ((node.propertySemanticID as Partial<NodeUri> | undefined)?.uri ??
+				node.propertySemanticID ??
+				'') as string;
 			propertyDataTypeUri = node.propertyDataType?.uri ?? '';
 			propertyUnitUri = node.propertyUnit?.uri ?? '';
 			// Connections are known by their full URI (FE-29)
@@ -414,7 +453,7 @@
 		initialLinks = linkSelections();
 	}
 
-	function prefillRelationshipFromData(rel: any) {
+	function prefillRelationshipFromData(rel: Relationship) {
 		// Use relationshipType (the semantic string) to find the matching dropdown option
 		const match =
 			RELATIONSHIP_OPTIONS.find((r) => r.relationshipType === rel.relationshipType) ??
@@ -428,9 +467,11 @@
 			relCustomType = rel.relationshipType ?? '';
 		}
 		relDescription = rel.relationshipDescription ?? '';
-		relSemanticID = (rel.relationshipSemanticID as any)?.uri ?? rel.relationshipSemanticID ?? '';
+		relSemanticID = ((rel.relationshipSemanticID as Partial<NodeUri> | undefined)?.uri ??
+			rel.relationshipSemanticID ??
+			'') as string;
 		relValue = toFormText(rel.relationshipValue);
-		relUnit = (rel.relationshipUnit as any)?.uri ?? rel.relationshipUnit ?? '';
+		relUnit = (rel.relationshipUnit?.uri ?? rel.relationshipUnit ?? '') as string;
 		relSourceId = rel.relationshipSource?.uri
 			? getNodeIdFromBackendUri(rel.relationshipSource.uri)
 			: '';
@@ -443,7 +484,9 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ?? (workspaceResponse as any)?.workspace_uri ?? '';
+				(workspaceResponse as { uri?: string } | null)?.uri ??
+				workspaceResponse?.workspace_uri ??
+				'';
 			if (wsUri) {
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
 				uriPrefix = sepIdx >= 0 ? wsUri.substring(0, sepIdx + 1) : wsUri + '#';
@@ -453,11 +496,12 @@
 			try {
 				uriPrefix = getApiBaseUri();
 				if (!uriManuallyEdited) formUri = `${uriPrefix}node`;
-			} catch (_) {}
+			} catch (_) {
+				// No base URI configured either: the URI field stays as it is
+			}
 		}
 	}
 
-	$: isPropertyType = selectedNodeType !== 'AbstractAsset';
 	// Type and URI of an existing node are fixed: the update can apply neither
 	$: isEditMode = $rightPanelState.mode === 'update';
 	// Required when creating; an existing property may have none, or have it removed
@@ -489,7 +533,7 @@
 	function parseJsonField(
 		value: string,
 		errorVar: 'tsIdentifiersError' | 'tsTagsError'
-	): Record<string, any> | undefined {
+	): Record<string, unknown> | undefined {
 		if (!value.trim()) {
 			if (errorVar === 'tsIdentifiersError') tsIdentifiersError = '';
 			else tsTagsError = '';
@@ -583,7 +627,7 @@
 					);
 				}
 			} else if (selectedNodeType === 'AbstractAssetProperty') {
-				const prop: any = {
+				const prop: AbstractAssetProperty = {
 					id: localId,
 					nodeType: 'AbstractAssetProperty',
 					propertyName: propertyName.trim(),
@@ -604,7 +648,7 @@
 				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'DatabaseProperty') {
-				const prop: any = {
+				const prop: DatabaseProperty = {
 					id: localId,
 					nodeType: 'DatabaseProperty',
 					propertyName: propertyName.trim(),
@@ -626,7 +670,7 @@
 				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'StreamingProperty') {
-				const prop: any = {
+				const prop: StreamingProperty & { propertyConnection: NodeUri } = {
 					id: localId,
 					nodeType: 'StreamingProperty',
 					propertyName: propertyName.trim(),
@@ -655,7 +699,7 @@
 					toastState.add('Validation Error', 'Fix JSON fields before submitting.', 'error');
 					return;
 				}
-				const prop: any = {
+				const prop: TimeseriesProperty & { propertyConnection: NodeUri } = {
 					id: localId,
 					nodeType: 'TimeseriesProperty',
 					propertyName: propertyName.trim(),
@@ -680,7 +724,7 @@
 				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'S3ObjectProperty') {
-				const prop: any = {
+				const prop: S3ObjectProperty = {
 					id: localId,
 					nodeType: 'S3ObjectProperty',
 					propertyName: propertyName.trim(),
@@ -704,7 +748,7 @@
 				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode(prop);
 			} else if (selectedNodeType === 'PropertyCollection') {
-				const prop: any = {
+				const prop: PropertyCollection = {
 					id: localId,
 					nodeType: 'PropertyCollection',
 					propertyName: propertyName.trim(),
@@ -792,7 +836,7 @@
 	function getNodeDisplayName(node: VisualizableNode): string {
 		if (node.nodeType === 'AbstractAsset') return node.nodeName;
 		if (node.nodeType === 'SINDITKG') return node.label;
-		return (node as any).propertyName ?? node.id;
+		return (node as { propertyName?: string }).propertyName ?? node.id;
 	}
 
 	$: selectedRelOption =
@@ -817,7 +861,7 @@
 			const relId = crypto.randomUUID();
 			const sourceUri = getBackendUri(relSourceId);
 			const targetUri = getBackendUri(relTargetId);
-			const rel: any = {
+			const rel: AbstractRelationship = {
 				id: relId,
 				nodeType: selectedRelOption.nodeType,
 				relationshipType: effectiveRelType,
@@ -861,7 +905,7 @@
 		formSubmitting = true;
 		const scope = currentScope();
 		try {
-			const originalNode = $rightPanelState.data;
+			const originalNode = $rightPanelState.data as NodeFormData;
 			const nodeId = originalNode.id;
 			// Only the fields the user changed: the backend's update clears a key sent as null
 			// and leaves a missing one as stored, so untouched values keep their type
@@ -949,7 +993,7 @@
 				if (backendNode && isCurrentScope(scope)) {
 					const nodeUri = backendNode.uri ?? getBackendUri(nodeId);
 					backendNodesData.update((nodes) =>
-						nodes.map((n: any) => (n.uri === nodeUri ? backendNode : n))
+						nodes.map((n) => ((n as { uri?: string }).uri === nodeUri ? backendNode : n))
 					);
 					const fresh = toVisualizableNode(backendNode);
 					const stored = nodesState.getNodeById(nodeId) as
@@ -991,7 +1035,7 @@
 		relFormSubmitting = true;
 		const scope = currentScope();
 		try {
-			const originalRel = $rightPanelState.data;
+			const originalRel = $rightPanelState.data as Relationship;
 			const sourceUri = getBackendUri(relSourceId);
 			const targetUri = getBackendUri(relTargetId);
 			// The stored value as it is when untouched, else in its type; before anything is
@@ -1011,7 +1055,7 @@
 			// that URI), so a create whose answer was lost doesn't leave a second replacement
 			const newRelId = replacementIds.get(originalRel.id) ?? crypto.randomUUID();
 			replacementIds.set(originalRel.id, newRelId);
-			const updatedRel: any = {
+			const updatedRel: AbstractRelationship = {
 				id: newRelId,
 				nodeType: selectedRelOption.nodeType,
 				relationshipType: effectiveRelType,
@@ -1072,7 +1116,7 @@
 		formSubmitting = true;
 		const scope = currentScope();
 		try {
-			const node = $rightPanelState.data;
+			const node = $rightPanelState.data as NodeFormData;
 			await deleteNode(node.id);
 			if (!isCurrentScope(scope)) return;
 			nodesState.deleteNode(node.id);
@@ -1096,7 +1140,7 @@
 		relFormSubmitting = true;
 		const scope = currentScope();
 		try {
-			const rel = $rightPanelState.data;
+			const rel = $rightPanelState.data as Relationship;
 			await deleteRelationship(rel.id);
 			if (!isCurrentScope(scope)) return;
 			// An unfinished edit of this relationship is over: a relationship later stored under
@@ -1121,7 +1165,7 @@
 	// ---- Init when panel type changes ----
 	let prevPanelType: string | null = null;
 	let prevPanelMode: string | null = null;
-	let prevPanelData: any = null;
+	let prevPanelData: unknown = null;
 
 	$: if (
 		$rightPanelState.type !== prevPanelType ||
@@ -1143,7 +1187,7 @@
 			if (availableDataTypes.length === 0) loadMetamodel();
 			if ($rightPanelState.mode === 'update' && $rightPanelState.data) {
 				// Pre-fill from existing node data
-				prefillFormFromNode($rightPanelState.data);
+				prefillFormFromNode($rightPanelState.data as NodeFormData);
 			} else {
 				// Reset all node form state for create
 				selectedNodeType = 'AbstractAsset';
@@ -1180,7 +1224,7 @@
 			// Reset relationship form
 			allNodes = nodesState.getAllVisualizableNodes();
 			if ($rightPanelState.mode === 'update' && $rightPanelState.data) {
-				prefillRelationshipFromData($rightPanelState.data);
+				prefillRelationshipFromData($rightPanelState.data as Relationship);
 			} else {
 				relType = RELATIONSHIP_OPTIONS[0].nodeType;
 				relCustomType = '';
@@ -1284,6 +1328,7 @@
 							<label for="rp-kg-label" class="field-label">
 								Label <span class="required">*</span>
 							</label>
+							<!-- svelte-ignore a11y-autofocus -->
 							<input
 								id="rp-kg-label"
 								type="text"
@@ -1318,6 +1363,7 @@
 							<label for="rp-asset-label" class="field-label">
 								Label <span class="required">*</span>
 							</label>
+							<!-- svelte-ignore a11y-autofocus -->
 							<input
 								id="rp-asset-label"
 								type="text"
@@ -1374,6 +1420,7 @@
 							<label for="rp-prop-name" class="field-label">
 								Property Name <span class="required">*</span>
 							</label>
+							<!-- svelte-ignore a11y-autofocus -->
 							<input
 								id="rp-prop-name"
 								type="text"

@@ -8,9 +8,11 @@
 	import { createRelationship } from '$apis/sindit-backend/kg';
 	import { getBackendUri } from '$lib/utils/uri';
 	import { selectedNodes } from '$lib/stores';
-	import type { RelationshipNodeType, VisualizableNode } from '$lib/types';
+	import type { AbstractRelationship, RelationshipNodeType, VisualizableNode } from '$lib/types';
 	import { get } from 'svelte/store';
 
+	// Skeleton's modal sets `parent`; this modal doesn't use it
+	// svelte-ignore unused-export-let
 	export let parent: SvelteComponent;
 
 	const modalStore = getModalStore();
@@ -61,7 +63,7 @@
 	function getNodeDisplayName(node: VisualizableNode): string {
 		if (node.nodeType === 'AbstractAsset') return node.nodeName;
 		if (node.nodeType === 'SINDITKG') return node.label;
-		return (node as any).propertyName ?? node.id;
+		return (node as { propertyName?: string }).propertyName ?? node.id;
 	}
 
 	$: selectedRelOption =
@@ -74,7 +76,7 @@
 		const relId = crypto.randomUUID();
 		const sourceUri = getBackendUri(sourceNodeId);
 		const targetUri = getBackendUri(targetNodeId);
-		const rel: any = {
+		const rel: AbstractRelationship = {
 			id: relId,
 			nodeType: selectedRelOption.nodeType,
 			relationshipType: selectedRelOption.relationshipType,

@@ -155,7 +155,7 @@
 		}
 	}
 
-	function handleBlur(e: FocusEvent) {
+	function handleBlur() {
 		// Delay so click on suggestion registers first
 		setTimeout(() => {
 			if (!wrapperEl?.contains(document.activeElement)) {
@@ -171,6 +171,7 @@
 
 <div class="uri-combobox {className}" bind:this={wrapperEl}>
 	<div class="input-row">
+		<!-- svelte-ignore a11y-role-has-required-aria-props -->
 		<input
 			{id}
 			type="text"
@@ -215,7 +216,6 @@
 	{#if open && suggestions.length > 0}
 		<ul class="suggestions" role="listbox">
 			{#each suggestions as item, i}
-				<!-- svelte-ignore a11y-click-events-have-key-events -->
 				<li
 					class="suggestion-item"
 					class:active={i === activeIndex}

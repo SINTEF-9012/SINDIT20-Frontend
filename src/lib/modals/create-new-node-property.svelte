@@ -10,7 +10,10 @@
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getNodesState } from '$lib/components/states/nodes-state.svelte';
-	import { getPropertiesState } from '$lib/components/states/properties.svelte';
+	import {
+		getPropertiesState,
+		type NewPropertyInput
+	} from '$lib/components/states/properties.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
 	import { propertyNodeTypes } from '$lib/stores';
 	import {
@@ -47,9 +50,7 @@
 
 	$: searchQueryPropertyUnits = '';
 	let propertyUnits: ReturnedDataTypeSearchUnits[] = [];
-	$: propertyUnits;
 	let propertyDataTypes: ReturnedDataTypeAllDataTypes[];
-	$: propertyDataTypes;
 
 	// Form Data - to be submitted
 	$: propertyData = {
@@ -91,7 +92,7 @@
 	async function onFormSubmit(): Promise<void> {
 		const assetNodeId = node?.id as string;
 		const propertyNodeType = propertyData.nodeType as PropertyNodeType;
-		const propertyNode: any = {
+		const propertyNode: NewPropertyInput = {
 			propertyName: propertyData.propertyName,
 			description: propertyData.propertyDescription,
 			propertyDataType: {
@@ -118,7 +119,7 @@
 	async function createNewProperty(
 		propertyNodeType: PropertyNodeType,
 		assetNodeId: string,
-		propertyNode: any
+		propertyNode: NewPropertyInput
 	) {
 		// Only invoke on first form submit
 		const property_uri = await propertiesState.createProperty(
@@ -147,7 +148,7 @@
 	async function updateProperty(
 		propertyNodeType: PropertyNodeType,
 		assetNodeId: string,
-		propertyNode: any
+		propertyNode: NewPropertyInput
 	) {
 		const property = propertiesState.getProperty(propertyNodeUri);
 		let new_property = Object.assign({}, property);

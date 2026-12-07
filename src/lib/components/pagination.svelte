@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { PaginationState } from '$lib/pagination';
-	import { ChevronLeftIcon, ChevronRightIcon } from 'svelte-feather-icons';
+	import { ChevronRightIcon } from 'svelte-feather-icons';
 
 	export let state: PaginationState;
 	export let onLoadMore: () => Promise<void>;

@@ -6,9 +6,6 @@
 	import type { GLTFModel } from '$lib/types';
 
 	let showToolbox = false;
-	let addNodeMode = false;
-
-	let nodes: { x: number; y: number; text: string }[] = [];
 
 	let models: GLTFModel[] = [
 		{ name: 'Toyfactory', path: 'assets/3d-scans/toyfactory.gltf' },
@@ -16,25 +13,9 @@
 	];
 	selected3DModel.set(models[0]);
 
-	function handleCloseToolbox(event: any) {
+	function handleCloseToolbox(event: CustomEvent<{ message: string }>) {
 		if (event.detail.message === 'close' && (showToolbox = true)) {
 			showToolbox = false;
-		}
-	}
-
-	function handleAddNode(event: any) {
-		if (event.detail.message === 'addNodeMode') {
-			addNodeMode = true;
-		}
-	}
-
-	function handleCanvasClick(event: MouseEvent) {
-		if (addNodeMode) {
-			const { clientX, clientY } = event;
-			// Convert screen coordinates to 3D coordinates
-			const node = { x: clientX, y: clientY, text: 'Node Text' };
-			nodes = [...nodes, node];
-			addNodeMode = false;
 		}
 	}
 </script>

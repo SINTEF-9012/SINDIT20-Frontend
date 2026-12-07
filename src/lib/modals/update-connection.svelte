@@ -6,13 +6,14 @@
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
-	import { connectionTypes } from '$lib/stores';
 	import type { Connection, ConnectionType } from '$lib/types';
 	import { updateNode } from '$apis/sindit-backend/kg';
 	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 	import { putIfChanged } from '$lib/utils/edit-form';
 
+	// Skeleton's modal sets `parent`; this modal doesn't use it
+	// svelte-ignore unused-export-let
 	export let parent: SvelteComponent;
 
 	const modalStore = getModalStore();

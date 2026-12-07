@@ -1,25 +1,4 @@
 <!-- src/routes/index.svelte -->
-<script lang="ts">
-	import { modeCurrent } from '@skeletonlabs/skeleton';
-	import { backendNodesData } from '$lib/stores';
-	import { onMount } from 'svelte';
-
-	const nodeId = '#1234';
-	const nodeName = 'Node Name';
-	const nodeDescription = 'Node Description';
-
-	let darkMode = '';
-	$: darkMode = $modeCurrent === false ? 'jse-theme-dark' : '';
-
-	function handleData(data: any) {
-		console.log(data);
-	}
-
-	onMount(() => {
-		// streamData("streamingproperty2tilt", handleData);
-	});
-</script>
-
 <!-- Modern Home Page Layout -->
 <div class="flex-1 overflow-y-auto">
 	<div class="min-h-full bg-slate-50 dark:bg-slate-900">

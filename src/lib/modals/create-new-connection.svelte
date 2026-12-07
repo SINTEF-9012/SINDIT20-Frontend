@@ -13,6 +13,8 @@
 	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 
+	// Skeleton's modal sets `parent`; this modal doesn't use it
+	// svelte-ignore unused-export-let
 	export let parent: SvelteComponent;
 
 	const modalStore = getModalStore();
@@ -61,7 +63,9 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ?? (workspaceResponse as any)?.workspace_uri ?? '';
+				(workspaceResponse as { uri?: string } | null)?.uri ??
+				workspaceResponse?.workspace_uri ??
+				'';
 			if (wsUri) {
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
 				uriPrefix = sepIdx >= 0 ? wsUri.substring(0, sepIdx + 1) : wsUri + '#';
@@ -72,7 +76,9 @@
 			try {
 				uriPrefix = getApiBaseUri();
 				form.uri = `${uriPrefix}connection`;
-			} catch (_) {}
+			} catch (_) {
+				// No base URI configured either: the URI field stays empty
+			}
 		}
 
 		try {

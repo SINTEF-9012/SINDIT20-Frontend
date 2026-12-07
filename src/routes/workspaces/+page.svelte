@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { env } from '$env/dynamic/public';
 	import type { Workspace } from '$lib/types';
 	import type { ModalSettings } from '@skeletonlabs/skeleton';
 	import { getModalStore } from '@skeletonlabs/skeleton';
@@ -19,17 +18,14 @@
 	import { AuthError, isStaleResponse } from '$lib/errors';
 	import { get } from 'svelte/store';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
 	import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
-	import { getAllNodes as getNodesBackendQuery } from '$apis/sindit-backend/kg';
 	import { switchWorkspace, listWorkspaces } from '$apis/sindit-backend/workspace';
-	import { addNodesToStates, getCurrentWorkspace } from '$lib/utils';
+	import { getCurrentWorkspace } from '$lib/utils';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
 	import LoadError from '$lib/components/load-error.svelte';
 
 	const toastState = getToastState();
-	const API_BASE_URI = env.PUBLIC_SINDIT_BACKEND_API_BASE_URI;
 
 	let workspaces: Workspace[] = [];
 	let searchQuery = '';

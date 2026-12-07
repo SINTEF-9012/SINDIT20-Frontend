@@ -105,7 +105,7 @@ export interface AbstractAssetProperty extends Property {
 export interface DatabaseProperty extends Property {
 	nodeType: 'DatabaseProperty';
 	query?: string;
-	propertyIdentifiers?: Record<string, any>;
+	propertyIdentifiers?: Record<string, unknown>;
 }
 
 export interface StreamingProperty extends Property {
@@ -117,9 +117,9 @@ export interface StreamingProperty extends Property {
 
 export interface TimeseriesProperty extends Omit<DatabaseProperty, 'nodeType'> {
 	nodeType: 'TimeseriesProperty';
-	timeseriesIdentifiers?: Record<string, any>;
+	timeseriesIdentifiers?: Record<string, unknown>;
 	timeseriesRetrievalMethod?: string;
-	timeseriesTags?: Record<string, any>;
+	timeseriesTags?: Record<string, unknown>;
 	position?: Position; // Add position for visualization
 }
 
@@ -208,7 +208,7 @@ export interface AbstractRelationship {
 	nodeType: RelationshipNodeType;
 	relationshipType: string;
 	relationshipDescription?: string;
-	relationshipValue?: any;
+	relationshipValue?: unknown;
 	relationshipUnit?: NodeUri;
 	relationshipSemanticID?: NodeUri | string;
 	relationshipSource: NodeUri;

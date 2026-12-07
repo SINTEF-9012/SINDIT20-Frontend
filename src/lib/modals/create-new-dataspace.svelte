@@ -12,6 +12,8 @@
 	import { env } from '$env/dynamic/public';
 	import { DATASPACE_AUTH_TYPES } from '$lib/dataspace-auth';
 
+	// Skeleton's modal sets `parent`; this modal doesn't use it
+	// svelte-ignore unused-export-let
 	export let parent: SvelteComponent;
 
 	let saving = false;
@@ -59,7 +61,9 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ?? (workspaceResponse as any)?.workspace_uri ?? '';
+				(workspaceResponse as { uri?: string } | null)?.uri ??
+				workspaceResponse?.workspace_uri ??
+				'';
 			if (wsUri) {
 				form.sinditWorkspaceUri = wsUri;
 				// Derive namespace prefix: everything up to and including the last '#' or '/'

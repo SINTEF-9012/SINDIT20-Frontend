@@ -9,6 +9,7 @@ import type {
 	StreamingProperty,
 	TimeseriesProperty,
 	S3ObjectProperty,
+	PropertyCollection,
 	PropertyNodeType,
 	NodeUri
 } from '$lib/types';
@@ -19,6 +20,34 @@ import {
 	addPropertyToAssetNode as addPropertyToAssetNodeQuery,
 	updateNode as updateNodeQuery
 } from '$apis/sindit-backend/kg';
+
+/**
+ * A property node as the loader hands it on, its fields typed as the adders below take them
+ * (the backend leaves out fields that have no value, so any of them may be missing).
+ */
+type LoadedPropertyNode = LoadedDatabaseProperty & {
+	description: string;
+	propertyDescription: string;
+	propertyDataType: NodeUri;
+	propertyUnit: NodeUri;
+	streamingTopic: string;
+	streamingPath: string;
+	bucket: string;
+	key: string;
+	collectionProperties?: PropertyCollection['collectionProperties'];
+};
+
+/** The fields the new-property form gives `createProperty`. */
+export type NewPropertyInput = {
+	propertyName: string;
+	description: string;
+	propertyDataType: NodeUri;
+	propertyUnit: NodeUri;
+	propertyConnection: NodeUri;
+	streamingTopic: string;
+	streamingPath: string;
+	propertyValue?: string;
+};
 
 /** A database or timeseries property as the backend returns it. */
 type LoadedDatabaseProperty = {
@@ -236,12 +265,7 @@ export class Properties {
 			// Map frontend-only fields to backend field names before sending.
 			// Backend AbstractAssetProperty uses propertyDescription (not description)
 			// and does not accept position or nodeType (extra="forbid").
-			const {
-				description,
-				position: _position,
-				nodeType: _nodeType,
-				...rest
-			} = new_property as any;
+			const { description, position: _position, nodeType: _nodeType, ...rest } = new_property;
 			const payload = {
 				...rest,
 				propertyDescription: description ?? ''
@@ -264,7 +288,8 @@ export class Properties {
 		this.properties.update((properties) => [...properties, property]);
 	}
 
-	addPropertyNode(class_type: PropertyNodeType, node: any) {
+	addPropertyNode(class_type: PropertyNodeType, backendNode: Record<string, unknown>) {
+		const node = backendNode as LoadedPropertyNode;
 		let propertyName = '';
 		if (node.propertyName) {
 			propertyName = node.propertyName;
@@ -318,14 +343,14 @@ export class Properties {
 				propertyName,
 				description: node.description || node.propertyDescription || '',
 				collectionProperties: node.collectionProperties || []
-			} as any;
+			} as PropertyCollection;
 			this.addProperty(newProperty);
 		} else {
 			throw new Error(`Invalid property node type '${class_type}'`);
 		}
 	}
 
-	createProperty(class_type: PropertyNodeType, assetNodeId: string, node: any) {
+	createProperty(class_type: PropertyNodeType, assetNodeId: string, node: NewPropertyInput) {
 		if (class_type === 'AbstractAssetProperty') {
 			return this.createAbstractAssetProperty(
 				assetNodeId,

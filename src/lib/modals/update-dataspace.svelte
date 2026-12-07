@@ -11,6 +11,8 @@
 	import type { DataspaceManagement } from '$lib/types';
 	import { DATASPACE_AUTH_TYPES, isSupportedDataspaceAuthType } from '$lib/dataspace-auth';
 
+	// Skeleton's modal sets `parent`; this modal doesn't use it
+	// svelte-ignore unused-export-let
 	export let parent: SvelteComponent;
 
 	let saving = false;

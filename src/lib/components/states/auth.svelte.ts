@@ -1,4 +1,4 @@
-import { writable, get } from 'svelte/store';
+import { writable } from 'svelte/store';
 import { setContext, getContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
@@ -103,15 +103,17 @@ export class AuthState {
 					if (me.email) user.email = me.email;
 					if (me.full_name) user.full_name = me.full_name;
 				}
-			} catch {}
+			} catch {
+				// The email and full name are optional; sign in without them
+			}
 			this.user.set(user);
 			this.isAuthenticated.set(true);
 			if (browser) {
 				localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
-		} catch (err: any) {
-			this.error.set(err.message || 'Sign-in failed');
+		} catch (err) {
+			this.error.set((err as Error).message || 'Sign-in failed');
 			this.isAuthenticated.set(false);
 		} finally {
 			this.loading.set(false);
@@ -159,7 +161,7 @@ export class AuthState {
 				method: 'POST',
 				credentials: 'same-origin'
 			});
-		} catch (e) {
+		} catch {
 			// Ignore errors, just clear local state
 		}
 		this.toastState.add('Signed out', 'You have been signed out.', 'info');

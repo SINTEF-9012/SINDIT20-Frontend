@@ -3,7 +3,6 @@ import type {
 	ConnectionNodeType,
 	PropertyNodeType,
 	KGNodeType,
-	AllBackendNodeTypes,
 	NodeUri
 } from '$lib/types';
 

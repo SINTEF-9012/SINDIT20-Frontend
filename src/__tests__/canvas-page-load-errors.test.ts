@@ -182,16 +182,16 @@ describe('store subscriptions (FE-25)', () => {
 		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a')]);
 		const { unmount } = await openCanvas();
 		await waitFor(() => expect(storedIds()).toEqual(['ws/a']));
-		// The page subscribes to all three, the toolbox sidebar to the selection
+		// The page subscribes to the selection and the link mode, the toolbox sidebar to the
+		// selection (the page no longer reads the modal metadata)
 		expect(subscribers.get('selectedNodes')).toBeGreaterThanOrEqual(2);
 		expect(subscribers.get('createLinkMode')).toBeGreaterThanOrEqual(1);
-		expect(subscribers.get('modalMetadata')).toBeGreaterThanOrEqual(1);
 
 		unmount();
 
 		expect(subscribers.get('selectedNodes')).toBe(0);
 		expect(subscribers.get('createLinkMode')).toBe(0);
-		expect(subscribers.get('modalMetadata')).toBe(0);
+		expect(subscribers.get('modalMetadata') ?? 0).toBe(0);
 	});
 
 	it('leave the link mode to the next canvas once the page is gone', async () => {

@@ -3,6 +3,8 @@
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { get } from 'svelte/store';
 
+	// Skeleton's modal sets `parent`; this modal doesn't use it
+	// svelte-ignore unused-export-let
 	export let parent: SvelteComponent;
 
 	const modalStore = getModalStore();
@@ -69,6 +71,7 @@
 				>
 					Workspace Name <span class="text-red-500">*</span>
 				</label>
+				<!-- svelte-ignore a11y-autofocus -->
 				<input
 					id="ws-name"
 					name="ws-name"
