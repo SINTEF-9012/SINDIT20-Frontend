@@ -244,7 +244,8 @@ describe('AuthState (FE-07)', () => {
 
 		await newAuthState();
 
-		expect(setItem).not.toHaveBeenCalled();
+		// (the only write is the session's unconfirmed-workspace marker, FE-05)
+		expect(setItem).not.toHaveBeenCalledWith(STORAGE_KEY, expect.anything());
 		expect(pageFetch).toHaveBeenCalledWith('/api/proxy?endpoint=ws/get', { method: 'GET' });
 		setItem.mockRestore();
 	});

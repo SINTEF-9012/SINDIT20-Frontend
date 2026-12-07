@@ -11,6 +11,7 @@ import {
 } from '$lib/stores';
 import { authenticatedFetch } from '$lib/api-client';
 import type { SessionStates } from '$lib/session-state';
+import { WorkspaceSwitchRunningError } from '$lib/errors';
 import type { AbstractAsset, DataspaceManagement, Relationship } from '$lib/types';
 
 // Sign-out in the root layout (FE-04): the forced sign-out after a 401 clears every user- and
@@ -29,6 +30,8 @@ let activeWorkspace = 'ws-a';
 let fetchMock: ReturnType<typeof vi.fn>;
 // The answer to `kg/slow`, settled by the test
 let slowAnswer: Promise<Response> | null = null;
+// Whether the lookup of the active workspace fails (502)
+let lookupFails = false;
 
 function jsonResponse(body: unknown, status = 200) {
 	return new Response(JSON.stringify(body), {
@@ -40,6 +43,7 @@ function jsonResponse(body: unknown, status = 200) {
 function proxy(url: string): Response {
 	if (url.includes('endpoint=health/live')) return new Response(null, { status: 204 });
 	if (url.includes('endpoint=ws/get')) {
+		if (lookupFails) return jsonResponse({ error: 'Bad Gateway' }, 502);
 		return jsonResponse({ name: activeWorkspace, uri: `http://sindit#${activeWorkspace}` });
 	}
 	if (url.includes('endpoint=login')) return jsonResponse({ success: true });
@@ -116,6 +120,8 @@ function expectNothingOfTheSession() {
 
 beforeEach(() => {
 	localStorage.clear();
+	sessionStorage.clear();
+	lookupFails = false;
 	activeWorkspace = 'ws-a';
 	selectedWorkspace.set('');
 	isWorkspaceSelected.set(false);
@@ -239,5 +245,54 @@ describe('Log Out (FE-04)', () => {
 		await waitFor(() => expect(button('Sign in')).not.toBeNull());
 		expectNothingOfTheSession();
 		await waitFor(() => expect(toastTitles()).toEqual(['Signed out']));
+	});
+});
+
+describe('writes in a new session (FE-05)', () => {
+	const write = () => authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' });
+
+	it('refuses writes in a restored session until a lookup names the workspace', async () => {
+		// Reloaded with no saved marker (e.g. during a switch); the lookup fails
+		lookupFails = true;
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Account')).not.toBeNull());
+		await waitFor(() => expect(calls('ws/get')).toHaveLength(2));
+		await new Promise((r) => setTimeout(r, 0));
+
+		await expect(write()).rejects.toBeInstanceOf(WorkspaceSwitchRunningError);
+		expect(calls('kg/node')).toHaveLength(0);
+		expect(get(selectedWorkspace)).toBe('');
+	});
+
+	it('allows writes once the lookup names the workspace, also after a new sign-in', async () => {
+		await openSignedIn();
+		await write();
+		expect(calls('kg/node')).toHaveLength(1);
+
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		activeWorkspace = 'ws-b';
+		await signInAs('user-b', 'not-a-real-password');
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+
+		await write();
+		expect(calls('kg/node')).toHaveLength(2);
+	});
+
+	it('refuses writes after a sign-in whose lookup failed', async () => {
+		await openSignedIn();
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		lookupFails = true;
+		const lookups = calls('ws/get').length;
+		await signInAs('user-b', 'not-a-real-password');
+		await waitFor(() => expect(calls('ws/get').length).toBeGreaterThan(lookups));
+		await new Promise((r) => setTimeout(r, 0));
+
+		await expect(write()).rejects.toBeInstanceOf(WorkspaceSwitchRunningError);
+		expect(calls('kg/node')).toHaveLength(0);
 	});
 });

@@ -208,4 +208,33 @@ describe('writes that would cross a switch in the proxy (FE-05)', () => {
 		await switching;
 		expect(backendPaths()).toEqual(['/ws/switch']);
 	});
+
+	it('stops reading an upload that stays open past the time limit, and lets the switch go on', async () => {
+		vi.useFakeTimers();
+		try {
+			fetchMock.mockImplementation(async () => json({}));
+			const cancelled = vi.fn();
+			// Sends part of the body, then nothing more, without closing
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('{"uri":'));
+				},
+				cancel: cancelled
+			});
+
+			const write = proxyRequest('kg/node', 'user-a', body);
+			const switching = proxyRequest('ws/switch?workspace_name=ws-b', 'user-a');
+			await vi.advanceTimersByTimeAsync(14_999);
+			expect(cancelled).not.toHaveBeenCalled();
+			expect(backendPaths()).toEqual([]);
+
+			await vi.advanceTimersByTimeAsync(1);
+			expect((await write).status).toBe(400);
+			expect(cancelled).toHaveBeenCalledTimes(1);
+			await switching;
+			expect(backendPaths()).toEqual(['/ws/switch']);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

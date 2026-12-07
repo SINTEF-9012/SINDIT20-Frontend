@@ -5,6 +5,7 @@ import {
 	beginWorkspaceSwitch,
 	endWorkspaceSwitch,
 	resetSessionState,
+	setWorkspaceUnconfirmed,
 	startLogin,
 	writesSettled,
 	type SessionStates
@@ -54,6 +55,9 @@ beforeEach(() => {
 	unauthorized = vi.fn();
 	window.addEventListener('sindit:unauthorized', unauthorized);
 	localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-b' }));
+	// A sign-in (`startLogin`) leaves the workspace unconfirmed until a lookup; these tests
+	// start with it confirmed
+	setWorkspaceUnconfirmed(false);
 });
 
 afterEach(() => {

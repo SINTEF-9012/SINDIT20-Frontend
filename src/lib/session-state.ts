@@ -68,9 +68,22 @@ export function isCurrentLogin(noted: number): boolean {
 	return noted === login;
 }
 
-/** Called when a sign-in succeeds: requests of earlier sign-ins no longer speak for it. */
+/**
+ * Called when a sign-in succeeds: requests of earlier sign-ins no longer speak for it, and
+ * writes wait until a lookup names the active workspace (`setWorkspaceUnconfirmed`).
+ */
 export function startLogin(): void {
 	login++;
+	setWorkspaceUnconfirmed(true);
+}
+
+/**
+ * Called when a sign-in is restored on page load: which workspace is active is unknown (a
+ * switch may have been under way, or its outcome not saved), so writes wait until a lookup
+ * names it.
+ */
+export function restoreLogin(): void {
+	setWorkspaceUnconfirmed(true);
 }
 
 // A workspace switch (or a create, which switches) is running: one at a time, for the whole
@@ -130,10 +143,11 @@ export function writesSettled(): Promise<void> {
 	return new Promise((resolve) => whenWritesSettle.push({ login: current, resolve }));
 }
 
-// After a switch whose outcome the backend couldn't confirm, which workspace is active is
-// unknown: no write is sent until it is known again (a switch, or a lookup of the active
-// workspace that names one, confirms it). Reads, and the switch itself, still go. Kept in the
-// tab's session storage, so reloading the page doesn't lift it; a sign-out does.
+// At the start of a session (a sign-in, or one restored on page load) and after a switch
+// whose outcome the backend couldn't confirm, which workspace is active is unknown: no write
+// is sent until it is known (a switch, or a lookup of the active workspace that names one,
+// confirms it). Reads, and the switch itself, still go. Kept in the tab's session storage;
+// a sign-out lifts it.
 const UNCONFIRMED_KEY = 'sindit_workspace_unconfirmed';
 
 function storedUnconfirmed(): boolean {

@@ -48,13 +48,14 @@
 		rightPanelState.set({ type: null, mode: 'create' });
 	}
 
-	// While a workspace switch runs, or after one whose outcome is unknown, the backend may be
+	// While a workspace switch runs, or while the active workspace is unknown (after a switch
+	// whose outcome is unknown, or before a new session has looked it up), the backend may be
 	// in another workspace: a write from this panel waits until the active one is known
 	function refuseWhileSwitching(): boolean {
 		if (!get(workspaceSwitching) && !get(workspaceUnconfirmed)) return false;
 		toastState.add(
 			'Workspace Switch Running',
-			'Wait until the workspace switch has finished and the active workspace is known, then try again.',
+			'Wait until any workspace switch has finished and the active workspace is known (the Workspaces page shows it), then try again.',
 			'error'
 		);
 		return true;

@@ -24,18 +24,27 @@ const BODY_TIMEOUT_MS = 15_000;
 class BodyNotReceived extends Error {}
 
 // Reads a JSON body. An empty or non-JSON body is passed on as none, as before; a body that
-// fails to arrive in time throws BodyNotReceived.
+// fails to arrive in time throws BodyNotReceived, and the rest of the upload is not read.
 async function readBody(request: Request): Promise<unknown> {
+    const reader = request.body?.getReader();
+    if (!reader) return undefined;
+    const decoder = new TextDecoder();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let text: string;
+    const expired = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new BodyNotReceived()), BODY_TIMEOUT_MS);
+    });
+    expired.catch(() => {});
+    let text = '';
     try {
-        text = await Promise.race([
-            request.text(),
-            new Promise<never>((_, reject) => {
-                timer = setTimeout(() => reject(new BodyNotReceived()), BODY_TIMEOUT_MS);
-            })
-        ]);
+        for (;;) {
+            const { done, value } = await Promise.race([reader.read(), expired]);
+            if (done) break;
+            text += decoder.decode(value, { stream: true });
+        }
+        text += decoder.decode();
     } catch {
+        // Interrupted or too slow: stop reading (and buffering) what is still arriving
+        reader.cancel().catch(() => {});
         throw new BodyNotReceived();
     } finally {
         clearTimeout(timer);

@@ -85,7 +85,7 @@ docker run --env-file .env -d -p 5173:3000 --name sindit-frontend sindit-fronten
 
 In this mode, the frontend is also available at http://localhost:5173.
 
-Run one frontend container per backend: the frontend's proxy (`/api/proxy`) holds a user's workspace switch until that user's writes it is still handling have finished, and holds the user's other requests while the switch runs, so that no request reaches a workspace the page doesn't know about. It keeps track of this in its own process, so the guarantee does not hold across several frontend replicas serving the same user.
+Run one frontend container per backend: the frontend's proxy (`/api/proxy`) holds a user's workspace switch until that user's writes it is still handling have finished; while the switch runs, that user's reads wait for it and new writes are refused (409). This covers only requests that overlap the switch in the proxy: a tab that still shows the previous workspace after the switch has finished is not protected by it (the page in which the switch ran clears its data, and a page loaded afterwards looks up the active workspace before it writes). It keeps track of this in its own process, so the guarantee does not hold across several frontend replicas serving the same user.
 
 ## Run docker image from Container registry
 

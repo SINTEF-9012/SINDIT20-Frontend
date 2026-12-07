@@ -105,17 +105,31 @@ export function getWorkspaceDictFromUri(workspaceUri: string | { uri: string } |
 	};
 }
 
+// Lookups of the active workspace, numbered: only the latest one writes the stores, so an
+// older answer (or failure) can't overwrite a newer one
+let workspaceLookups = 0;
+let latestWorkspaceLookup: Promise<Workspace> = Promise.resolve({ name: '', uri: '' });
+
 /**
  * Get the current workspace from backend and update stores
  * @returns Current workspace object; an empty one, with the stores left as they are, if the
- *   session scope changed (sign-out, workspace switch) while the request ran
+ *   session scope changed (sign-out, workspace switch) while the request ran. A lookup that a
+ *   later one superseded leaves the stores to it and returns its result.
  */
-export async function getCurrentWorkspace(): Promise<Workspace> {
+export function getCurrentWorkspace(): Promise<Workspace> {
+	const lookup = lookUpCurrentWorkspace(++workspaceLookups);
+	latestWorkspaceLookup = lookup;
+	return lookup;
+}
+
+async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 	const scope = currentScope();
 	try {
 		const response = await getWorkspace();
 		// An answer for an earlier session or workspace: the stores belong to the new one
 		if (!isCurrentScope(scope)) return { name: '', uri: '' };
+		// A later lookup speaks for the stores (it never rejects)
+		if (id !== workspaceLookups) return latestWorkspaceLookup;
 
 		// Check if response is already a Workspace object with name/uri
 		if (response && typeof response === 'object' && 'name' in response && 'uri' in response) {
@@ -145,6 +159,7 @@ export async function getCurrentWorkspace(): Promise<Workspace> {
 		return workspaceDict;
 	} catch (error) {
 		if (!isCurrentScope(scope)) return { name: '', uri: '' };
+		if (id !== workspaceLookups) return latestWorkspaceLookup;
 		logger.error('Failed to get current workspace', error);
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);

@@ -422,4 +422,32 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 		expect(get(workspaceUnconfirmed)).toBe(false);
 		expect(get(selectedWorkspace)).toBe('ws-new');
 	});
+
+	it('ignores an earlier create’s lookup that fails after a later one confirmed', async () => {
+		await openWorkspaces();
+		const createLookup = deferred<unknown>();
+		api.getWorkspace.mockReturnValueOnce(createLookup.promise);
+		const create = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Create Workspace')
+		)!;
+		await fireEvent.click(create);
+		get(states.modalStore)[0].response!({ name: 'ws-new' });
+		await waitFor(() => expect(get(workspaceUnconfirmed)).toBe(true));
+		const toastsBefore = toastTitles().length;
+
+		// The page opened again meanwhile confirms the active workspace
+		api.getWorkspace.mockResolvedValue({ name: 'ws-new', uri: 'http://sindit#ws-new' });
+		await getCurrentWorkspace();
+		expect(get(workspaceUnconfirmed)).toBe(false);
+		// The create's lookup fails afterwards: it no longer speaks for the stores
+		createLookup.reject(new Error('Gateway Timeout'));
+		await waitFor(() => expect(get(workspaceSwitching)).toBe(false));
+		await new Promise((r) => setTimeout(r, 10));
+
+		expect(get(selectedWorkspace)).toBe('ws-new');
+		expect(get(isWorkspaceSelected)).toBe(true);
+		expect(get(workspaceUnconfirmed)).toBe(false);
+		// The create reports the workspace the latest lookup named, not an error
+		expect(toastTitles().slice(toastsBefore)).toEqual(['Workspace Created']);
+	});
 });
