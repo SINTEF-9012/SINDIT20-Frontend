@@ -10,6 +10,7 @@ import {
 	selectedWorkspace
 } from '$lib/stores';
 import { authenticatedFetch } from '$lib/api-client';
+import { env } from '$env/dynamic/public';
 import type { SessionStates } from '$lib/session-state';
 import { WorkspaceSwitchRunningError } from '$lib/errors';
 import type { AbstractAsset, DataspaceManagement, Relationship } from '$lib/types';
@@ -140,6 +141,26 @@ afterEach(() => {
 	selectedNodes.set([]);
 	canvasDataLoadedForWorkspace.set('');
 	backendNodesData.set([]);
+});
+
+describe('navigation (FE-44)', () => {
+	const publicEnv = env as Record<string, string | undefined>;
+	afterEach(() => {
+		delete publicEnv.PUBLIC_ENABLE_PROTOTYPES;
+	});
+
+	// The prototypes are reached by URL only, also with PUBLIC_ENABLE_PROTOTYPES=true
+	for (const flag of [undefined, 'true']) {
+		it(`links neither prototype page with the flag ${flag ?? 'unset'}`, async () => {
+			if (flag) publicEnv.PUBLIC_ENABLE_PROTOTYPES = flag;
+			await openSignedIn();
+			const links = Array.from(container.querySelectorAll<HTMLAnchorElement>('nav a'), (a) =>
+				a.getAttribute('href')
+			);
+			expect(links).toContain('/canvas');
+			expect(links.filter((href) => /^\/(3d|dashboards)\b/.test(href ?? ''))).toEqual([]);
+		});
+	}
 });
 
 describe('forced sign-out (FE-04)', () => {

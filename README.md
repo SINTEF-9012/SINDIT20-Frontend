@@ -30,7 +30,7 @@ Where `192.168.1.222` is the IP address of the machine running the backend. If t
 
 ### Prototype pages
 
-`/dashboards` and `/3d` are unfinished prototypes. They are off by default: the routes answer `404` and the navigation has no _3D Model_ entry. Set `PUBLIC_ENABLE_PROTOTYPES=true` to serve and link them (see `.env.example`).
+`/dashboards` and `/3d` are unfinished prototypes. They are off by default: the routes answer `404`. Set `PUBLIC_ENABLE_PROTOTYPES=true` to serve them (see `.env.example`); they are reached by URL only, the navigation doesn't link them.
 
 ### Contact form
 
