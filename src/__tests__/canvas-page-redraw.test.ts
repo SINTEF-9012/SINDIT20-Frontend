@@ -460,6 +460,37 @@ describe('canvas page redraws when the graph changes (FE-02)', () => {
 	});
 });
 
+// Every component's source: a global style in any of them applies to the whole app
+const componentSources = import.meta.glob<string>('/src/**/*.svelte', {
+	query: '?raw',
+	import: 'default',
+	eager: true
+});
+
+describe('canvas link colours (FE-44)', () => {
+	it('draws a link in its relationship type colour', async () => {
+		await mountCanvas();
+		await addNodes('a', 'b');
+		states.linksState.setRelationships([relationship('r1', 'a', 'b')]);
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+
+		const line = container.querySelector<SVGPathElement>('g.link .link-line')!;
+		expect(line.getAttribute('stroke')).toBe('#34d399'); // connectedTo
+	});
+
+	// The legacy `svg/link.svelte` styled every `.link-line` (one grey stroke, opacity 0.8):
+	// CSS wins over SVG attributes, so the colours per type and the highlight dimming were lost.
+	// The tests don't load component CSS, hence a check of the sources.
+	it('has no global style that sets the stroke or opacity of every link line', () => {
+		const rule = /:global\(\.link-line\)\s*\{[^}]*(?<![-\w])(stroke|opacity)\s*:/;
+		const overriding = Object.entries(componentSources)
+			.filter(([, source]) => rule.test(source))
+			.map(([file]) => file);
+		expect(Object.keys(componentSources).length).toBeGreaterThan(20);
+		expect(overriding).toEqual([]);
+	});
+});
+
 describe('canvas page teardown', () => {
 	it('does not zoom to fit after the page is gone', async () => {
 		await mountCanvas();

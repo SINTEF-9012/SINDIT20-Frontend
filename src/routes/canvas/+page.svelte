@@ -11,8 +11,6 @@
 	import { getLinksState } from '$lib/components/states/links-state.svelte';
 	import { getPropertiesState } from '$lib/components/states/properties.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
-	// Not drawn here, but its global `.link-line` style (svg/link.svelte) applies to the canvas links
-	import '$lib/components/nodes-link.svelte';
 	import { createLinkMode, selectedNodes } from '$lib/stores';
 	import RightPanel from './RightPanel.svelte';
 	import { rightPanelState } from '$lib/stores';
