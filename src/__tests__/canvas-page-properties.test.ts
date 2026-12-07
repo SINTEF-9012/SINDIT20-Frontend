@@ -13,7 +13,7 @@ import {
 import { isVisualizablePropertyType } from '$lib/utils/validators';
 
 // FE-03, FE-23: property nodes loaded from the backend reach the canvas, through the real
-// loader (`addNodesToStates` → `processNode` → the states), on the canvas page.
+// loader; FE-14: so do nodes without a label, shown by their node id (`addNodesToStates` → `processNode` → the states), on the canvas page.
 // Child components the graph doesn't need are replaced; the backend is mocked.
 
 vi.mock('../routes/canvas/RightPanel.svelte', async () => import('./harness/Empty.svelte'));
@@ -37,7 +37,7 @@ const BASE = process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI ?? 'http://';
 const uri = (id: string) => `${BASE}${id}`;
 const classUri = (type: string) => `urn:samm:sindit.sintef.no:1.0.0#${type}`;
 
-type BackendNode = { uri: string; class_uri: string; label: string; [key: string]: unknown };
+type BackendNode = { uri: string; class_uri: string; label?: string; [key: string]: unknown };
 
 function backendAsset(id: string, propertyIds: string[]): BackendNode {
 	return {
@@ -95,6 +95,7 @@ type States = {
 		getProperties(ids: { uri: string }[]): Property[];
 		addProperty(p: Property): void;
 	};
+	connectionsState: { getAllConnectionNodes(): { id: string; connectionName: string }[] };
 };
 
 type Datum = { id: string; name?: string };
@@ -308,6 +309,60 @@ describe('properties without a connection (FE-23)', () => {
 			expect(property).toBeDefined();
 			expect(property).not.toHaveProperty('propertyConnection');
 		}
+	});
+});
+
+describe('nodes without a label (FE-14)', () => {
+	// The backend leaves out fields that are None, a missing label among them
+	const unlabelled = (node: BackendNode): BackendNode => {
+		const rest = { ...node };
+		delete rest.label;
+		return rest;
+	};
+	const foreignAsset = {
+		uri: 'urn:example:plant:pump',
+		class_uri: nodeClasses.AbstractAsset,
+		assetDescription: '',
+		assetProperties: []
+	};
+	const nodes = [
+		unlabelled(backendAsset('ws/pump', ['ws/plain'])),
+		foreignAsset,
+		unlabelled(backendProperty('ws/plain', 'AbstractAssetProperty', { propertyName: undefined })),
+		// A blank label counts as none
+		backendProperty('ws/group', 'PropertyCollection', { label: '  ', propertyName: undefined }),
+		{
+			uri: uri('ws/broker'),
+			class_uri: nodeClasses.Connection,
+			host: 'broker.example',
+			port: 1883,
+			type: 'MQTT'
+		}
+	].map((n) => JSON.parse(JSON.stringify(n)) as BackendNode);
+
+	it('draws them, named by their node id', async () => {
+		await openCanvas(nodes);
+
+		await waitFor(() =>
+			expect(drawnNodeIds()).toEqual(['urn:example:plant:pump', 'ws/group', 'ws/plain', 'ws/pump'])
+		);
+		expect(drawnName('ws/group')).toBe('ws/group');
+		expect(drawnName('ws/pump')).toBe('ws/pump');
+		expect(drawnName('ws/plain')).toBe('ws/plain');
+		expect(drawnName('urn:example:plant:pump')).toBe('urn:example:plant:pump');
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['asset-property-ws/pump-ws/plain']));
+	});
+
+	it('keeps an unlabelled connection, named by its URI', async () => {
+		await openCanvas(nodes);
+		await waitFor(() => expect(drawnNodeIds()).toHaveLength(4));
+
+		expect(states.connectionsState.getAllConnectionNodes()).toEqual([
+			expect.objectContaining({ id: uri('ws/broker'), connectionName: 'ws/broker' })
+		]);
+		expect(storedProperty('ws/plain')).toMatchObject({ propertyName: 'ws/plain' });
+		// The properties state names them as the canvas does
+		expect(storedProperty('ws/group')).toMatchObject({ propertyName: 'ws/group' });
 	});
 });
 

@@ -26,7 +26,7 @@
 		if (searchQuery === '') {
             filteredConnections = $connections.map(conn => conn);
 		} else {
-            filteredConnections = $connections.filter(conn => conn.connectionName.toLowerCase().includes(searchQuery.toLowerCase()));
+            filteredConnections = $connections.filter(conn => (conn.connectionName ?? '').toLowerCase().includes(searchQuery.toLowerCase()));
         }
 	}
 

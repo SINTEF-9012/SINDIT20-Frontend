@@ -9,7 +9,7 @@ import {
 	getAllNodesByClass as getAllNodesByClassQuery,
 	createConnectionNode as createConnectionNodeQuery
 } from '$apis/sindit-backend/kg';
-import { getBackendUri } from '$lib/utils/uri';
+import { getBackendUri, getNodeDisplayName } from '$lib/utils/uri';
 
 export class Connections {
 	connections = writable<Connection[]>([]); // ConnectionNodes
@@ -101,7 +101,7 @@ export class Connections {
 
 				this.addConnectionNode(
 					nodeId,
-					node.label,
+					getNodeDisplayName(node),
 					description,
 					host,
 					port,

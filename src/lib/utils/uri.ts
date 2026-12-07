@@ -57,6 +57,19 @@ export function getNodeIdFromBackendUri(uri: string): string {
 }
 
 /**
+ * The name to show for a backend node: its label, or, when it has none (the backend leaves out
+ * fields that are None), its node ID, i.e. the part after the API base URI or the full URI
+ * (FE-14).
+ * @param node - The backend node
+ * @returns The label, or the node ID when the label is missing or blank
+ */
+export function getNodeDisplayName(node: { uri: string; label?: unknown }): string {
+	return typeof node.label === 'string' && node.label.trim()
+		? node.label
+		: getNodeIdFromBackendUri(node.uri);
+}
+
+/**
  * Extract node class type from a backend class URI.
  * @param classUri - The class URI (e.g., "urn:samm:sindit.sintef.no:1.0.0#AbstractAsset")
  * @returns The class type name (e.g., "AbstractAsset")

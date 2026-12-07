@@ -10,7 +10,11 @@ import type {
 	StoredValue,
 	VisualizableNode
 } from '$lib/types';
-import { getNodeIdFromBackendUri, getNodeClassTypeFromUri } from '$lib/utils/uri';
+import {
+	getNodeIdFromBackendUri,
+	getNodeClassTypeFromUri,
+	getNodeDisplayName
+} from '$lib/utils/uri';
 import {
 	isAssetNodeType,
 	isConnectionNodeType,
@@ -79,7 +83,7 @@ function processAssetNode(
 function assetNodeObject(node: BackendNode, nodeId: string): AbstractAsset {
 	return {
 		id: nodeId,
-		nodeName: node.label,
+		nodeName: getNodeDisplayName(node),
 		description: getNodeProperty(node, 'assetDescription', ''),
 		nodeType: 'AbstractAsset',
 		assetProperties: getNodeProperty<NodeUri[]>(node, 'assetProperties') ?? [],
@@ -103,7 +107,7 @@ function processConnectionNode(
 
 	connectionsState.addConnectionNode(
 		nodeId,
-		node.label,
+		getNodeDisplayName(node),
 		description,
 		host,
 		port,
@@ -163,7 +167,7 @@ function sinditKGNodeObject(node: BackendNode, nodeId: string): SINDITKG {
 	return {
 		id: nodeId,
 		uri: node.uri,
-		label: node.label,
+		label: getNodeDisplayName(node),
 		assets: getNodeProperty<NodeUri[]>(node, 'assets'),
 		nodeType: 'SINDITKG'
 	};
@@ -177,12 +181,8 @@ function createPropertyNodeObject(
 	nodeId: string,
 	classType: PropertyNodeType
 ): VisualizableNode {
-	// Ensure we always have a propertyName
-	const propertyName =
-		getNodeProperty<string>(node, 'propertyName') ||
-		node.label ||
-		nodeId.split('/').pop() ||
-		'Unknown Property';
+	// Ensure we always have a propertyName: the label, else the node id (FE-14)
+	const propertyName = getNodeProperty<string>(node, 'propertyName') || getNodeDisplayName(node);
 
 	// The fields every property has, in their declared types (values as the backend stores
 	// them: text, numbers, booleans or records), and the type-specific ones below
@@ -190,8 +190,10 @@ function createPropertyNodeObject(
 		id: nodeId,
 		nodeType: classType,
 		propertyName,
-		description: getNodeProperty<string>(node, 'propertyDescription') ||
-		             getNodeProperty<string>(node, 'description', '') || '',
+		description:
+			getNodeProperty<string>(node, 'propertyDescription') ||
+			getNodeProperty<string>(node, 'description', '') ||
+			'',
 		propertyDataType: getNodeProperty<NodeUri>(node, 'propertyDataType'),
 		propertyUnit: getNodeProperty<NodeUri>(node, 'propertyUnit'),
 		propertySemanticID: getNodeProperty<NodeUri | string>(node, 'propertySemanticID'),

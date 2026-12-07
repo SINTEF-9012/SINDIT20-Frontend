@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { getBackendUri } from '$lib/utils/uri';
+import { getBackendUri, getNodeDisplayName } from '$lib/utils/uri';
 import { writable, get } from 'svelte/store';
 import { getToastState } from './toast-state.svelte';
 import type {
@@ -236,7 +236,12 @@ export class Properties {
 			// Map frontend-only fields to backend field names before sending.
 			// Backend AbstractAssetProperty uses propertyDescription (not description)
 			// and does not accept position or nodeType (extra="forbid").
-			const { description, position: _position, nodeType: _nodeType, ...rest } = new_property as any;
+			const {
+				description,
+				position: _position,
+				nodeType: _nodeType,
+				...rest
+			} = new_property as any;
 			const payload = {
 				...rest,
 				propertyDescription: description ?? ''
@@ -264,7 +269,7 @@ export class Properties {
 		if (node.propertyName) {
 			propertyName = node.propertyName;
 		} else {
-			propertyName = node.label;
+			propertyName = getNodeDisplayName(node);
 		}
 		if (class_type === 'AbstractAssetProperty') {
 			this.addAbstractAssetProperty(
@@ -307,7 +312,6 @@ export class Properties {
 			);
 		} else if (class_type === 'PropertyCollection') {
 			// Add PropertyCollection to properties state so lookups and UI can resolve labels
-			const propertyName = node.propertyName || node.label || node.uri || 'PropertyCollection';
 			const newProperty = {
 				id: node.uri,
 				nodeType: 'PropertyCollection',
