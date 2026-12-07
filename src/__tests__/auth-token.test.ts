@@ -269,4 +269,19 @@ describe('AuthState (FE-07)', () => {
 		expect(user).toEqual({ username: 'alice' });
 		expect(pageFetch).toHaveBeenCalledWith('/api/proxy?endpoint=ws/get', { method: 'GET' });
 	});
+
+	it('removes the stored canvas pins when the session restored on load has expired (F6.3)', async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem('sindit_canvas_pins:alice:ws', '{"version":1,"pins":{}}');
+		localStorage.setItem('canvasLayoutType', 'grid');
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, 401)));
+
+		const auth = await newAuthState();
+		await vi.waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toBeNull());
+
+		let user: unknown = 'not checked';
+		auth.user.subscribe((v) => (user = v))();
+		expect(user).toBeNull();
+		expect(Object.keys(localStorage)).toEqual(['canvasLayoutType']);
+	});
 });

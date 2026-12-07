@@ -48,7 +48,7 @@ Canvas pins (a node fixed by Shift-drag or double-click) are kept in the browser
 - key: `sindit_canvas_pins:<username>:<workspace>`, both parts URI-encoded;
 - value: `{"version":1,"pins":{"<node id>":{"fx":<number>,"fy":<number>}}}`, the canvas coordinates of each pinned node.
 
-The entry is rewritten when the user pins, unpins or moves a pinned node, and when the workspace's graph loads (pins of nodes that no longer exist are dropped); a workspace without pins has no entry. Signing out (also a forced sign-out) removes every user's entries. Storage that is disabled, full or holds another shape counts as no stored pins. Code: `src/lib/utils/canvas-pins.ts`.
+The entry is rewritten when the user pins, unpins or moves a pinned node, and when the workspace's graph loads (pins of nodes that no longer exist are dropped, once the graph loaded in full); a workspace without pins has no entry. A fixed layout (tree, grid, ...) applied again after a load or a change leaves pinned nodes where they were pinned; choosing a layout places every node. Signing out (also a forced sign-out, or a session found expired when the page loads) removes every user's entries; a tab whose user signed out in another tab stores nothing more. Storage that is disabled, full or holds another shape counts as no stored pins. Code: `src/lib/utils/canvas-pins.ts`.
 
 ## Developing
 

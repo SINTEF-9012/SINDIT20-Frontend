@@ -5,7 +5,7 @@
  * One entry per user and workspace (node ids repeat across workspaces):
  * key `sindit_canvas_pins:<user>:<workspace>` (both URI-encoded), value
  * `{"version":1,"pins":{"<node id>":{"fx":<number>,"fy":<number>}}}`. A workspace without pins
- * has no entry. A sign-out removes every entry. Storage that can't be read or written
+ * has no entry. A sign-out (also a session found expired on page load) removes every entry. Storage that can't be read or written
  * (disabled, full, an entry that isn't this shape) counts as no stored pins.
  */
 import { storedPin } from './canvas-redraw';
@@ -38,7 +38,12 @@ export function readStoredPins(user: string, workspace: string): Map<string, Pin
 		const raw = storage()?.getItem(pinsKey(user, workspace));
 		if (!raw) return pins;
 		const parsed = JSON.parse(raw) as { version?: unknown; pins?: unknown };
-		if (parsed?.version !== VERSION || !parsed.pins || typeof parsed.pins !== 'object') return pins;
+		const valid =
+			parsed?.version === VERSION &&
+			!!parsed.pins &&
+			typeof parsed.pins === 'object' &&
+			!Array.isArray(parsed.pins);
+		if (!valid) return pins;
 		for (const [id, value] of Object.entries(parsed.pins as Record<string, unknown>)) {
 			const { fx, fy } = (value ?? {}) as { fx?: unknown; fy?: unknown };
 			if (Number.isFinite(fx) && Number.isFinite(fy)) {

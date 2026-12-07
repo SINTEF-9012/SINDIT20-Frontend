@@ -27,6 +27,8 @@ const backend = vi.hoisted(() => ({
 	getAllRelationships: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/kg', () => backend);
+// How many nodes' properties the next loads fail to fetch (a partial load)
+const partial = vi.hoisted(() => ({ failedProperties: 0 }));
 
 // Loading backend nodes into the states is not under test: add them as they are.
 vi.mock('$lib/utils', async (importOriginal) => ({
@@ -42,12 +44,14 @@ vi.mock('$lib/utils', async (importOriginal) => ({
 		) => {
 			beforeWrite();
 			for (const node of nodes) nodesState.addVisualizableNode({ ...node });
-			return { failedProperties: 0 };
+			return { failedProperties: partial.failedProperties };
 		}
 	)
 }));
 
 import CanvasPageHarness from './harness/CanvasPageHarness.svelte';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function asset(id: string): AbstractAsset {
 	return {
@@ -120,6 +124,7 @@ beforeEach(() => {
 	kgRefreshLoaded.set(0);
 	backend.getAllNodes.mockReset();
 	backend.getAllRelationships.mockReset().mockResolvedValue([]);
+	partial.failedProperties = 0;
 });
 
 afterEach(() => {
@@ -131,7 +136,12 @@ afterEach(() => {
  * Opens the canvas as `user` (null: signed out) in `workspace`, as after a browser reload:
  * fresh states, the graph (`ids`) loaded from the backend.
  */
-async function openCanvas(user: string | null, workspace: string, ids: string[]) {
+async function openCanvas(
+	user: string | null,
+	workspace: string,
+	ids: string[],
+	{ complete = true } = {}
+) {
 	cleanup();
 	backend.getAllNodes.mockResolvedValue(ids.map(asset));
 	canvasDataLoadedForWorkspace.set('');
@@ -140,12 +150,21 @@ async function openCanvas(user: string | null, workspace: string, ids: string[])
 		props: {
 			onStates: (s: typeof states) => {
 				states = s;
-				if (user) s.authState.user.set({ username: user });
+				if (user) signIn(s, user);
 			}
 		}
 	}));
-	await waitFor(() => expect(get(canvasDataLoadedForWorkspace)).toBe(workspace));
+	if (complete) await waitFor(() => expect(get(canvasDataLoadedForWorkspace)).toBe(workspace));
 	await waitFor(() => expect(drawnNodeIds()).toEqual([...ids].sort()));
+}
+
+const PROFILE_KEY = 'sindit_auth_user';
+const pinKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('sindit_canvas_pins'));
+
+/** Signed in, as the browser keeps it (all its tabs share it) and as the page's state has it. */
+function signIn(s: typeof states, user: string) {
+	localStorage.setItem(PROFILE_KEY, JSON.stringify({ username: user }));
+	s.authState.user.set({ username: user });
 }
 
 /** Drags a drawn node by (dx, dy) with the mouse, holding Shift if `shift` (pins it). */
@@ -199,14 +218,85 @@ describe('canvas pins survive a browser reload (F6.3)', () => {
 		expect(nodeDatum('b').fx ?? null).toBeNull();
 	});
 
-	it('restores a pin made by double-click, also under a fixed layout', async () => {
+	it('restores a pin at its place under a fixed layout', async () => {
 		localStorage.setItem('canvasLayoutType', 'grid');
 		storePins('alice', 'ws', { a: [123, 45] });
 
 		await openCanvas('alice', 'ws', ['a', 'b']);
+		await sleep(50);
 
-		expect(nodeDatum('a')).toMatchObject({ isPinned: true, pin: { fx: 123, fy: 45 } });
+		const pinned = { fx: 123, fy: 45, x: 123, y: 45 };
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
 		expect(storedPins('alice', 'ws')).toEqual({ a: { fx: 123, fy: 45 } });
+	});
+
+	it('keeps a pin dragged away from its grid cell there after a reload', async () => {
+		localStorage.setItem('canvasLayoutType', 'grid');
+		await openCanvas('alice', 'ws', ['a', 'b']);
+		await waitFor(() => expect(nodeDatum('a').fx).not.toBeNull()); // in its grid cell
+		const cell = { x: nodeDatum('a').x!, y: nodeDatum('a').y! };
+		drag('a', 30, 40, true);
+		const pinned = { fx: cell.x + 30, fy: cell.y + 40 };
+		expect(storedPins('alice', 'ws')).toEqual({ a: pinned });
+
+		await openCanvas('alice', 'ws', ['a', 'b']);
+		await sleep(50);
+
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, x: pinned.fx, y: pinned.fy });
+		expect(nodeDatum('b').fx).not.toBeNull(); // b keeps its grid cell
+	});
+
+	it('restores the pins when a refresh retries a first load that failed', async () => {
+		storePins('alice', 'ws', { a: [10, 20] });
+		backend.getAllNodes.mockRejectedValueOnce(new Error('Bad Gateway'));
+		selectedWorkspace.set('ws');
+		({ container } = render(CanvasPageHarness, {
+			props: {
+				onStates: (s: typeof states) => {
+					states = s;
+					signIn(s, 'alice');
+				}
+			}
+		}));
+		await waitFor(() => expect(backend.getAllNodes).toHaveBeenCalledTimes(1));
+		await sleep(20);
+		expect(storedPins('alice', 'ws')).toEqual({ a: { fx: 10, fy: 20 } });
+
+		backend.getAllNodes.mockResolvedValue([asset('a')]);
+		kgRefreshTrigger.update((n) => n + 1); // as Retry does
+
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['a']));
+		expect(nodeDatum('a')).toMatchObject({ fx: 10, fy: 20, isPinned: true });
+		expect(storedPins('alice', 'ws')).toEqual({ a: { fx: 10, fy: 20 } });
+	});
+
+	it('keeps the pins of nodes a partial load left out', async () => {
+		storePins('alice', 'ws', { a: [10, 20], missing: [30, 40] });
+		partial.failedProperties = 1;
+
+		await openCanvas('alice', 'ws', ['a'], { complete: false });
+		const both = { a: { fx: 10, fy: 20 }, missing: { fx: 30, fy: 40 } };
+		expect(storedPins('alice', 'ws')).toEqual(both);
+
+		doubleClick('a'); // unpin a visible node
+		expect(storedPins('alice', 'ws')).toEqual({ missing: { fx: 30, fy: 40 } });
+	});
+
+	it('stores nothing once another tab signed out', async () => {
+		await openCanvas('alice', 'ws', ['a']);
+		localStorage.removeItem(PROFILE_KEY); // signed out in another tab
+
+		drag('a', 10, 10, true);
+
+		expect(nodeDatum('a')).toMatchObject({ isPinned: true });
+		expect(pinKeys()).toEqual([]);
+	});
+
+	it('reads an entry of another shape as no pins', () => {
+		localStorage.setItem(pinsKey('alice', 'ws'), '{"version":1,"pins":[{"fx":1,"fy":2}]}');
+		expect(storedPins('alice', 'ws')).toEqual({});
+		localStorage.setItem(pinsKey('alice', 'ws'), '{"version":2,"pins":{"a":{"fx":1,"fy":2}}}');
+		expect(storedPins('alice', 'ws')).toEqual({});
 	});
 
 	it("does not apply another workspace's or another user's pins", async () => {
@@ -226,7 +316,7 @@ describe('canvas pins survive a browser reload (F6.3)', () => {
 		drag('a', 10, 10, true);
 
 		expect(nodeDatum('a')).toMatchObject({ isPinned: true });
-		expect(Object.keys(localStorage).filter((k) => k.startsWith('sindit_canvas_pins'))).toEqual([]);
+		expect(pinKeys()).toEqual([]);
 	});
 
 	it('drops stored pins of nodes that no longer exist', async () => {
@@ -267,7 +357,8 @@ describe('canvas pins survive a browser reload (F6.3)', () => {
 
 		resetSessionState(states, 'sign-out');
 
-		expect(Object.keys(localStorage)).toEqual(['canvasLayoutType']);
+		expect(pinKeys()).toEqual([]);
+		expect(localStorage.getItem('canvasLayoutType')).toBe('force');
 	});
 
 	it('keeps the stored pins on a workspace switch', async () => {

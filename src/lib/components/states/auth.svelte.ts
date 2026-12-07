@@ -3,6 +3,7 @@ import { setContext, getContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
 import { restoreLogin, startLogin } from '$lib/session-state';
+import { clearStoredPins } from '$lib/utils/canvas-pins';
 
 // Profile data only. The access token stays in the proxy's HTTP-only cookie and
 // is never kept in the page (FE-07).
@@ -24,6 +25,16 @@ function toProfile(value: unknown): AuthUser | null {
 	if (typeof email === 'string' && email) user.email = email;
 	if (typeof full_name === 'string' && full_name) user.full_name = full_name;
 	return user;
+}
+
+/** The username of the sign-in this browser holds (shared by its tabs), or null. */
+export function storedProfileUsername(): string | null {
+	try {
+		const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem(STORAGE_KEY);
+		return saved ? (toProfile(JSON.parse(saved))?.username ?? null) : null;
+	} catch {
+		return null;
+	}
 }
 
 export class AuthState {
@@ -140,6 +151,7 @@ export class AuthState {
 			this.isAuthenticated.set(false);
 			if (browser) {
 				localStorage.removeItem(STORAGE_KEY);
+				clearStoredPins(); // as a sign-out does
 			}
 			return;
 		}
@@ -155,6 +167,7 @@ export class AuthState {
 		this.isAuthenticated.set(false);
 		if (browser) {
 			localStorage.removeItem(STORAGE_KEY);
+			clearStoredPins();
 		}
 		try {
 			await fetch('/api/proxy?endpoint=logout', {
