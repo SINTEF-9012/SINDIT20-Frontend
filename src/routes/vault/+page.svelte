@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { listSecretPaths, storeSecret } from '$apis/sindit-backend/vault';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
+	import LoadError from '$lib/components/load-error.svelte';
 	import { KeyIcon, PlusIcon, RefreshCwIcon, EyeIcon, EyeOffIcon } from 'svelte-feather-icons';
 
 	const toastState = getToastState();
@@ -21,19 +22,28 @@
 		? secretPaths.filter((p) => p.toLowerCase().includes(searchQuery.toLowerCase()))
 		: secretPaths;
 
+	// The last load failed: said instead of the empty state, the list loaded before stays (FE-26)
+	let loadFailed = false;
+	let loadRuns = 0;
+
 	async function loadPaths() {
+		const run = ++loadRuns;
 		loading = true;
 		try {
 			const result = await listSecretPaths();
+			if (run !== loadRuns) return; // a newer load is running
 			secretPaths = result.secret_paths ?? [];
+			loadFailed = false;
 		} catch (err) {
+			if (run !== loadRuns) return;
+			loadFailed = true;
 			if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
 				toastState.add('Authentication Required', 'You must sign in to view the vault.', 'error');
 			} else {
 				toastState.add('Error', 'Failed to load vault secrets.', 'error');
 			}
 		} finally {
-			loading = false;
+			if (run === loadRuns) loading = false;
 		}
 	}
 
@@ -201,12 +211,17 @@
 
 		<!-- Secret Paths List -->
 		<div class="max-w-3xl mx-auto">
-			{#if loading && secretPaths.length === 0}
+			{#if loadFailed}
+				<div class="mb-6">
+					<LoadError message="The vault secrets could not be loaded." retry={loadPaths} retrying={loading} />
+				</div>
+			{/if}
+			{#if loading && secretPaths.length === 0 && !loadFailed}
 				<div class="text-center py-16">
 					<RefreshCwIcon size="32" class="animate-spin mx-auto text-amber-500 mb-4" />
 					<p class="text-slate-500 dark:text-slate-400">Loading secrets...</p>
 				</div>
-			{:else if filteredPaths.length === 0}
+			{:else if filteredPaths.length === 0 && !loadFailed}
 				<div class="text-center py-16">
 					<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto">
 						<div class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -228,7 +243,7 @@
 						{/if}
 					</div>
 				</div>
-			{:else}
+			{:else if filteredPaths.length > 0}
 				<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
 					<div class="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
 						<span class="text-sm font-medium text-slate-500 dark:text-slate-400">

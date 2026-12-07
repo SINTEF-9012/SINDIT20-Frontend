@@ -11,6 +11,7 @@
     import { getModalStore } from "@skeletonlabs/skeleton";
     import { RefreshCwIcon, CheckCircleIcon, XCircleIcon, ZapIcon, Edit2Icon, Trash2Icon } from "svelte-feather-icons";
     import { getToastState } from "$lib/components/states/toast-state.svelte";
+    import LoadError from "$lib/components/load-error.svelte";
 
     const modalStore = getModalStore();
     const connectionsState = getConnectionsState();
@@ -32,12 +33,39 @@
     // changes while it is open (a switch that finishes meanwhile): the reset cleared the list
     // and dropped the earlier answer (FE-04, FE-05)
     let loadedFor: string | null = null;
-    async function loadConnections() {
-        loadedFor = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
+    // Whether a load for this session scope and workspace succeeded (until then the empty
+    // state isn't shown), and whether the last one failed: said instead of the empty state,
+    // the list loaded before stays (FE-26)
+    let listLoaded = false;
+    let loadFailed = false;
+    let loading = false;
+    let loadRuns = 0;
+    /** Loads the list; false if it failed (shown on the page) or belongs to an ended scope. */
+    async function loadConnections(): Promise<boolean> {
+        const run = ++loadRuns;
+        const scope = currentScope();
+        const key = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
+        if (key !== loadedFor) {
+            loadFailed = false;
+            listLoaded = false;
+        }
+        loadedFor = key;
+        loading = true;
         try {
             await connectionsState.updateConnectionsFromBackend();
+            if (!isCurrentScope(scope)) return false;
+            if (run === loadRuns) {
+                loadFailed = false;
+                listLoaded = true;
+            }
+            return true;
         } catch (err) {
-            if (!isStaleResponse(err)) console.error('Error loading connections:', err);
+            if (isStaleResponse(err) || !isCurrentScope(scope)) return false;
+            console.error('Error loading connections:', err);
+            if (run === loadRuns) loadFailed = true;
+            return false;
+        } finally {
+            if (run === loadRuns) loading = false;
         }
     }
     onMount(loadConnections);
@@ -70,7 +98,8 @@
             if (!isCurrentScope(scope)) return;
 
             // Then reload connections from backend into state
-            await connectionsState.updateConnectionsFromBackend();
+            // A failed list read is shown as the page's load error, not as a failed refresh
+            if (!(await loadConnections())) return;
             connections = connectionsState.connections;
             toastState.add('Connections Refreshed', 'Connections list has been updated.', 'success');
         } catch (err) {
@@ -132,7 +161,8 @@
             if (!isCurrentScope(scope)) return;
             await new Promise(resolve => setTimeout(resolve, 1500));
             if (!isCurrentScope(scope)) return;
-            await connectionsState.updateConnectionsFromBackend();
+            // A failed list read is shown as the page's load error, not as a failed refresh
+            if (!(await loadConnections())) return;
             connections = connectionsState.connections;
             toastState.add('Connection Tested', `Status updated for "${connection.connectionName}".`, 'info');
         } catch (err) {
@@ -202,7 +232,14 @@
 
     <!-- Connections Grid -->
     <div class="max-w-6xl mx-auto">
-      {#if filteredConnections.length === 0}
+      {#if loadFailed}
+        <div class="mb-6">
+          <LoadError message="The connections could not be loaded." retry={loadConnections} retrying={loading} />
+        </div>
+      {/if}
+      {#if filteredConnections.length === 0 && !loadFailed && !listLoaded}
+        <p class="text-center py-16 text-slate-500 dark:text-slate-400">Loading connections...</p>
+      {:else if filteredConnections.length === 0 && !loadFailed}
         <div class="text-center py-16">
           <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto">
             <div class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -226,7 +263,7 @@
             {/if}
           </div>
         </div>
-      {:else}
+      {:else if filteredConnections.length > 0}
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {#each filteredConnections as connection}
             <div class="group relative bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6 transition-all duration-300 hover:shadow-xl hover:-translate-y-1 transform">

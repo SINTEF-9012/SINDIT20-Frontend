@@ -37,8 +37,17 @@ vi.mock('$apis/sindit-backend/kg', () => backend);
 vi.mock('$lib/utils', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/utils')>()),
 	addNodesToStates: vi.fn(
-		async (nodes: AbstractAsset[], nodesState: { addVisualizableNode(n: AbstractAsset): void }) => {
+		async (
+			nodes: AbstractAsset[],
+			nodesState: { addVisualizableNode(n: AbstractAsset): void },
+			_properties: unknown,
+			_connections: unknown,
+			_isCurrent: unknown,
+			beforeWrite: () => void = () => {}
+		) => {
+			beforeWrite(); // the page clears the graph it showed here
 			for (const node of nodes) nodesState.addVisualizableNode({ ...node });
+			return { failedProperties: 0 };
 		}
 	)
 }));

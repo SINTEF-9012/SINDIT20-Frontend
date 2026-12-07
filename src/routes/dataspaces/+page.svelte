@@ -9,6 +9,7 @@
 	import type { DataspaceManagement } from '$lib/types';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
+	import LoadError from '$lib/components/load-error.svelte';
 	import { RefreshCwIcon, CheckCircleIcon, XCircleIcon, Trash2Icon, Edit2Icon } from 'svelte-feather-icons';
 
 	const modalStore = getModalStore();
@@ -39,6 +40,13 @@
 	// changes while it is open (a switch that finishes meanwhile): the reset cleared the list
 	// and dropped the earlier answer (FE-04, FE-05)
 	let loadedFor: string | null = null;
+	// Whether a load for this session scope and workspace succeeded (until then the empty
+	// state isn't shown), and whether the last one failed: said instead of the empty state,
+	// the list loaded before stays (FE-26)
+	let listLoaded = false;
+	let loadFailed = false;
+	let loading = false;
+	let loadRuns = 0;
 	onMount(loadDataspaces);
 	$: if (
 		loadedFor !== null &&
@@ -50,20 +58,34 @@
 	}
 
 	async function loadDataspaces() {
+		const run = ++loadRuns;
 		const scope = currentScope();
-		loadedFor = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
+		const key = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
+		if (key !== loadedFor) {
+			loadFailed = false;
+			listLoaded = false;
+		}
+		loadedFor = key;
+		loading = true;
 		try {
 			await dataspaceState.updateDataspacesFromBackend();
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
+			if (run === loadRuns) {
+				loadFailed = false;
+				listLoaded = true;
+			}
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			if (run === loadRuns) loadFailed = true;
 			if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
 				toastState.add('Authentication Required', 'You must sign in to load dataspaces.', 'error');
 			} else {
 				toastState.add('Error', 'Failed to load dataspaces.', 'error');
 			}
+		} finally {
+			if (run === loadRuns) loading = false;
 		}
 	}
 
@@ -215,7 +237,14 @@
 
 		<!-- Dataspaces Grid -->
 		<div class="max-w-6xl mx-auto">
-			{#if filteredDataspaces.length === 0}
+			{#if loadFailed}
+				<div class="mb-6">
+					<LoadError message="The dataspaces could not be loaded." retry={loadDataspaces} retrying={loading} />
+				</div>
+			{/if}
+			{#if filteredDataspaces.length === 0 && !loadFailed && !listLoaded}
+				<p class="text-center py-16 text-slate-500 dark:text-slate-400">Loading dataspaces...</p>
+			{:else if filteredDataspaces.length === 0 && !loadFailed}
 				<div class="text-center py-16">
 					<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto">
 						<div class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -239,7 +268,7 @@
 						{/if}
 					</div>
 				</div>
-			{:else}
+			{:else if filteredDataspaces.length > 0}
 				<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
 					{#each filteredDataspaces as dataspace (dataspace.id)}
 						<div class="group relative bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6 transition-all duration-300 hover:shadow-xl hover:-translate-y-1 transform">

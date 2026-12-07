@@ -16,6 +16,7 @@ import { getWorkspaceNameFromUri } from '$lib/utils/uri';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
 import { currentScope, isCurrentScope, setWorkspaceUnconfirmed } from '$lib/session-state';
+import { writable, type Readable } from 'svelte/store';
 
 // Re-export URI utilities for backward compatibility
 export { getBackendUri, getNodeIdFromBackendUri, getNodeClassTypeFromUri as getNodeClassTypeFromBackendClassUri } from '$lib/utils/uri';
@@ -30,25 +31,32 @@ export { getBackendUri, getNodeIdFromBackendUri, getNodeClassTypeFromUri as getN
  * @param isCurrent - Whether the caller still wants the nodes; checked, together with the
  *   session scope, after the property fetch: if either changed meanwhile, nothing more is
  *   written (FE-05)
+ * @param beforeWrite - Called once the nodes are ready, right before they are written to the
+ *   states (e.g. to clear the graph shown until then, FE-26)
+ * @returns How many referenced properties could not be fetched (the nodes are written
+ *   without them)
  */
 export async function addNodesToStates(
 	nodes: unknown[],
 	nodesState: ReturnType<typeof getNodesState>,
 	propertiesState: ReturnType<typeof getPropertiesState>,
 	connectionsState: ReturnType<typeof getConnectionsState>,
-	isCurrent: () => boolean = () => true
-): Promise<void> {
+	isCurrent: () => boolean = () => true,
+	beforeWrite: () => void = () => {}
+): Promise<{ failedProperties: number }> {
 	const scope = currentScope();
 	// Validate and filter to backend nodes only
 	const validNodes = nodes.filter(isBackendNode);
 
 	if (validNodes.length === 0) {
 		logger.warn('No valid backend nodes to process');
-		return;
+		beforeWrite();
+		// An empty graph is data too: the inspector must not keep showing the last one (FE-27)
+		backendNodesData.set([]);
+		return { failedProperties: 0 };
 	}
 
 	logger.info('Processing nodes from backend', { count: validNodes.length });
-	backendNodesData.set(nodes);
 
 	// Populate cache with all loaded nodes to avoid redundant fetches
 	const propertyFetcher = new PropertyFetcher({ maxIterations: 3, depth: 1 });
@@ -57,7 +65,8 @@ export async function addNodesToStates(
 	// Only fetch properties that aren't already in the loaded nodes
 	const fetchedProperties = await propertyFetcher.fetchAllProperties(validNodes);
 	// Signed out, switched workspace or no longer wanted while the properties loaded
-	if (!isCurrentScope(scope) || !isCurrent()) return;
+	if (!isCurrentScope(scope) || !isCurrent()) return { failedProperties: 0 };
+	beforeWrite();
 
 	// Deduplicate by URI: create a map of all nodes
 	const nodeMap = new Map<string, BackendNode>();
@@ -83,6 +92,7 @@ export async function addNodesToStates(
 	allNodes.forEach(node => {
 		processNode(node, nodesState, propertiesState, connectionsState);
 	});
+	return { failedProperties: propertyFetcher.failedCount };
 }
 
 /**
@@ -117,10 +127,20 @@ let latestWorkspaceLookup: Promise<Workspace> = Promise.resolve({ name: '', uri:
  *   later one superseded leaves the stores to it and returns its result.
  */
 export function getCurrentWorkspace(): Promise<Workspace> {
-	const lookup = lookUpCurrentWorkspace(++workspaceLookups);
+	const id = ++workspaceLookups;
+	lookupRunning.set(true);
+	const lookup = lookUpCurrentWorkspace(id);
 	latestWorkspaceLookup = lookup;
+	const settled = () => {
+		if (id === workspaceLookups) lookupRunning.set(false);
+	};
+	lookup.then(settled, settled);
 	return lookup;
 }
+
+const lookupRunning = writable(false);
+/** Whether a lookup of the active workspace is running (until the latest one settles). */
+export const workspaceLookupRunning: Readable<boolean> = { subscribe: lookupRunning.subscribe };
 
 async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 	const scope = currentScope();
