@@ -131,9 +131,20 @@ export function writesSettled(): Promise<void> {
 }
 
 // After a switch whose outcome the backend couldn't confirm, which workspace is active is
-// unknown: no write is sent until it is known again (a switch, or a successful lookup of the
-// active workspace, confirms it). Reads, and the switch itself, still go.
-const unconfirmed = writable(false);
+// unknown: no write is sent until it is known again (a switch, or a lookup of the active
+// workspace that names one, confirms it). Reads, and the switch itself, still go. Kept in the
+// tab's session storage, so reloading the page doesn't lift it; a sign-out does.
+const UNCONFIRMED_KEY = 'sindit_workspace_unconfirmed';
+
+function storedUnconfirmed(): boolean {
+	try {
+		return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(UNCONFIRMED_KEY) === '1';
+	} catch {
+		return false;
+	}
+}
+
+const unconfirmed = writable(storedUnconfirmed());
 
 /** Whether the active workspace is unknown after a failed switch. */
 export const workspaceUnconfirmed: Readable<boolean> = { subscribe: unconfirmed.subscribe };
@@ -141,6 +152,13 @@ export const workspaceUnconfirmed: Readable<boolean> = { subscribe: unconfirmed.
 /** Marks the active workspace as unknown (true) or known again (false). */
 export function setWorkspaceUnconfirmed(value: boolean): void {
 	unconfirmed.set(value);
+	try {
+		if (typeof sessionStorage === 'undefined') return;
+		if (value) sessionStorage.setItem(UNCONFIRMED_KEY, '1');
+		else sessionStorage.removeItem(UNCONFIRMED_KEY);
+	} catch {
+		// Storage not available: the refusal holds until the page is reloaded
+	}
 }
 
 /** Ends the switch started with `token` (unless a sign-out already ended it). */
@@ -190,7 +208,7 @@ export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
 		login++;
 		switchToken++;
 		switching.set(false);
-		unconfirmed.set(false);
+		setWorkspaceUnconfirmed(false);
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
 		states.toastState.clear();

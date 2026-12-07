@@ -114,10 +114,11 @@
      * is known again (a switch, or a later lookup); switching to a workspace still works.
      */
     async function settleFailedSwitch(previous: string, scope: number): Promise<string> {
+        // Unknown until a lookup names the active workspace (this one, or a later one)
+        setWorkspaceUnconfirmed(true);
         const active = await getCurrentWorkspace();
         if (!isCurrentScope(scope)) return '';
         if (!active.name || active.name !== previous) session.reset('workspace');
-        if (!active.name) setWorkspaceUnconfirmed(true);
         return active.name;
     }
 
@@ -141,6 +142,9 @@
             session.reset('workspace');
             selectedWorkspace.set('');
             isWorkspaceSelected.set(false);
+            // Writes wait until a lookup names the active workspace (this one, or a later one,
+            // e.g. from the page opened again meanwhile)
+            setWorkspaceUnconfirmed(true);
             scope = currentScope();
             const activeWorkspace = await getCurrentWorkspace();
             if (!isCurrentScope(scope)) return;
@@ -148,7 +152,6 @@
             if (!isCurrentScope(scope)) return;
             if (!activeWorkspace.name) {
                 // Which workspace is active is unknown: writes stay refused until it is known
-                setWorkspaceUnconfirmed(true);
                 toastState.add('Error', 'The workspace was created, but the active workspace could not be read. Reload the page.', 'error');
                 return;
             }

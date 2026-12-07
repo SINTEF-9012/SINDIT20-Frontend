@@ -176,3 +176,31 @@ describe('writes a switch waits for (FE-05)', () => {
 		await write;
 	});
 });
+
+describe('an unconfirmed workspace across a reload (FE-05)', () => {
+	it('keeps writes refused after the page is loaded again, until a sign-out', async () => {
+		const first = await import('$lib/session-state');
+		first.setWorkspaceUnconfirmed(true);
+
+		// A reload starts the modules afresh; the tab's session storage stays
+		vi.resetModules();
+		const reloaded = await import('$lib/session-state');
+		const { get } = await import('svelte/store');
+		expect(get(reloaded.workspaceUnconfirmed)).toBe(true);
+
+		const list = () => ({ set: () => {} });
+		reloaded.resetSessionState(
+			{
+				nodesState: { deleteAllNodes: () => {} },
+				propertiesState: { deleteAllProperties: () => {} },
+				connectionsState: { deleteAllConnections: () => {} },
+				linksState: { links: list(), relationships: list() },
+				dataspacesState: { dataspaces: writable([]) },
+				toastState: { clear: () => {} }
+			} as unknown as SessionStates,
+			'sign-out'
+		);
+		expect(get(reloaded.workspaceUnconfirmed)).toBe(false);
+		expect(sessionStorage.length).toBe(0);
+	});
+});

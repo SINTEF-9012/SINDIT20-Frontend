@@ -4,9 +4,11 @@
 // - a switch waits until the writes the proxy is handling for that user have finished
 //   (including their retry after a token renewal), also when the page's connection to the
 //   proxy broke and the page no longer waits for them;
-// - every other request of that user waits until a switch in progress has finished, so a
-//   lookup of the active workspace sees its outcome and no write lands in a workspace the
-//   page doesn't know about yet.
+// - a read of that user waits until a switch in progress has finished, so a lookup of the
+//   active workspace sees its outcome;
+// - a write of that user that arrives while a switch is in progress (e.g. from another tab
+//   still showing the previous workspace) is refused: it was meant for a workspace that is
+//   being left, and would otherwise land in the new one.
 // A write is registered when it arrives, before its body is read.
 //
 // The registry lives in this server process: the guarantee holds when one proxy process
@@ -44,35 +46,39 @@ export async function afterSwitch(user: string): Promise<void> {
 	}
 }
 
-/**
- * Registers a write of `user` once no switch of that user is in progress (checked and
- * registered in one step); returns the function that ends it.
- */
-export async function startWrite(user: string): Promise<() => void> {
-	for (;;) {
-		const gate = gateOf(user);
-		if (!gate.switching) {
-			gate.writes++;
-			let ended = false;
-			return () => {
-				if (ended) return;
-				ended = true;
-				gate.writes--;
-				if (gate.writes === 0) {
-					const waiting = gate.whenNoWrites;
-					gate.whenNoWrites = [];
-					for (const resolve of waiting) resolve();
-				}
-				forget(user, gate);
-			};
-		}
-		await gate.switching;
+/** A write that arrived while a switch of its user was in progress. */
+export class SwitchInProgress extends Error {
+	constructor() {
+		super('A workspace switch is in progress');
 	}
+}
+
+/**
+ * Registers a write of `user` (checked and registered in one step); returns the function
+ * that ends it.
+ * @throws {SwitchInProgress} If a switch of that user is in progress
+ */
+export function startWrite(user: string): () => void {
+	const gate = gateOf(user);
+	if (gate.switching) throw new SwitchInProgress();
+	gate.writes++;
+	let ended = false;
+	return () => {
+		if (ended) return;
+		ended = true;
+		gate.writes--;
+		if (gate.writes === 0) {
+			const waiting = gate.whenNoWrites;
+			gate.whenNoWrites = [];
+			for (const resolve of waiting) resolve();
+		}
+		forget(user, gate);
+	};
 }
 
 /** Runs a write of `user` (see `startWrite`). */
 export async function runWrite<T>(user: string, write: () => Promise<T>): Promise<T> {
-	const end = await startWrite(user);
+	const end = startWrite(user);
 	try {
 		return await write();
 	} finally {
@@ -82,7 +88,8 @@ export async function runWrite<T>(user: string, write: () => Promise<T>): Promis
 
 /**
  * Runs a switch of `user`: after a switch of that user in progress, and once the user's
- * writes have finished; the user's other requests wait for it.
+ * writes have finished; the user's reads wait for it, and writes arriving meanwhile are
+ * refused.
  */
 export async function runSwitch<T>(user: string, doSwitch: () => Promise<T>): Promise<T> {
 	// No await between the last check and taking the gate: one switch at a time

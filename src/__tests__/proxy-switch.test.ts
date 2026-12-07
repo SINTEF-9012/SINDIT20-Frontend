@@ -1,6 +1,6 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST } from '../routes/api/proxy/+server';
-import { runSwitch, runWrite } from '$lib/server/proxy-writes';
+import { runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
 
 // The proxy orders a user's requests around a workspace switch (FE-05): the switch waits for
 // the writes it is still handling for that user (from their arrival, including a retry after
@@ -147,22 +147,65 @@ describe('requests around a switch in the proxy (FE-05)', () => {
 });
 
 describe('the order of a user\u2019s writes and switches', () => {
-	it('waits for writes that start before the switch takes over', async () => {
+	it('waits for earlier writes and refuses one that arrives during the switch', async () => {
 		const first = deferred<void>();
 		const second = deferred<void>();
 		const order: string[] = [];
 		const one = runWrite('user-a', () => first.promise.then(() => void order.push('write 1')));
 		const two = runWrite('user-a', () => second.promise.then(() => void order.push('write 2')));
 		const switching = runSwitch('user-a', async () => void order.push('switch'));
-		// A write that arrives during the switch waits for it
+		// A write that arrives during the switch (another tab) is refused
 		const three = runWrite('user-a', async () => void order.push('write 3'));
 
+		await expect(three).rejects.toBeInstanceOf(SwitchInProgress);
 		first.resolve();
 		await one;
 		await new Promise((r) => setTimeout(r, 0));
 		expect(order).toEqual(['write 1']);
 		second.resolve();
-		await Promise.all([two, switching, three]);
-		expect(order).toEqual(['write 1', 'write 2', 'switch', 'write 3']);
+		await Promise.all([two, switching]);
+		expect(order).toEqual(['write 1', 'write 2', 'switch']);
+	});
+});
+
+describe('writes that would cross a switch in the proxy (FE-05)', () => {
+	it('refuses a write that arrives while the user\u2019s switch runs', async () => {
+		const write = deferred<Response>();
+		fetchMock.mockImplementation(async (url: string) =>
+			new URL(url).pathname === '/kg/node' ? write.promise : json({})
+		);
+		const first = proxyRequest('kg/node', 'user-a');
+		await vi.waitFor(() => expect(backendPaths()).toContain('/kg/node'));
+		const switching = proxyRequest('ws/switch?workspace_name=ws-b', 'user-a');
+		await new Promise((r) => setTimeout(r, 0));
+
+		// Another tab, still showing workspace A, refreshes its connections
+		const late = await proxyRequest('connections/refresh', 'user-a');
+
+		expect(late.status).toBe(409);
+		expect(backendPaths()).not.toContain('/connections/refresh');
+		write.resolve(json({}));
+		await first;
+		await switching;
+		expect(backendPaths()).toEqual(['/kg/node', '/ws/switch']);
+	});
+
+	it('forwards nothing of an upload that broke off, and lets the switch go on', async () => {
+		fetchMock.mockImplementation(async () => json({}));
+		let breakOff!: () => void;
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode('{"uri":'));
+				breakOff = () => controller.error(new Error('connection reset'));
+			}
+		});
+
+		const write = proxyRequest('kg/node', 'user-a', body);
+		const switching = proxyRequest('ws/switch?workspace_name=ws-b', 'user-a');
+		breakOff();
+
+		expect((await write).status).toBe(400);
+		await switching;
+		expect(backendPaths()).toEqual(['/ws/switch']);
 	});
 });

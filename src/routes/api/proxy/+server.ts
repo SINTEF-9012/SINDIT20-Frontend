@@ -6,7 +6,7 @@
 import { json, type Cookies } from '@sveltejs/kit';
 import { env as envPublic } from '$env/dynamic/public';
 import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint';
-import { afterSwitch, runSwitch, runWrite } from '$lib/server/proxy-writes';
+import { afterSwitch, runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
@@ -16,6 +16,37 @@ const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
 const BACKEND_TIMEOUT_MS = 60_000;
 const TOKEN_TIMEOUT_MS = 15_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+// Time limit for a request body to arrive: a write holds a switch of its user until it has
+// finished, so an upload that stalls must not hold it longer than this
+const BODY_TIMEOUT_MS = 15_000;
+
+// The request body did not arrive completely (interrupted or too slow): nothing is forwarded.
+class BodyNotReceived extends Error {}
+
+// Reads a JSON body. An empty or non-JSON body is passed on as none, as before; a body that
+// fails to arrive in time throws BodyNotReceived.
+async function readBody(request: Request): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let text: string;
+    try {
+        text = await Promise.race([
+            request.text(),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new BodyNotReceived()), BODY_TIMEOUT_MS);
+            })
+        ]);
+    } catch {
+        throw new BodyNotReceived();
+    } finally {
+        clearTimeout(timer);
+    }
+    if (!text) return undefined;
+    try {
+        return JSON.parse(text);
+    } catch {
+        return undefined;
+    }
+}
 
 // Why an upstream call gave no usable answer. Messages to the page are generic and logs
 // name the path only, never the query or the error text.
@@ -157,23 +188,26 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
         const forward = async () => {
             let body = undefined;
             if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
-                try {
-                    body = await request.json();
-                } catch {
-                    body = undefined;
-                }
+                body = await readBody(request);
             }
             return forwardWithRenewal(target, method, token, body, username, password, cookies);
         };
         // The user's requests are ordered around a switch of the active workspace (FE-05,
-        // see $lib/server/proxy-writes): a switch waits for the user's writes, the user's
-        // other requests wait for a switch in progress; a write counts from its arrival
+        // see $lib/server/proxy-writes): a switch waits for the user's writes, reads wait for
+        // a switch in progress, a write arriving during one is refused; a write counts from
+        // its arrival
         if (target.path === 'ws/switch') return await runSwitch(username, forward);
         if (method !== 'GET') return await runWrite(username, forward);
         await afterSwitch(username);
         return await forward();
     } catch (e) {
         if (e instanceof UpstreamError) return failureResponse(e.kind, method, target.path);
+        if (e instanceof SwitchInProgress) {
+            return json({ error: 'A workspace switch is in progress. Reload the page and try again.' }, { status: 409 });
+        }
+        if (e instanceof BodyNotReceived) {
+            return json({ error: 'The request did not arrive completely. Please try again.' }, { status: 400 });
+        }
         throw e;
     }
 }

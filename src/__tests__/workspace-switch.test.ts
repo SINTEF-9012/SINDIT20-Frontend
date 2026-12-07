@@ -11,6 +11,7 @@ import {
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import { AuthError } from '$lib/errors';
 import { authenticatedFetch } from '$lib/api-client';
+import { getCurrentWorkspace } from '$lib/utils';
 import {
 	workspaceSwitching,
 	workspaceUnconfirmed,
@@ -396,5 +397,29 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 
 		// One lookup to settle the failed switch; none after the reload signed the user out
 		expect(api.getWorkspace.mock.calls.length).toBe(lookups + 1);
+	});
+
+	it('keeps a later confirmation when an earlier create\u2019s lookup failed', async () => {
+		await openWorkspaces();
+		api.getWorkspace.mockRejectedValueOnce(new Error('Gateway Timeout'));
+		const list = deferred<unknown>();
+		api.listWorkspaces.mockReturnValueOnce(list.promise);
+		const create = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Create Workspace')
+		)!;
+		await fireEvent.click(create);
+		get(states.modalStore)[0].response!({ name: 'ws-new' });
+		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(2));
+		expect(get(workspaceUnconfirmed)).toBe(true);
+
+		// The page opened again meanwhile confirms the active workspace
+		api.getWorkspace.mockResolvedValue({ name: 'ws-new', uri: 'http://sindit#ws-new' });
+		await getCurrentWorkspace();
+		expect(get(workspaceUnconfirmed)).toBe(false);
+		list.resolve(workspaces);
+		await new Promise((r) => setTimeout(r, 10));
+
+		expect(get(workspaceUnconfirmed)).toBe(false);
+		expect(get(selectedWorkspace)).toBe('ws-new');
 	});
 });
