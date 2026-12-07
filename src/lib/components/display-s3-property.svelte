@@ -23,7 +23,7 @@
 	let isUploadValue = false;
 	let isUploaded = false;
 
-	let content = null; // This will be the content of the S3 object
+	let content: Blob | null = null; // This will be the content of the S3 object
 	let textContent = ''; // If content is text, use this to display the text content of the S3 object
 	let contentType = ''; // This will be used to determine the type of the S3 object
 	let presignedUrl = ''; // This will be used to fetch the S3 object (if not possible from contentType)
@@ -124,8 +124,8 @@
 		}
 	}
 
-	function handleFileChange(event) {
-		uploadFile = event.target.files[0];
+	function handleFileChange(event: Event) {
+		uploadFile = ((event.target as HTMLInputElement).files as FileList)[0];
 		isFileReady = true;
 	}
 

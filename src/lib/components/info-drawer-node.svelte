@@ -8,7 +8,13 @@
 	import { onMount } from 'svelte';
 	import { ChevronDownIcon, ChevronUpIcon, PlusCircleIcon } from 'svelte-feather-icons';
 	import type { DrawerSettings } from '@skeletonlabs/skeleton';
-	import type { Node as NodeType, Property } from '$lib/types';
+	import type {
+		AbstractAssetProperty,
+		Node as NodeType,
+		NodeUri,
+		S3ObjectProperty,
+		StreamingProperty
+	} from '$lib/types';
 
 	import DisplayAbstractAssetProperty from './display-abstract-asset-property.svelte';
 	import DisplayStreamingProperty from './display-streaming-property.svelte';
@@ -20,7 +26,10 @@
 	const propertiesState = getPropertiesState();
 	const node: NodeType = nodesState.getAbstractAssetNode($selectedNodeId) as NodeType;
 
-	let properties: Property[] = [];
+	// The property kinds this drawer shows, told apart by nodeType
+	type DrawerProperty = AbstractAssetProperty | StreamingProperty | S3ObjectProperty;
+
+	let properties: DrawerProperty[] = [];
 	$: properties = properties;
 
 	$: isAbstractAssetPropertiesClosed = true;
@@ -69,7 +78,7 @@
 	onMount(() => {
 		const property_uris = nodesState.getAbstractAssetNode(node.id)?.assetProperties;
 		const unsubscribe = propertiesState.properties.subscribe((updatedProperties) => {
-			properties = propertiesState.getProperties(property_uris);
+			properties = propertiesState.getProperties(property_uris as NodeUri[]) as DrawerProperty[];
 		});
 
 		console.log('properties', properties);

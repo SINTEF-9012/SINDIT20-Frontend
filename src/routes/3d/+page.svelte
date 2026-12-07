@@ -8,7 +8,7 @@
   let showToolbox = false
   let addNodeMode = false
 
-  let nodes = []
+  let nodes: { x: number; y: number; text: string }[] = []
 
   let models: GLTFModel[] = [
     { name: 'Toyfactory', path: 'assets/3d-scans/toyfactory.gltf'},

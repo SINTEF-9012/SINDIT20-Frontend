@@ -4,7 +4,7 @@
     import { getModalStore } from '@skeletonlabs/skeleton';
 
 
-    $: dashboards = [];
+    $: dashboards = [] as string[];
 
     let selectedDashboard = '';
     let searchQuery = '';

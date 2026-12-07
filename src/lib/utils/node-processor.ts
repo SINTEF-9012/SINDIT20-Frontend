@@ -3,6 +3,7 @@ import type { getPropertiesState } from '$lib/components/states/properties.svelt
 import type { getConnectionsState } from '$lib/components/states/connections.svelte';
 import type {
 	AbstractAsset,
+	ConnectionType,
 	NodeUri,
 	Property,
 	PropertyNodeType,
@@ -102,7 +103,7 @@ function processConnectionNode(
 	const description = getNodeProperty(node, 'connectionDescription', '');
 	const host = getNodeProperty(node, 'host', '');
 	const port = getNodeProperty(node, 'port', 0);
-	const type = getNodeProperty(node, 'type', '');
+	const type = getNodeProperty(node, 'type', '') as ConnectionType;
 	const isConnected = getNodeProperty(node, 'isConnected', false);
 
 	connectionsState.addConnectionNode(
@@ -232,6 +233,8 @@ function createPropertyNodeObject(
 /**
  * Safely get a property from a node with optional default value
  */
+function getNodeProperty<T>(node: BackendNode, property: string, defaultValue: T): T;
+function getNodeProperty<T = unknown>(node: BackendNode, property: string): T | undefined;
 function getNodeProperty<T = unknown>(
 	node: BackendNode,
 	property: string,

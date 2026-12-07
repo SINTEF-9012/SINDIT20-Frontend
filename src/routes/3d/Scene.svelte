@@ -8,8 +8,8 @@
     import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
     import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
-    const cameraPosition = [20, 20, 20]
-    const lightPosition = [0, 20, 20]
+    const cameraPosition: [number, number, number] = [20, 20, 20]
+    const lightPosition: [number, number, number] = [0, 20, 20]
     const gridRadius = 10
 
     let dlHelper: DirectionalLightHelper

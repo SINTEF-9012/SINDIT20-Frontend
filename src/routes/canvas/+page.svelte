@@ -1035,13 +1035,13 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				})
 				.strength(0.9) // Increased strength for better collision avoidance
 				.iterations(4)) // More iterations for better collision detection
-			.force('x', d3.forceX(d => {
+			.force('x', d3.forceX<D3Node>(d => {
 				// Use different target points based on node type to encourage better distribution
 				if (d.type === 'SINDITKG') return (containerWidth / 2) + 20;
 				if (d.type === 'AbstractAsset') return (containerWidth / 2) + 10;
 				return (containerWidth / 2) - 10;
 			}).strength(0.03)) // Weaker x-positioning force
-			.force('y', d3.forceY(d => {
+			.force('y', d3.forceY<D3Node>(d => {
 				// Use different target points based on node type to encourage better distribution
 				if (d.type === 'SINDITKG') return (containerHeight / 2) - 60;
 				if (d.type === 'AbstractAsset') return (containerHeight / 2) - 30;
@@ -1264,10 +1264,10 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				.attr('rx', 4)
 				.attr('ry', 4)
 				.attr('fill', '#00000090')
-				.attr('width', (d: D3Link) => (d.label.length * 6) + 10)
+				.attr('width', (d: D3Link) => (d.label!.length * 6) + 10)
 				.attr('height', 18)
-				.attr('x', (d: D3Link) => ((d.source as D3Node).x + (d.target as D3Node).x) / 2 - ((d.label.length * 6) / 2) - 5 || 0)
-				.attr('y', (d: D3Link) => ((d.source as D3Node).y + (d.target as D3Node).y) / 2 - 15 || 0)
+				.attr('x', (d: D3Link) => ((d.source as D3Node).x! + (d.target as D3Node).x!) / 2 - ((d.label!.length * 6) / 2) - 5 || 0)
+				.attr('y', (d: D3Link) => ((d.source as D3Node).y! + (d.target as D3Node).y!) / 2 - 15 || 0)
 				.attr('opacity', (d: D3Link) => d.label ? 0.7 : 0);
 
 			// Add labels to links (optional)
@@ -1456,7 +1456,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			});
 
 			// Add pin indicator for pinned nodes
-			nodeElements.filter((d: D3Node) => d.isPinned)
+			nodeElements.filter((d: D3Node) => d.isPinned === true)
 				.append('text')
 				.attr('class', 'pin-indicator')
 				.attr('text-anchor', 'middle')
@@ -1665,23 +1665,23 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				});
 
 				// Update hover area - full-length curved path for easier interaction
-				linkElements.selectAll('.link-hover-area')
+				linkElements.selectAll<SVGPathElement, D3Link>('.link-hover-area')
 					.attr('d', (d: D3Link) => getLinkPath(d, false));
 
 				// Update visible link paths - endpoint shortened so arrowhead touches node boundary
-				linkElements.selectAll('.link-line')
+				linkElements.selectAll<SVGPathElement, D3Link>('.link-line')
 					.attr('d', (d: D3Link) => getLinkPath(d, true));
 
 				// Update text position to curve midpoint
-				linkElements.selectAll('.link-label')
+				linkElements.selectAll<SVGTextElement, D3Link>('.link-label')
 					.attr('x', (d: D3Link) => getLinkMid(d).x)
 					.attr('y', (d: D3Link) => getLinkMid(d).y);
 
 				// Update background rectangles for labels
-				linkElements.selectAll('.link-label-bg')
+				linkElements.selectAll<SVGRectElement, D3Link>('.link-label-bg')
 					.attr('x', (d: D3Link) => {
 						const mid = getLinkMid(d);
-						const w = (d.label.length * 6) + 10;
+						const w = (d.label!.length * 6) + 10;
 						return mid.x - w / 2;
 					})
 					.attr('y', (d: D3Link) => getLinkMid(d).y - 15);
@@ -1760,7 +1760,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				});
 
 				// Highlight the connected nodes
-				g.selectAll('.node')
+				g.selectAll<SVGGElement, D3Node>('.node')
 					.filter((d: D3Node) => connectedNodeIds.has(d.id))
 					.each(function() {
 						// Highlight node
@@ -1778,14 +1778,14 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 					});
 
 				// Highlight the connected links
-				g.selectAll('.link')
+				g.selectAll<SVGGElement, D3Link>('.link')
 					.filter((d: D3Link) => {
 						const sourceId = typeof d.source === 'string' ? d.source : d.source.id;
 						const targetId = typeof d.target === 'string' ? d.target : d.target.id;
 						return sourceId === nodeId || targetId === nodeId;
 					})
 					.each(function() {
-						d3.select(this).select('.link-line')
+						d3.select<SVGGElement, D3Link>(this).select<SVGPathElement>('.link-line')
 							.transition()
 							.duration(200)
 							.attr('opacity', 1)
@@ -1819,19 +1819,19 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 					.attr('font-weight', 'normal');
 
 				// Reset all links
-				g.selectAll('.link-line')
+				g.selectAll<SVGPathElement, D3Link>('.link-line')
 					.transition()
 					.duration(200)
 					.attr('opacity', 0.85)
 					.attr('stroke-width', (d: D3Link) => Math.max(Math.sqrt(d.weight) * 1.2, 1.8));
 
 				// Reset link labels
-				g.selectAll('.link-label')
+				g.selectAll<SVGTextElement, D3Link>('.link-label')
 					.transition()
 					.duration(200)
 					.attr('opacity', (d: D3Link) => d.label ? 0.95 : 0);
 
-				g.selectAll('.link-label-bg')
+				g.selectAll<SVGRectElement, D3Link>('.link-label-bg')
 					.transition()
 					.duration(200)
 					.attr('opacity', (d: D3Link) => d.label ? 0.7 : 0);
@@ -1992,7 +1992,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			);
 
 			// Highlight the source node
-			g.selectAll('.node')
+			g.selectAll<SVGGElement, D3Node>('.node')
 				.filter((d: D3Node) => d.id === nodeId)
 				.select('.node-circle')
 				.attr('opacity', 1);
@@ -2003,13 +2003,13 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				const targetId = typeof link.target === 'string' ? link.target : link.target.id;
 
 				// Highlight connected nodes
-				g.selectAll('.node')
+				g.selectAll<SVGGElement, D3Node>('.node')
 					.filter((d: D3Node) => d.id === sourceId || d.id === targetId)
 					.select('.node-circle')
 					.attr('opacity', 1);
 
 				// Highlight the link
-				g.selectAll('.link-line')
+				g.selectAll<SVGPathElement, D3Link>('.link-line')
 					.filter((d: D3Link) => {
 						const dSourceId = typeof d.source === 'string' ? d.source : d.source.id;
 						const dTargetId = typeof d.target === 'string' ? d.target : d.target.id;
@@ -2026,7 +2026,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			g.selectAll('.node-circle')
 				.attr('opacity', 1);
 
-			g.selectAll('.link-line')
+			g.selectAll<SVGPathElement, D3Link>('.link-line')
 				.attr('opacity', 1)
 				.attr('stroke-width', (d: D3Link) => Math.max(Math.sqrt(d.weight) * 1.2, 1.8));
 		}
@@ -2060,7 +2060,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			const containerHeight = svg.node()?.clientHeight || 800;
 
 			// Pause the simulation first for more accurate bounds calculation
-			const wasRunning = !simulation.alpha() <= simulation.alphaMin();
+			const wasRunning = Number(!simulation.alpha()) <= simulation.alphaMin(); // as before: true unless alpha is 0
 			const currentAlpha = simulation.alpha();
 			simulation.stop();
 

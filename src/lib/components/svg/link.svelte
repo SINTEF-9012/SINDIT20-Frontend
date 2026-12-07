@@ -19,8 +19,8 @@
 
 	let height = 12; // Height of the link line element (ink arrow)
 	let linkButtonHeight: number = 70;
-	let linkTextElement: HTMLDivElement;
-	let linkWeightElement: HTMLDivElement;
+	let linkTextElement: HTMLDivElement | undefined;
+	let linkWeightElement: HTMLDivElement | undefined;
 
 	$: length = Math.max(linkDistance, 0);
 	$: angle = angleRadians;

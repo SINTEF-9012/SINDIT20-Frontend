@@ -96,7 +96,7 @@
             isWorkspaceSelected.set(true);
             setWorkspaceUnconfirmed(false);
 
-            toastState.add('Workspace Switched', `Switched to workspace: ${workspace.name}`, 'success');
+            toastState.add('Workspace Switched', `Switched to workspace: ${workspace.name}`, 'info');
         } catch (err) {
             if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             if (err) console.error('Error switching workspace:', err);
