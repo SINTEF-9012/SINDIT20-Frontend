@@ -23,6 +23,12 @@ import { fetchAllPages } from '$lib/pagination';
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=kg`;
 
+// The status for an error message: the code, and the reason phrase when there is one (a proxied
+// answer may have none)
+function statusOf(response: Response): string {
+	return `${response.status} ${response.statusText}`.trim();
+}
+
 export async function getNodes(depth: number = 1, skip: number = 0, limit: number = 10) {
 	const endpoint = 'nodes';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?depth=${depth}&skip=${skip}&limit=${limit}`;
@@ -66,7 +72,7 @@ export async function updateNode(node: any, overwrite: boolean = true) {
 		body: JSON.stringify(nodePayload)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -82,7 +88,7 @@ export async function deleteNode(nodeId: string): Promise<Response> {
 		}
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing DELETE request ${response.statusText}`);
+		throw new Error(`Error performing DELETE request ${statusOf(response)}`);
 	}
 	return response;
 }
@@ -135,15 +141,27 @@ export async function getAllNodesByClass(
 	);
 }
 
-export async function createAbstractNode(nodeId: string, nodeName: string, description: string) {
+export async function createAbstractNode(
+	nodeId: string,
+	nodeName: string,
+	description: string,
+	assetType?: string
+) {
 	const endpoint = 'asset';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const data = {
+	const data: {
+		uri: string;
+		label: string;
+		assetDescription: string;
+		assetType?: string;
+		assetProperties: NodeUri[];
+	} = {
 		uri: getBackendUri(nodeId),
 		label: nodeName,
 		assetDescription: description,
 		assetProperties: []
 	};
+	if (assetType) data.assetType = assetType;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
 		headers: {
@@ -152,33 +170,18 @@ export async function createAbstractNode(nodeId: string, nodeName: string, descr
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
 
+/**
+ * Links a property to an asset. Sends only the link, as a partial update that adds it to the
+ * asset's properties (`POST /kg/node?overwrite=false`), so the asset's other fields and links
+ * written meanwhile stay as stored.
+ */
 export async function addPropertyToAssetNode(nodeId: string, propertyURI: string) {
-	const endpoint = 'asset';
-	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const asset = await getNode(nodeId);
-	if (!asset) {
-		throw new Error('Node not found');
-	}
-	if (!asset.assetProperties) {
-		asset.assetProperties = [];
-	}
-	asset.assetProperties.push({ uri: getBackendUri(propertyURI) });
-	const response = await authenticatedFetch(url, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify(asset)
-	});
-	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
-	}
-	return response.json();
+	return updateNode({ uri: nodeId, assetProperties: [{ uri: getBackendUri(propertyURI) }] }, false);
 }
 
 // A value to send: 0 and false are values; only a missing or empty one is left out
@@ -199,12 +202,16 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
+		propertyConnection?: { uri: string };
 	} = {
 		uri: getBackendUri(newProperty.id),
 		label: newProperty.propertyName,
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description
 	};
+	if (newProperty.propertyConnection?.uri) {
+		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
+	}
 	if (isPresent(newProperty.propertyValue)) {
 		data.propertyValue = newProperty.propertyValue;
 	}
@@ -233,7 +240,7 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -290,7 +297,7 @@ export async function createStreamingPropertyNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -359,7 +366,7 @@ export async function createTimeseriesPropertyNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -405,7 +412,7 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -455,7 +462,7 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -479,7 +486,7 @@ export async function createSINDITKGNode(uri: string, label: string, assetIds?: 
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -523,7 +530,7 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -645,7 +652,7 @@ export async function createRelationship(relationship: Relationship) {
 		body: JSON.stringify(relPayload)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw new Error(`Error performing POST request ${statusOf(response)}`);
 	}
 	return response.json();
 }
@@ -656,7 +663,7 @@ export async function deleteRelationship(relationshipId: string): Promise<void> 
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?relationship_uri=${encodeURIComponent(uri)}`;
 	const response = await authenticatedFetch(url, { method: 'DELETE' });
 	if (!response.ok) {
-		throw new Error(`Error deleting relationship: ${response.statusText}`);
+		throw new Error(`Error deleting relationship: ${statusOf(response)}`);
 	}
 }
 
