@@ -54,6 +54,14 @@
 		withDrawnPositions,
 		type RedrawKind
 	} from '$lib/utils/canvas-redraw';
+	import {
+		pinsOf,
+		readStoredPins,
+		storedPinsSignIn,
+		withStoredPins,
+		writeStoredPins
+	} from '$lib/utils/canvas-pins';
+	import { getAuthState, storedProfileUsername } from '$lib/components/states/auth.svelte';
 	import * as d3 from 'd3';
 
 	// Define types for D3 visualization
@@ -168,6 +176,40 @@
 	let canvasDestroyed = false;
 	let isLoadingGraph = false; // a load or refresh is filling the stores
 	let drawnScope = currentScope(); // the session scope the drawn graph belongs to
+	let drawnWorkspace: string | null = null; // the workspace whose graph is drawn
+	// The signed-in user, whose pins the browser keeps per workspace
+	const authState = getAuthState();
+	const authUser = authState.user;
+
+	/**
+	 * The user whose pins may be stored: the page's user while the browser still holds that
+	 * sign-in (a sign-out in another tab ends it and removes its pins; a sign-in there starts
+	 * another, even for the same user)
+	 */
+	function pinsUser(): string | null {
+		const user = get(authUser)?.username;
+		if (!user || user !== storedProfileUsername()) return null;
+		const signIn = authState.pinsSignIn;
+		return signIn !== null && signIn === storedPinsSignIn() ? user : null;
+	}
+
+	/**
+	 * Stores the drawn graph's pins in the browser after the user pins, unpins or releases a
+	 * node; not once the drawing belongs to an earlier session scope or another workspace.
+	 * Stored pins of nodes not drawn stay (a load that confirms them gone drops them).
+	 */
+	function saveDrawnPins() {
+		const user = pinsUser();
+		const workspace = get(selectedWorkspace);
+		if (!simulation || !user || !workspace) return;
+		if (drawnScope !== currentScope() || drawnWorkspace !== workspace) return;
+		const pins = readStoredPins(user, workspace);
+		for (const d of simulation.nodes()) {
+			if (d.isPinned && d.pin) pins.set(d.id, d.pin);
+			else pins.delete(d.id);
+		}
+		writeStoredPins(user, workspace, pins);
+	}
 	// Requests waiting for the running load, each noted with the session scope and workspace
 	// it was made in (null: none); one made in an earlier scope or workspace is dropped
 	let loadQueued: string | null = null; // a load, due if the workspace isn't loaded yet
@@ -334,8 +376,12 @@
 	let layoutAwaitingRedraw = false;
 	let layoutFallback: ReturnType<typeof setTimeout> | null = null;
 
-	// Function to apply different layout algorithms
-	function applyLayout() {
+	/**
+	 * Applies the chosen layout. A user's choice places every node; a fixed layout applied
+	 * again for a redraw (`keepPins`: a load, new nodes) leaves the nodes the user pinned
+	 * where they were pinned.
+	 */
+	function applyLayout(keepPins = false) {
 		if (canvasDestroyed) return;
 		// This choice supersedes one waiting for a redraw (applyDeferredLayout's fallback)
 		layoutAwaitingRedraw = false;
@@ -404,6 +450,13 @@
 			case 'grid':
 				applyGridLayout(nodes, containerWidth, containerHeight);
 				break;
+		}
+		if (keepPins) {
+			for (const node of nodes) {
+				if (!node.isPinned || !node.pin) continue;
+				node.x = node.fx = node.pin.fx;
+				node.y = node.fy = node.pin.fy;
+			}
 		}
 
 		// For fixed layouts, use lower alpha and faster decay since positions are predetermined
@@ -598,11 +651,29 @@
 				}
 			);
 			if (!current()) return;
-			if (refresh) {
-				// Nothing is redrawn while the refresh runs, so the simulation still holds the
-				// drawn nodes, with any move or pin made meanwhile: put those into the refilled store
-				const drawn = simulation ? simulation.nodes() : [];
-				nodesState.visualizableNodes.update((loaded) => withDrawnPositions(loaded, drawn));
+			// Nothing is redrawn while a refresh runs, so the simulation still holds the drawn
+			// nodes, with any move or pin made meanwhile: those go into the refilled store
+			const drawn = refresh && simulation ? simulation.nodes() : [];
+			// The pins the user stored in the browser (a reload keeps them), for the nodes not
+			// drawn (a refresh after a failed first load draws none)
+			const user = pinsUser();
+			const stored = user ? readStoredPins(user, workspace) : new Map();
+			for (const d of drawn) stored.delete(d.id);
+			nodesState.visualizableNodes.update((loaded) =>
+				withDrawnPositions(withStoredPins(loaded, stored), drawn)
+			);
+			if (user) {
+				// The entry follows the loaded graph: pins of nodes that are gone are dropped, but
+				// only once the graph loaded in full (a node whose data failed may come back)
+				const loaded = get(nodesState.visualizableNodes);
+				const pins = pinsOf(loaded);
+				if (failedProperties > 0) {
+					const loadedIds = new Set(loaded.map((n) => n.id));
+					for (const [id, pin] of readStoredPins(user, workspace)) {
+						if (!loadedIds.has(id)) pins.set(id, pin);
+					}
+				}
+				writeStoredPins(user, workspace, pins);
 			}
 
 			// Fetch relationships after nodes are loaded
@@ -1048,6 +1119,7 @@
 			forceStart?: Map<string, { x: number; y: number }>
 		) {
 			drawnScope = currentScope();
+			drawnWorkspace = storedGraphWorkspace;
 			// First ensure all nodes have valid positions
 			nodesState.ensureNodePositions();
 			const previousNodes = nodes;
@@ -1422,6 +1494,7 @@
 						// Update store position
 						nodesState.updateNodePosition(d.id, nodeUpdate);
 					}
+					saveDrawnPins();
 				});
 
 			// Add the main node shape — rounded rect for AbstractAsset, circle for others
@@ -1898,6 +1971,7 @@
 						});
 					}
 				});
+				saveDrawnPins();
 
 				if (hasPinnedNodes) {
 					// Remove pin indicators
@@ -2002,6 +2076,7 @@
 					fx: d.x,
 					fy: d.y
 				});
+				saveDrawnPins();
 			} else {
 				// Just update position without pinning
 				nodesState.updateNodePosition(d.id, { x: d.x!, y: d.y! });
@@ -2156,7 +2231,7 @@
 		// Apply a saved fixed layout to the nodes drawn now (it also fits the view); nodes that
 		// arrive later get it from the redraw for the new set of nodes (redrawForDataChange)
 		if (layoutType !== 'force' && nodes.length > 0) {
-			applyLayout();
+			applyLayout(true);
 		} else {
 			// Initial fit view to ensure all nodes are visible
 			setTimeout(fitGraphToView, 300);
@@ -2176,8 +2251,10 @@
 			if (layoutType !== 'force' && (kind === 'nodes' || layoutAwaitingRedraw)) {
 				// A fixed layout places the new set of nodes, or applies a layout chosen while
 				// loading (and fits the view)
+				// (a layout chosen while loading places every node)
+				const chosen = layoutAwaitingRedraw;
 				layoutAwaitingRedraw = false;
-				applyLayout();
+				applyLayout(!chosen);
 				return;
 			}
 			simulation.alpha(kind === 'nodes' ? 0.6 : 0.3).restart();

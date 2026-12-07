@@ -269,4 +269,40 @@ describe('AuthState (FE-07)', () => {
 		expect(user).toEqual({ username: 'alice' });
 		expect(pageFetch).toHaveBeenCalledWith('/api/proxy?endpoint=ws/get', { method: 'GET' });
 	});
+
+	it('removes the stored canvas pins when the session restored on load has expired (F6.3)', async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem('sindit_canvas_pins:alice:ws', '{"version":1,"pins":{}}');
+		localStorage.setItem('canvasLayoutType', 'grid');
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, 401)));
+
+		const auth = await newAuthState();
+		await vi.waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toBeNull());
+
+		let user: unknown = 'not checked';
+		auth.user.subscribe((v) => (user = v))();
+		expect(user).toBeNull();
+		expect(Object.keys(localStorage)).toEqual(['canvasLayoutType']);
+	});
+
+	it("leaves a newer sign-in's profile and pins when an old session check gets a 401 (F6.3)", async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		let answer!: (r: Response) => void;
+		vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise((r) => (answer = r))));
+
+		const auth = await newAuthState(); // the check starts
+		// Meanwhile another tab signs out and in again, and pins a node
+		localStorage.setItem('sindit_canvas_pins_signin', 'newer');
+		localStorage.setItem('sindit_canvas_pins:alice:ws', '{"version":1,"pins":{}}');
+		answer(jsonResponse({}, 401));
+		await vi.waitFor(() => {
+			let user: unknown = 'not checked';
+			auth.user.subscribe((v) => (user = v))();
+			expect(user).toBeNull(); // this tab is signed out
+		});
+
+		expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+		expect(localStorage.getItem('sindit_canvas_pins:alice:ws')).not.toBeNull();
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe('newer');
+	});
 });

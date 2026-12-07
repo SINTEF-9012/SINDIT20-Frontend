@@ -1,6 +1,7 @@
 import { getContext, setContext } from 'svelte';
 import { writable, type Readable } from 'svelte/store';
 import { StaleResponseError } from '$lib/errors';
+import { clearStoredPins } from '$lib/utils/canvas-pins';
 import type { Nodes } from '$lib/components/states/nodes-state.svelte';
 import type { Properties } from '$lib/components/states/properties.svelte';
 import type { Connections } from '$lib/components/states/connections.svelte';
@@ -190,7 +191,7 @@ export interface SessionStates {
 
 /**
  * Why the scope ends: `sign-out` also forgets the sign-in, the active workspace, a running
- * switch and the messages shown; `workspace` keeps the messages (the switch sets the new
+ * switch, the messages shown and the canvas pins stored in the browser; `workspace` keeps the messages (the switch sets the new
  * workspace).
  */
 export type ScopeEnd = 'sign-out' | 'workspace';
@@ -222,6 +223,8 @@ export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
 		states.toastState.clear();
+		// The canvas pins kept in the browser belong to the user signing out
+		clearStoredPins();
 	}
 }
 
