@@ -3,10 +3,6 @@
 	import type { S3ObjectProperty } from '$lib/types';
 	import { FileDropzone } from '@skeletonlabs/skeleton';
 	import { FileIcon, FileTextIcon } from 'svelte-feather-icons';
-	import {
-		deleteNode as deleteNodeQuery,
-		updateNode as updateNodeQuery
-	} from '$apis/sindit-backend/kg';
 
 	export let property: S3ObjectProperty;
 
@@ -194,8 +190,7 @@
 	});
 
 	// Use a unique suffix for IDs
-	const idSuffix =
-		property.id ?? property.propertyName ?? Math.random().toString(36).slice(2, 10);
+	const idSuffix = property.id ?? property.propertyName ?? Math.random().toString(36).slice(2, 10);
 </script>
 
 <div class="s3-properties border variant-ghost-tertiary">
@@ -268,8 +263,8 @@
 	<div class="s3-object">
 		{#if isUploadValue && isUploaded}
 			<div class="justify-center variant-soft-success">
-				Uploaded. SINDIT switches this property to the file within about 10 seconds; reopen
-				the node to view it.
+				Uploaded. SINDIT switches this property to the file within about 10 seconds; reopen the node
+				to view it.
 			</div>
 		{:else if isUploadValue}
 			<FileDropzone
@@ -289,14 +284,10 @@
 					</div>
 				</svelte:fragment>
 				<svelte:fragment slot="message">Drag and drop or browse for file</svelte:fragment>
-				<svelte:fragment slot="meta"
-					>Upload single file to S3 object storage</svelte:fragment
-				>
+				<svelte:fragment slot="meta">Upload single file to S3 object storage</svelte:fragment>
 			</FileDropzone>
-			<button
-				class="btn variant-ghost-primary"
-				on:click={handleUploadFile}
-				disabled={!isFileReady}>Upload</button
+			<button class="btn variant-ghost-primary" on:click={handleUploadFile} disabled={!isFileReady}
+				>Upload</button
 			>
 		{:else if isLoading}
 			<div class="placeholder animate-pulse justify-center">Loading...</div>
@@ -311,10 +302,7 @@
 							<pre>{textContent}</pre>
 						</div>
 					{:else if contentType === 'application/pdf'}
-						<iframe
-							title="pdf document"
-							src={URL.createObjectURL(content)}
-							frameborder="0"
+						<iframe title="pdf document" src={URL.createObjectURL(content)} frameborder="0"
 						></iframe>
 					{:else if contentType.startsWith('image/')}
 						<img src={URL.createObjectURL(content)} alt="" />

@@ -490,7 +490,7 @@ export class Nodes {
 
 			// Create links between PropertyCollection and its contained properties
 			if (node.nodeType === 'PropertyCollection' && node.collectionProperties) {
-				node.collectionProperties.forEach((propertyRef, index) => {
+				node.collectionProperties.forEach((propertyRef) => {
 					// Handle both Property objects and NodeUri references
 					let propertyId: string | null = null;
 
@@ -501,7 +501,6 @@ export class Nodes {
 					} else if ('id' in propertyRef) {
 						// It's a Property object with direct id
 						propertyId = propertyRef.id;
-					} else {
 					}
 
 					if (propertyId) {
@@ -518,10 +517,7 @@ export class Nodes {
 								linkWeight: 2,
 								linkDirection: 'right'
 							});
-						} else {
-							allNodes.filter((n) => isVisualizablePropertyType(n.nodeType)).forEach((n) => {});
 						}
-					} else {
 					}
 				});
 			}

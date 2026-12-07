@@ -5,7 +5,10 @@ import { fetchAllPages } from '$lib/pagination';
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=dataspace`;
 
-export async function listDataspaces(skip: number = 0, limit: number = 100): Promise<DataspaceManagement[]> {
+export async function listDataspaces(
+	skip: number = 0,
+	limit: number = 100
+): Promise<DataspaceManagement[]> {
 	const url = `${API_BASE_ENDPOINT}&skip=${skip}&limit=${limit}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
@@ -73,7 +76,12 @@ export async function testDataspaceConnection(nodeUri: string): Promise<Dataspac
  * What a push did (the backend's `/dataspace/sync`): of the `local` nodes listed, `published`
  * were offered again; `removed` offers the connector held but the dataspace no longer lists.
  */
-export type DataspacePushResult = { local: number; remote: number; published: number; removed: number };
+export type DataspacePushResult = {
+	local: number;
+	remote: number;
+	published: number;
+	removed: number;
+};
 
 export async function syncDataspace(nodeUri: string): Promise<DataspacePushResult> {
 	const url = `${API_BASE_ENDPOINT}/sync?uri=${encodeURIComponent(nodeUri)}`;
@@ -87,7 +95,7 @@ export async function syncDataspace(nodeUri: string): Promise<DataspacePushResul
 	return response.json();
 }
 
-export async function getDataspaceCatalog(nodeUri: string): Promise<any[]> {
+export async function getDataspaceCatalog(nodeUri: string): Promise<unknown[]> {
 	const url = `${API_BASE_ENDPOINT}/catalog?uri=${encodeURIComponent(nodeUri)}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
@@ -99,7 +107,10 @@ export async function getDataspaceCatalog(nodeUri: string): Promise<any[]> {
 /** The URIs asked for, and those the dataspace connector confirmed removing. */
 export type DataspaceUnpublishResult = { requested: string[]; unpublished: string[] };
 
-export async function unpublishFromDataspace(dataspaceUri: string, nodeUris: string[]): Promise<DataspaceUnpublishResult> {
+export async function unpublishFromDataspace(
+	dataspaceUri: string,
+	nodeUris: string[]
+): Promise<DataspaceUnpublishResult> {
 	const url = `${API_BASE_ENDPOINT}/publish?uri=${encodeURIComponent(dataspaceUri)}`;
 	const response = await authenticatedFetch(url, {
 		method: 'DELETE',
@@ -115,7 +126,10 @@ export async function unpublishFromDataspace(dataspaceUri: string, nodeUris: str
 /** The URIs asked for, and those the dataspace connector confirmed publishing. */
 export type DataspacePublishResult = { requested: string[]; published: string[] };
 
-export async function publishToDataspace(dataspaceUri: string, nodeUris: string[]): Promise<DataspacePublishResult> {
+export async function publishToDataspace(
+	dataspaceUri: string,
+	nodeUris: string[]
+): Promise<DataspacePublishResult> {
 	const url = `${API_BASE_ENDPOINT}/publish?uri=${encodeURIComponent(dataspaceUri)}`;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',

@@ -2,31 +2,23 @@
 	import type { LinkDirection } from '$lib/types';
 	import type { Link as LinkType } from '$lib/types';
 	import { onMount } from 'svelte';
-	import { getLinksState } from '$lib/components/states/links-state.svelte';
-	import { selectedLinkId } from '$lib/stores';
-	import { getDrawerStore } from '@skeletonlabs/skeleton';
 
+	// svelte-ignore unused-export-let
 	export let link: LinkType;
 	export let linkDistance: number;
 	export let linkDirection: LinkDirection = 'left';
 	export let linkText: string;
+	// svelte-ignore unused-export-let
 	export let zoomLevel: number;
 	export let angleRadians: number;
 	export let linkWeight: number;
 
-	let linksState = getLinksState();
-	const drawerStore = getDrawerStore();
-
 	let height = 12; // Height of the link line element (ink arrow)
-	let linkButtonHeight: number = 70;
 	let linkTextElement: HTMLDivElement | undefined;
 	let linkWeightElement: HTMLDivElement | undefined;
 
 	$: length = Math.max(linkDistance, 0);
 	$: angle = angleRadians;
-	$: centerX = length / 2;
-	$: centerY = height / 2;
-	$: boxSize = Math.min(0.8 * length, 200); // Limit max width for better appearance
 	$: flipText = angle > Math.PI / 2 || angle < -Math.PI / 2;
 	$: {
 		if (linkTextElement) {
@@ -35,11 +27,6 @@
 		if (linkWeightElement) {
 			linkWeightElement.style.transform = flipText === true ? 'rotate(180deg)' : '';
 		}
-	}
-
-	function onLinkClick() {
-		selectedLinkId.set(link.id);
-		drawerStore.open({ id: 'info-drawer-link' });
 	}
 
 	onMount(() => {});
@@ -66,12 +53,7 @@
 				markerHeight="10"
 				orient="auto-start-reverse"
 			>
-				<path
-					d="M 0 2 L 10 6 L 0 10 L 2 6 z"
-					fill="#374151"
-					stroke="#1f2937"
-					stroke-width="0.5"
-				/>
+				<path d="M 0 2 L 10 6 L 0 10 L 2 6 z" fill="#374151" stroke="#1f2937" stroke-width="0.5" />
 			</marker>
 		</defs>
 

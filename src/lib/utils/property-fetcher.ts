@@ -38,7 +38,7 @@ export class PropertyFetcher {
 	 * @param allNodes - All nodes that are already loaded
 	 */
 	populateCache(allNodes: BackendNode[]): void {
-		allNodes.forEach(node => {
+		allNodes.forEach((node) => {
 			if (isBackendNode(node)) {
 				this.nodeCache.set(node.uri, node);
 				this.fetchedUris.add(node.uri);
@@ -54,7 +54,7 @@ export class PropertyFetcher {
 	 */
 	async fetchAllProperties(initialNodes: BackendNode[]): Promise<BackendNode[]> {
 		// Mark initial nodes as already fetched
-		initialNodes.forEach(node => {
+		initialNodes.forEach((node) => {
 			if (isBackendNode(node)) {
 				this.fetchedUris.add(node.uri);
 			}
@@ -71,7 +71,7 @@ export class PropertyFetcher {
 			const { cachedNodes, unfetchedUris } = this.collectPropertyUris(currentBatch);
 
 			// Add cached nodes directly without fetching
-			cachedNodes.forEach(node => {
+			cachedNodes.forEach((node) => {
 				this.fetchedNodes.push(node);
 				nodesToProcess.push(node);
 			});
@@ -89,14 +89,16 @@ export class PropertyFetcher {
 			const newNodes = await this.fetchPropertiesInParallel(unfetchedUris);
 
 			// Add newly fetched nodes to processing queue and results
-			newNodes.forEach(node => {
+			newNodes.forEach((node) => {
 				this.fetchedNodes.push(node);
 				nodesToProcess.push(node);
 			});
 		}
 
 		if (iteration >= this.maxIterations) {
-			logger.warn('Property fetcher reached maximum iterations', { maxIterations: this.maxIterations });
+			logger.warn('Property fetcher reached maximum iterations', {
+				maxIterations: this.maxIterations
+			});
 		}
 
 		return this.fetchedNodes;
@@ -106,11 +108,14 @@ export class PropertyFetcher {
 	 * Collect all property URIs referenced by nodes
 	 * Returns cached nodes and URIs that need to be fetched
 	 */
-	private collectPropertyUris(nodes: BackendNode[]): { cachedNodes: BackendNode[], unfetchedUris: string[] } {
+	private collectPropertyUris(nodes: BackendNode[]): {
+		cachedNodes: BackendNode[];
+		unfetchedUris: string[];
+	} {
 		const cachedNodes: BackendNode[] = [];
 		const unfetchedUris: string[] = [];
 
-		nodes.forEach(node => {
+		nodes.forEach((node) => {
 			try {
 				const classType = getNodeClassTypeFromUri(node.class_uri);
 
@@ -197,14 +202,18 @@ export class PropertyFetcher {
 	/**
 	 * Type guard for nodes with assetProperties
 	 */
-	private hasAssetProperties(node: BackendNode): node is BackendNode & { assetProperties: unknown[] } {
+	private hasAssetProperties(
+		node: BackendNode
+	): node is BackendNode & { assetProperties: unknown[] } {
 		return 'assetProperties' in node && Array.isArray(node.assetProperties);
 	}
 
 	/**
 	 * Type guard for nodes with collectionProperties
 	 */
-	private hasCollectionProperties(node: BackendNode): node is BackendNode & { collectionProperties: unknown[] } {
+	private hasCollectionProperties(
+		node: BackendNode
+	): node is BackendNode & { collectionProperties: unknown[] } {
 		return 'collectionProperties' in node && Array.isArray(node.collectionProperties);
 	}
 }

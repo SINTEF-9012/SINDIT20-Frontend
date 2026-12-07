@@ -1,7 +1,6 @@
 import { describe, it, vi, expect, beforeEach } from 'vitest';
 import { Properties } from '$lib/components/states/properties.svelte';
 import type { PropertyNodeType, NodeUri } from '$lib/types';
-import { property } from 'three/webgpu';
 
 // Mock Toast State
 vi.mock('$lib/components/states/toast-state.svelte', () => {

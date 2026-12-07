@@ -4,16 +4,9 @@
 	import { TrashIcon, FileIcon } from 'svelte-feather-icons';
 
 	export let property: Property;
-	export let propertyValue: any;
+	export let propertyValue: unknown;
 
-	const propertyType = propertyNodeTypes.find(
-		(propertyType) => propertyType === property.nodeType
-	);
-
-	function handleAddPropertyToNode() {
-		// TODO: Implement this function
-		console.log('handleAddPropertyToNode');
-	}
+	const propertyType = propertyNodeTypes.find((propertyType) => propertyType === property.nodeType);
 
 	function handleClickProperty(property_id: string) {
 		// TODO: Implement this function
@@ -25,7 +18,7 @@
 		console.log('handleDeletePropertyFromNode', property_id);
 	}
 
-	function formatPropertyValue(propertyValue: any): string {
+	function formatPropertyValue(propertyValue: unknown): string {
 		if (propertyValue == null) return '';
 		if (typeof propertyValue === 'object') {
 			// Extract value from RDF literal objects

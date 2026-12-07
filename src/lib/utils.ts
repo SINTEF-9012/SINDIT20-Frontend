@@ -4,10 +4,10 @@ import type { getPropertiesState } from '$lib/components/states/properties.svelt
 import type { getConnectionsState } from './components/states/connections.svelte';
 import { getWorkspace } from '$apis/sindit-backend/workspace';
 import {
-    selectedWorkspace,
-    isWorkspaceSelected,
-    backendNodesData,
-    isBackendRunning
+	selectedWorkspace,
+	isWorkspaceSelected,
+	backendNodesData,
+	isBackendRunning
 } from '$lib/stores';
 import { backendHealthCheck as backendHealthCheckQuery } from '$apis/sindit-backend/connection';
 import { PropertyFetcher } from '$lib/utils/property-fetcher';
@@ -19,8 +19,11 @@ import { currentScope, isCurrentScope, setWorkspaceUnconfirmed } from '$lib/sess
 import { writable, type Readable } from 'svelte/store';
 
 // Re-export URI utilities for backward compatibility
-export { getBackendUri, getNodeIdFromBackendUri, getNodeClassTypeFromUri as getNodeClassTypeFromBackendClassUri } from '$lib/utils/uri';
-
+export {
+	getBackendUri,
+	getNodeIdFromBackendUri,
+	getNodeClassTypeFromUri as getNodeClassTypeFromBackendClassUri
+} from '$lib/utils/uri';
 
 /**
  * Add nodes from backend to application state stores
@@ -89,7 +92,7 @@ export async function addNodesToStates(
 	});
 
 	// Process each node and add to appropriate state
-	allNodes.forEach(node => {
+	allNodes.forEach((node) => {
 		processNode(node, nodesState, propertiesState, connectionsState);
 	});
 	return { failedProperties: propertyFetcher.failedCount };
@@ -100,18 +103,21 @@ export async function addNodesToStates(
  * @param workspaceUri - Workspace URI (string or object with uri field)
  * @returns Workspace object with name and uri
  */
-export function getWorkspaceDictFromUri(workspaceUri: string | { uri: string } | unknown): Workspace {
+export function getWorkspaceDictFromUri(
+	workspaceUri: string | { uri: string } | unknown
+): Workspace {
 	// Handle case where workspaceUri might be an object instead of a string
-	const uriString = typeof workspaceUri === 'string'
-		? workspaceUri
-		: (workspaceUri && typeof workspaceUri === 'object' && 'uri' in workspaceUri
-			? (workspaceUri as { uri: string }).uri
-			: String(workspaceUri));
+	const uriString =
+		typeof workspaceUri === 'string'
+			? workspaceUri
+			: workspaceUri && typeof workspaceUri === 'object' && 'uri' in workspaceUri
+				? (workspaceUri as { uri: string }).uri
+				: String(workspaceUri);
 
 	const workspaceName = getWorkspaceNameFromUri(uriString);
 	return {
 		name: workspaceName,
-		uri: uriString,
+		uri: uriString
 	};
 }
 
@@ -187,7 +193,6 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 	}
 }
 
-
 /**
  * Update a specific node in the backend nodes data store
  * @param node2update - Node with updates to apply
@@ -211,7 +216,7 @@ export function checkBackendRunningStatus(): void {
 		.then((isRunning) => {
 			isBackendRunning.set(isRunning);
 		})
-		.catch((error) => {
+		.catch(() => {
 			isBackendRunning.set(false);
 		});
 }

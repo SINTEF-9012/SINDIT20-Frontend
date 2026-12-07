@@ -15,7 +15,9 @@ export default [
 		languageOptions: {
 			globals: {
 				...globals.browser,
-				...globals.node
+				...globals.node,
+				// Set by `define` in vite.config.ts; declared in src/app.d.ts.
+				__APP_VERSION__: 'readonly'
 			}
 		}
 	},
@@ -29,6 +31,16 @@ export default [
 	},
 	{
 		rules: {
+			// A leading underscore marks a value left out on purpose (e.g. a field dropped by destructuring).
+			'@typescript-eslint/no-unused-vars': [
+				'error',
+				{
+					argsIgnorePattern: '^_',
+					varsIgnorePattern: '^_',
+					caughtErrorsIgnorePattern: '^_',
+					destructuredArrayIgnorePattern: '^_'
+				}
+			],
 			'no-restricted-syntax': [
 				'error',
 				{
@@ -41,6 +53,6 @@ export default [
 		}
 	},
 	{
-		ignores: ['build/', '.svelte-kit/', 'dist/']
+		ignores: ['build/', '.svelte-kit/', 'dist/', 'coverage/']
 	}
 ];

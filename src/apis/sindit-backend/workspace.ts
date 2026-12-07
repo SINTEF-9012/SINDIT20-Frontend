@@ -1,4 +1,3 @@
-import { env } from '$env/dynamic/public';
 import { authenticatedFetch } from '$lib/api-client';
 
 // Workspaces - SINDIT API endpoints

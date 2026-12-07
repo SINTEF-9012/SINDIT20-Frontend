@@ -79,14 +79,10 @@
 		isS3PropertiesClosed = !isS3PropertiesClosed;
 	}
 
-	function createNewAbstractAssetProperty() {
-		console.log('createNewAbstractAssetProperty');
-	}
-
 	onMount(() => {
 		// The backend leaves out assetProperties when an asset has none
 		const property_uris = nodesState.getAbstractAssetNode(node.id)?.assetProperties ?? [];
-		const unsubscribe = propertiesState.properties.subscribe((updatedProperties) => {
+		const unsubscribe = propertiesState.properties.subscribe(() => {
 			properties = propertiesState.getProperties(property_uris).filter(isDrawerProperty);
 		});
 
@@ -110,12 +106,7 @@
 		</div>
 		<div class="prop">
 			<label for="id">NodeName:</label>
-			<input
-				type="input"
-				id="nodeName"
-				bind:value={inputForm.nodeName}
-				class="input text-white"
-			/>
+			<input type="input" id="nodeName" bind:value={inputForm.nodeName} class="input text-white" />
 		</div>
 		{#if properties.length > 0}
 			<div class="properties">

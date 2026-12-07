@@ -2,3 +2,9 @@
 package-lock.json
 pnpm-lock.yaml
 yarn.lock
+
+# 3D models (binary glTF, generated JSON)
+/static/assets/
+
+# Local Claude Code files (not in the repository)
+/.claude/

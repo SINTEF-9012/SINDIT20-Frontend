@@ -125,7 +125,11 @@
 			}
 			await loadPaths();
 		} catch (err) {
-			toastState.add('Error', `Failed to store secret: ${err instanceof Error ? err.message : err}`, 'error');
+			toastState.add(
+				'Error',
+				`Failed to store secret: ${err instanceof Error ? err.message : err}`,
+				'error'
+			);
 		} finally {
 			writing = false;
 			submitting = false;
@@ -151,7 +155,9 @@
 	<div class="container mx-auto px-6 py-12">
 		<!-- Header -->
 		<div class="text-center mb-12">
-			<h1 class="text-3xl font-bold bg-gradient-to-r from-amber-500 via-orange-500 to-red-500 bg-clip-text text-transparent mb-4">
+			<h1
+				class="text-3xl font-bold bg-gradient-to-r from-amber-500 via-orange-500 to-red-500 bg-clip-text text-transparent mb-4"
+			>
 				Vault
 			</h1>
 			<p class="text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
@@ -161,13 +167,25 @@
 
 		<!-- Search and Actions Bar -->
 		<div class="max-w-3xl mx-auto mb-8">
-			<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6">
+			<div
+				class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6"
+			>
 				<div class="flex flex-col sm:flex-row gap-4 items-center">
 					<!-- Search -->
 					<div class="relative flex-1 w-full">
 						<div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-							<svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21 21-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+							<svg
+								class="w-5 h-5 text-slate-400"
+								fill="none"
+								stroke="currentColor"
+								viewBox="0 0 24 24"
+							>
+								<path
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									stroke-width="2"
+									d="m21 21-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+								/>
 							</svg>
 						</div>
 						<input
@@ -204,11 +222,16 @@
 		<!-- Add Secret Form -->
 		{#if showAddForm}
 			<div class="max-w-3xl mx-auto mb-8">
-				<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-amber-200 dark:border-amber-800 p-6">
+				<div
+					class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-amber-200 dark:border-amber-800 p-6"
+				>
 					<h2 class="text-lg font-semibold text-slate-900 dark:text-slate-100 mb-4">New Secret</h2>
 					<div class="space-y-4">
 						<div>
-							<label for="secret-path" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+							<label
+								for="secret-path"
+								class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+							>
 								Secret Path <span class="text-red-500">*</span>
 							</label>
 							<input
@@ -221,7 +244,10 @@
 							/>
 						</div>
 						<div>
-							<label for="secret-value" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+							<label
+								for="secret-value"
+								class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+							>
 								Secret Value <span class="text-red-500">*</span>
 							</label>
 							<div class="relative">
@@ -285,7 +311,11 @@
 		<div class="max-w-3xl mx-auto">
 			{#if loadFailed}
 				<div class="mb-6">
-					<LoadError message="The vault secrets could not be loaded." retry={loadPaths} retrying={loading} />
+					<LoadError
+						message="The vault secrets could not be loaded."
+						retry={loadPaths}
+						retrying={loading}
+					/>
 				</div>
 			{/if}
 			{#if loading && secretPaths.length === 0 && !loadFailed}
@@ -295,8 +325,12 @@
 				</div>
 			{:else if filteredPaths.length === 0 && !loadFailed}
 				<div class="text-center py-16">
-					<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto">
-						<div class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4">
+					<div
+						class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto"
+					>
+						<div
+							class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4"
+						>
 							<KeyIcon size="32" class="text-slate-400" />
 						</div>
 						<h3 class="text-xl font-semibold text-slate-700 dark:text-slate-300 mb-2">
@@ -316,16 +350,24 @@
 					</div>
 				</div>
 			{:else if filteredPaths.length > 0}
-				<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
-					<div class="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+				<div
+					class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 overflow-hidden"
+				>
+					<div
+						class="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between"
+					>
 						<span class="text-sm font-medium text-slate-500 dark:text-slate-400">
 							{filteredPaths.length} secret{filteredPaths.length !== 1 ? 's' : ''}
 						</span>
 					</div>
 					<ul class="divide-y divide-slate-100 dark:divide-slate-700">
 						{#each filteredPaths as path}
-							<li class="flex items-center gap-4 px-6 py-4 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors duration-150">
-								<div class="w-8 h-8 bg-amber-100 dark:bg-amber-900/30 rounded-lg flex items-center justify-center flex-shrink-0">
+							<li
+								class="flex items-center gap-4 px-6 py-4 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors duration-150"
+							>
+								<div
+									class="w-8 h-8 bg-amber-100 dark:bg-amber-900/30 rounded-lg flex items-center justify-center flex-shrink-0"
+								>
 									<KeyIcon size="16" class="text-amber-600 dark:text-amber-400" />
 								</div>
 								<span class="font-mono text-sm text-slate-800 dark:text-slate-200 break-all">

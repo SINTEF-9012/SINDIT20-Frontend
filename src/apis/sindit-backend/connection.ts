@@ -1,11 +1,6 @@
-import { env } from '$env/dynamic/public';
 import { authenticatedFetch } from '$lib/api-client';
 
-// Workspaces - SINDIT API endpoints
-const SINDIT_API_BASE_URL = env.PUBLIC_SINDIT_BACKEND_API;
-
 const API_BASE_URL = '/api/proxy';
-const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=connection`;
 
 export async function getBackendVersion(): Promise<string | null> {
 	try {
@@ -49,7 +44,10 @@ export async function refreshConnections(): Promise<boolean> {
 	return true;
 }
 
-export async function refreshConnectionByUri(connectionUri: string, replace: boolean = false): Promise<boolean> {
+export async function refreshConnectionByUri(
+	connectionUri: string,
+	replace: boolean = false
+): Promise<boolean> {
 	const url = `/api/proxy?endpoint=connection/refresh?connection_uri=${encodeURIComponent(connectionUri)}&replace=${replace}`;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',

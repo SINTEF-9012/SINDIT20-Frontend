@@ -46,42 +46,39 @@
 		<span class="icon-text text-primary-800 dark:text-primary-100">About</span>
 	</button>
 	{#if $isAuthenticated}
-	<button class="btn app-rail-anchor variant-glass-primary" on:click={() => onclick('/3d')}>
-		<BoxIcon size="24" />
-		<span class="icon-text text-primary-800 dark:text-primary-100">3D Model</span>
-	</button>
-	<button class="btn app-rail-anchor variant-glass-primary" on:click={() => onclick('/canvas')}>
-		<CodesandboxIcon size="24" />
-		<span class="icon-text text-primary-800 dark:text-primary-100">Canvas</span>
-	</button>
-	<button
-		class="btn app-rail-anchor variant-glass-primary"
-		on:click={() => onclick('/workspaces')}
-	>
-		<CodeIcon size="24" />
-		<span class="icon-text text-primary-800 dark:text-primary-100">Workspaces</span>
-	</button>
-	<button
-		class="btn app-rail-anchor variant-glass-primary"
-		on:click={() => onclick('/connections')}
-	>
-		<LinkIcon size="24" />
-		<span class="icon-text text-primary-800 dark:text-primary-100">Connections</span>
-	</button>
-	<button
-		class="btn app-rail-anchor variant-glass-primary"
-		on:click={() => onclick('/dataspaces')}
-	>
-		<GlobeIcon size="24" />
-		<span class="icon-text text-primary-800 dark:text-primary-100">Dataspaces</span>
-	</button>
-	<button
-		class="btn app-rail-anchor variant-glass-primary"
-		on:click={() => onclick('/vault')}
-	>
-		<KeyIcon size="24" />
-		<span class="icon-text text-primary-800 dark:text-primary-100">Vault</span>
-	</button>
+		<button class="btn app-rail-anchor variant-glass-primary" on:click={() => onclick('/3d')}>
+			<BoxIcon size="24" />
+			<span class="icon-text text-primary-800 dark:text-primary-100">3D Model</span>
+		</button>
+		<button class="btn app-rail-anchor variant-glass-primary" on:click={() => onclick('/canvas')}>
+			<CodesandboxIcon size="24" />
+			<span class="icon-text text-primary-800 dark:text-primary-100">Canvas</span>
+		</button>
+		<button
+			class="btn app-rail-anchor variant-glass-primary"
+			on:click={() => onclick('/workspaces')}
+		>
+			<CodeIcon size="24" />
+			<span class="icon-text text-primary-800 dark:text-primary-100">Workspaces</span>
+		</button>
+		<button
+			class="btn app-rail-anchor variant-glass-primary"
+			on:click={() => onclick('/connections')}
+		>
+			<LinkIcon size="24" />
+			<span class="icon-text text-primary-800 dark:text-primary-100">Connections</span>
+		</button>
+		<button
+			class="btn app-rail-anchor variant-glass-primary"
+			on:click={() => onclick('/dataspaces')}
+		>
+			<GlobeIcon size="24" />
+			<span class="icon-text text-primary-800 dark:text-primary-100">Dataspaces</span>
+		</button>
+		<button class="btn app-rail-anchor variant-glass-primary" on:click={() => onclick('/vault')}>
+			<KeyIcon size="24" />
+			<span class="icon-text text-primary-800 dark:text-primary-100">Vault</span>
+		</button>
 	{/if}
 </div>
 

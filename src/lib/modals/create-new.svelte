@@ -3,6 +3,8 @@
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { get } from 'svelte/store';
 
+	// Skeleton's modal sets `parent`; this modal doesn't use it
+	// svelte-ignore unused-export-let
 	export let parent: SvelteComponent;
 
 	const modalStore = getModalStore();
@@ -63,9 +65,13 @@
 
 		<div class="space-y-4">
 			<div>
-				<label for="ws-name" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ws-name"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Workspace Name <span class="text-red-500">*</span>
 				</label>
+				<!-- svelte-ignore a11y-autofocus -->
 				<input
 					id="ws-name"
 					name="ws-name"
@@ -78,7 +84,9 @@
 					aria-describedby={nameError ? 'ws-name-error' : undefined}
 				/>
 				{#if nameError}
-					<p id="ws-name-error" class="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">{nameError}</p>
+					<p id="ws-name-error" class="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
+						{nameError}
+					</p>
 				{/if}
 			</div>
 		</div>

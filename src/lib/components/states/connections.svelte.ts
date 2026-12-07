@@ -91,7 +91,7 @@ export class Connections {
 
 		// Process each backend node and add to connections state
 		// This ensures proper transformation of backend data to Connection interface
-		backendNodes.forEach((node: any) => {
+		(backendNodes as BackendConnectionNode[]).forEach((node) => {
 			if (node.uri) {
 				const nodeId = node.uri;
 				const { description, host, port, type, isConnected } = readConnectionFields(node);
@@ -201,7 +201,7 @@ export class Connections {
 			throwIfStale(scope, 'connection create');
 			this.addConnection(newNode);
 			return newNode;
-		} catch (error: any) {
+		} catch (error) {
 			// Signed out (also by this request's 401) or switched meanwhile: the caller shows
 			// and sends nothing more (FE-05)
 			if (isStaleResponse(error) || !isCurrentScope(scope)) {
@@ -214,6 +214,15 @@ export class Connections {
 		}
 	}
 }
+
+// A connection node as the backend sends it; it leaves out fields that have no value
+type BackendConnectionNode = Record<string, unknown> & {
+	uri: string;
+	username?: string;
+	passwordPath?: string;
+	tokenPath?: string;
+	configuration?: Record<string, unknown>;
+};
 
 // Unique key to store the state in the Svelte context
 const KEY = Symbol('Connections');

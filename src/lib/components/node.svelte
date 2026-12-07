@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { VisualizableNode, Property } from '$lib/types';
-	import { getNodesState } from './states/nodes-state.svelte';
 	import { getPropertiesState } from './states/properties.svelte';
 	import { selectedNodes, selectedNodeId, nodeSize } from '$lib/stores';
 	import { InfoIcon, SettingsIcon, PlusCircleIcon } from 'svelte-feather-icons';
@@ -13,7 +12,6 @@
 	export let node: VisualizableNode;
 	export let zoomLevel = 1;
 
-	const nodesState = getNodesState();
 	const propertiesState = getPropertiesState();
 	const drawerStore = getDrawerStore();
 	const modalStore = getModalStore();
@@ -24,24 +22,25 @@
 	let nodeSelected = false;
 	let selectedNodesIds: string[] = [];
 	let showProperties = false;
-	let showShortProperties = true;
 
 	let properties: Property[] = [];
 	$: properties = properties;
 
 	const fontSize = nodeSize * 0.15;
 	const fontSizeTitle = fontSize * 1.1 + 'px';
-	const fontSizeDescription = fontSize * 0.8 + 'px';
 
 	function getNodeDisplayName(node: VisualizableNode): string {
 		let displayName: string;
 
 		console.log(`[getNodeDisplayName] Type: ${node.nodeType}, ID: ${node.id}`);
 		console.log(`[getNodeDisplayName] Full node:`, node);
-		console.log(`[getNodeDisplayName] node.propertyName =`, (node as any).propertyName);
+		console.log(
+			`[getNodeDisplayName] node.propertyName =`,
+			(node as { propertyName?: unknown }).propertyName
+		);
 		console.log(
 			`[getNodeDisplayName] typeof propertyName =`,
-			typeof (node as any).propertyName
+			typeof (node as { propertyName?: unknown }).propertyName
 		);
 		console.log(`[getNodeDisplayName] All keys in node:`, Object.keys(node));
 
@@ -75,7 +74,7 @@
 				console.log(`  -> PropertyCollection propertyName: ${displayName}`);
 				break;
 			default:
-				displayName = (node as any).id || 'Unknown Node';
+				displayName = (node as { id?: string }).id || 'Unknown Node';
 				console.log(`  -> Default: ${displayName}`);
 		}
 
@@ -155,7 +154,6 @@
 	}
 
 	function dblclick() {
-		const thisNode = nodesState.getAbstractAssetNode(node.id);
 		selectedNodes.update((value) => {
 			if (value.includes(node.id)) {
 				return value.filter((id) => id !== node.id);
@@ -175,10 +173,6 @@
 		showProperties = !showProperties;
 	}
 
-	function shortPropertyName(name: string) {
-		return name[0] + '.';
-	}
-
 	function handleAddPropertyToNode() {
 		createNewNodeProperty.meta.nodeId = node.id;
 		modalStore.trigger(createNewNodeProperty);
@@ -186,7 +180,10 @@
 
 	onMount(() => {
 		console.log(`[NODE MOUNTED] Type: ${node.nodeType}, ID: ${node.id}`);
-		console.log(`[NODE MOUNTED] Has propertyName:`, (node as any).propertyName);
+		console.log(
+			`[NODE MOUNTED] Has propertyName:`,
+			(node as { propertyName?: unknown }).propertyName
+		);
 		console.log(`[NODE MOUNTED] Display name will be:`, getNodeDisplayName(node));
 		console.log(
 			`[NODE MOUNTED] nodeSize=${nodeSize}, threshold=${threshold}, will show text=${nodeSize >= threshold}`
@@ -195,7 +192,7 @@
 		if (node.nodeType === 'AbstractAsset') {
 			const property_uris = node.assetProperties;
 			if (property_uris) {
-				const unsubscribe = propertiesState.properties.subscribe((updatedProperties) => {
+				const unsubscribe = propertiesState.properties.subscribe(() => {
 					properties = propertiesState.getProperties(property_uris);
 				});
 
@@ -236,10 +233,7 @@
 
 	{#if node.nodeType === 'AbstractAsset'}
 		<div>
-			<button
-				class="node-properties-settings variant-soft-primary"
-				on:click={toggleProperties}
-			>
+			<button class="node-properties-settings variant-soft-primary" on:click={toggleProperties}>
 				<SettingsIcon />
 			</button>
 		</div>
@@ -249,10 +243,7 @@
 					<NodeProperties {property} propertyValue={property.propertyValue} />
 				{/each}
 				<div>
-					<button
-						class="add-node-property variant-soft-primary"
-						on:click={handleAddPropertyToNode}
-					>
+					<button class="add-node-property variant-soft-primary" on:click={handleAddPropertyToNode}>
 						<PlusCircleIcon /> <span>New property</span>
 					</button>
 				</div>
