@@ -1848,10 +1848,13 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			event: d3.D3DragEvent<SVGGElement, D3Node, any>,
 			d: D3Node
 		) {
-			if (event.dx !== 0 || event.dy !== 0) movedGestures.add(event.identifier);
+			const moved = event.dx !== 0 || event.dy !== 0;
+			if (moved) movedGestures.add(event.identifier);
 			// Update node position directly
 			d.x = event.x;
 			d.y = event.y;
+			// A pinned node moves its pin with it (a refresh may store it before the drag ends)
+			if (moved && d.isPinned) d.pin = { fx: event.x, fy: event.y };
 
 		// If node has fixed position (non-force layouts), update fixed coordinates too
 		if (d.fx !== null && d.fx !== undefined) {

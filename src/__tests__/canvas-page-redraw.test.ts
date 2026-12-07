@@ -786,6 +786,34 @@ describe('canvas page switching back to the force layout', () => {
 		expect(nodeDatum('a')).toMatchObject(pinned);
 	});
 
+	it('keeps where a pinned node is being dragged when force is drawn before the drag ends', async () => {
+		await addNodes('a', 'b', 'c');
+		await sleep(300);
+		drag('a', 15, 25, true); // pinned under force
+		chooseLayout('grid');
+		await waitFor(() => expect(nodeDatum('c').fx).not.toBeNull());
+		const finishNodes = holdNodes();
+		kgRefreshTrigger.update((n) => n + 1);
+		await sleep(150);
+		chooseLayout('force'); // waits for the refresh
+		const cell = { x: nodeDatum('a').x!, y: nodeDatum('a').y! };
+		const dragged = drawnNode('a');
+		touch('touchstart', 'a', 1, 0, 0);
+		touch('touchmove', 'a', 1, 30, 20);
+		const moved = { fx: cell.x + 30, fy: cell.y + 20 };
+
+		finishNodes([asset('a'), asset('b'), asset('c')]); // force is drawn mid-drag
+		await waitFor(() => expect(drawnNode('a')).not.toBe(dragged));
+
+		expect(storedNode('a')).toMatchObject(moved);
+		expect(nodeDatum('a')).toMatchObject(moved);
+		dragged.dispatchEvent(
+			Object.assign(new Event('touchend', { bubbles: true }), {
+				changedTouches: [{ identifier: 1, clientX: 30, clientY: 20 }]
+			})
+		);
+	});
+
 	it('keeps a pinned node where it is pinned', async () => {
 		await addNodes('a', 'b');
 		await sleep(300);
