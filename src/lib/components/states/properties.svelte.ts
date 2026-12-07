@@ -22,18 +22,14 @@ import {
 } from '$apis/sindit-backend/kg';
 
 /**
- * A property node as the loader hands it on, its fields typed as the adders below take them
- * (the backend leaves out fields that have no value, so any of them may be missing).
+ * A property node as the loader hands it on. The backend leaves out every field that has no
+ * value (all of them are optional in its property models), so only the URI is always there.
  */
 type LoadedPropertyNode = LoadedDatabaseProperty & {
-	description: string;
-	propertyDescription: string;
-	propertyDataType: NodeUri;
-	propertyUnit: NodeUri;
-	streamingTopic: string;
-	streamingPath: string;
-	bucket: string;
-	key: string;
+	streamingTopic?: string;
+	streamingPath?: string;
+	bucket?: string;
+	key?: string;
 	collectionProperties?: PropertyCollection['collectionProperties'];
 };
 
@@ -60,14 +56,19 @@ type LoadedDatabaseProperty = {
 	propertyUnit?: NodeUri;
 	propertySemanticID?: NodeUri | string;
 	propertyConnection?: NodeUri;
-	propertyValue?: string;
-	propertyValueTimestamp?: string;
+	propertyValue?: Property['propertyValue'];
+	propertyValueTimestamp?: Property['propertyValueTimestamp'];
 	query?: string;
 	propertyIdentifiers?: DatabaseProperty['propertyIdentifiers'];
 	timeseriesIdentifiers?: TimeseriesProperty['timeseriesIdentifiers'];
 	timeseriesRetrievalMethod?: string;
 	timeseriesTags?: TimeseriesProperty['timeseriesTags'];
 };
+
+/** The description of a loaded property: the backend's field, or the frontend's, or none. */
+function loadedDescription(node: LoadedDatabaseProperty): string {
+	return node.propertyDescription ?? node.description ?? '';
+}
 
 /** The connection reference of a property, left out when the property has none. */
 function connectionRef(connectionURI?: string): { propertyConnection?: NodeUri } {
@@ -95,8 +96,8 @@ export class Properties {
 		propertyDataTypeURI?: string,
 		propertyUnitURI?: string,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	): Property {
 		if (!id) {
 			id = crypto.randomUUID();
@@ -120,11 +121,11 @@ export class Properties {
 	private abstractAssetPropertyObject(
 		propertyName: string,
 		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	): AbstractAssetProperty {
 		const property = this.propertyObject(
 			propertyName,
@@ -150,8 +151,8 @@ export class Properties {
 		propertyUnitURI: string | undefined,
 		connectionURI: string | undefined,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string,
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
 		propertyIdentifiers?: DatabaseProperty['propertyIdentifiers']
 	): DatabaseProperty {
 		const property = this.propertyObject(
@@ -177,12 +178,12 @@ export class Properties {
 		streamingPath: string,
 		propertyName: string,
 		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
 		connectionURI: string | undefined,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	): StreamingProperty {
 		const property = this.propertyObject(
 			propertyName,
@@ -209,8 +210,8 @@ export class Properties {
 		propertyName: string,
 		description: string,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	): S3ObjectProperty {
 		const property = this.propertyObject(
 			propertyName,
@@ -300,7 +301,7 @@ export class Properties {
 			this.addAbstractAssetProperty(
 				node.uri,
 				propertyName,
-				node.description,
+				loadedDescription(node),
 				node.propertyDataType?.uri,
 				node.propertyUnit?.uri,
 				node.propertyValue,
@@ -313,7 +314,7 @@ export class Properties {
 				node.streamingTopic,
 				node.streamingPath,
 				propertyName,
-				node.propertyDescription,
+				loadedDescription(node),
 				node.propertyDataType?.uri,
 				node.propertyUnit?.uri,
 				node.propertyConnection?.uri,
@@ -329,7 +330,7 @@ export class Properties {
 				node.bucket,
 				node.key,
 				propertyName,
-				node.description,
+				loadedDescription(node),
 				node.propertyConnection?.uri,
 				node.propertyValue,
 				node.propertyValueTimestamp,
@@ -379,16 +380,16 @@ export class Properties {
 	addAbstractAssetProperty(
 		id: string,
 		propertyName: string,
-		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string,
+		description: string | undefined,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
 		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.abstractAssetPropertyObject(
 			propertyName,
-			description,
+			description ?? '',
 			propertyDataTypeURI,
 			propertyUnitURI,
 			id,
@@ -408,7 +409,7 @@ export class Properties {
 		const property = this.databasePropertyObject(
 			node.query,
 			propertyName,
-			node.propertyDescription ?? node.description ?? '',
+			loadedDescription(node),
 			node.propertyDataType?.uri,
 			node.propertyUnit?.uri,
 			node.propertyConnection?.uri,
@@ -434,22 +435,22 @@ export class Properties {
 
 	async addStreamingProperty(
 		id: string,
-		streamingTopic: string,
-		streamingPath: string,
+		streamingTopic: string | undefined,
+		streamingPath: string | undefined,
 		propertyName: string,
-		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
+		description: string | undefined,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
 		connectionURI: string | undefined,
-		propertyValue?: string,
-		propertyValueTimestamp?: string,
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
 		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.streamingPropertyObject(
-			streamingTopic,
-			streamingPath,
+			streamingTopic ?? '',
+			streamingPath ?? '',
 			propertyName,
-			description,
+			description ?? '',
 			propertyDataTypeURI,
 			propertyUnitURI,
 			connectionURI,
@@ -464,21 +465,21 @@ export class Properties {
 
 	async addS3Property(
 		id: string,
-		bucket: string,
-		key: string,
+		bucket: string | undefined,
+		key: string | undefined,
 		propertyName: string,
-		description: string,
+		description: string | undefined,
 		connectionURI: string | undefined,
-		propertyValue?: string,
-		propertyValueTimestamp?: string,
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
 		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.s3PropertyObject(
-			bucket,
-			key,
+			bucket ?? '',
+			key ?? '',
 			connectionURI,
 			propertyName,
-			description,
+			description ?? '',
 			id,
 			propertyValue,
 			propertyValueTimestamp
@@ -493,8 +494,8 @@ export class Properties {
 		description: string,
 		propertyDataTypeURI: string,
 		propertyUnitURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	) {
 		const newProperty = this.abstractAssetPropertyObject(
 			propertyName,
@@ -529,8 +530,8 @@ export class Properties {
 		propertyDataTypeURI: string,
 		propertyUnitURI: string,
 		connectionURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	) {
 		const newProperty = this.streamingPropertyObject(
 			streamingTopic,
@@ -569,8 +570,8 @@ export class Properties {
 		propertyName: string,
 		description: string,
 		connectionURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	) {
 		const newProperty = this.s3PropertyObject(
 			bucket,

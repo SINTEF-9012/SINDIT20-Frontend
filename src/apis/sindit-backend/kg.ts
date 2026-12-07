@@ -542,9 +542,14 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		label: newProperty.propertyName,
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description,
+		// An entry is a reference, a property, or a plain id or URI string
 		collectionProperties: newProperty.collectionProperties
-			? (newProperty.collectionProperties as (Property | NodeUri)[]).map((p) =>
-					'uri' in p ? p : { uri: getBackendUri(p.id ?? p) }
+			? (newProperty.collectionProperties as (Property | NodeUri | string)[]).map((p) =>
+					typeof p === 'string'
+						? { uri: getBackendUri(p) }
+						: 'uri' in p
+							? p
+							: { uri: getBackendUri(p.id) }
 				)
 			: []
 	};

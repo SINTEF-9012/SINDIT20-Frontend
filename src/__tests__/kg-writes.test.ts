@@ -12,9 +12,10 @@ import {
 	addPropertyToAssetNode,
 	createAbstractNode,
 	createAbstractPropertyNode,
+	createPropertyCollectionNode,
 	updateNode
 } from '$apis/sindit-backend/kg';
-import type { AbstractAssetProperty } from '$lib/types';
+import type { AbstractAssetProperty, PropertyCollection } from '$lib/types';
 
 const BASE = process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI ?? 'http://';
 const uri = (id: string) => `${BASE}${id}`;
@@ -49,7 +50,10 @@ function backend(url: string, init: RequestInit = {}): Response {
 		const node = graph.get(query.get('node_uri') ?? '');
 		return node ? json(structuredClone(node)) : json({ detail: 'not found' }, 404);
 	}
-	if (method === 'POST' && (path === 'kg/asset' || path === 'kg/asset_property')) {
+	if (
+		method === 'POST' &&
+		(path === 'kg/asset' || path === 'kg/asset_property' || path === 'kg/property_collection')
+	) {
 		graph.set(body.uri, structuredClone(body));
 		return json({ result: true });
 	}
@@ -184,5 +188,32 @@ describe('create helpers keep the asset type and the connection (FE-21)', () => 
 		});
 
 		expect(requests[0].body).not.toHaveProperty('propertyConnection');
+	});
+});
+
+describe('a property collection lists its members as references (F6.4)', () => {
+	it('sends a plain string entry as a reference instead of throwing', async () => {
+		const collection = {
+			id: 'ws/readings',
+			nodeType: 'PropertyCollection',
+			propertyName: 'Readings',
+			description: '',
+			collectionProperties: [
+				'ws/speed',
+				'https://other.example/flow',
+				{ uri: uri('ws/level') },
+				{ id: 'ws/temp', nodeType: 'AbstractAssetProperty', propertyName: 'T', description: '' }
+			]
+		} as unknown as PropertyCollection;
+
+		await createPropertyCollectionNode(collection);
+
+		expect(requests[0].path).toBe('kg/property_collection');
+		expect(requests[0].body?.collectionProperties).toEqual([
+			{ uri: uri('ws/speed') },
+			{ uri: 'https://other.example/flow' },
+			{ uri: uri('ws/level') },
+			{ uri: uri('ws/temp') }
+		]);
 	});
 });

@@ -124,4 +124,55 @@ describe('Properties State', () => {
 		});
 		expect(propertiesState.getAllProperties()[3]).not.toHaveProperty('propertySemanticID');
 	});
+
+	// F6.4: the backend leaves out every property field without a value; only the URI is sure.
+	it('loads properties of every type that have nothing but a URI', () => {
+		const types: PropertyNodeType[] = [
+			'AbstractAssetProperty',
+			'StreamingProperty',
+			'DatabaseProperty',
+			'TimeseriesProperty',
+			'S3ObjectProperty',
+			'PropertyCollection'
+		];
+		types.forEach((type) =>
+			expect(() =>
+				propertiesState.addPropertyNode(type, { uri: `http://ws/${type}` })
+			).not.toThrow()
+		);
+
+		const byType = Object.fromEntries(
+			propertiesState.getAllProperties().map((p) => [p.nodeType, p])
+		);
+		expect(Object.keys(byType)).toEqual(types);
+		for (const property of Object.values(byType)) {
+			expect(property.propertyName).toContain(property.nodeType);
+			expect(property.description).toBe('');
+		}
+		expect(byType.AbstractAssetProperty).toMatchObject({
+			propertyValue: '',
+			propertyDataType: { uri: '' },
+			propertyUnit: { uri: '' }
+		});
+		expect(byType.StreamingProperty).toMatchObject({ streamingTopic: '', streamingPath: '' });
+		expect(byType.S3ObjectProperty).toMatchObject({ bucket: '', key: '' });
+		expect(byType.PropertyCollection).toMatchObject({ collectionProperties: [] });
+		expect(byType.StreamingProperty).not.toHaveProperty('propertyConnection');
+	});
+
+	it('takes the description of a loaded property from the field the backend sends', () => {
+		propertiesState.addPropertyNode('AbstractAssetProperty', {
+			uri: 'http://ws/speed',
+			propertyDescription: 'Shaft speed'
+		});
+		propertiesState.addPropertyNode('S3ObjectProperty', {
+			uri: 'http://ws/report',
+			propertyDescription: 'Monthly report'
+		});
+
+		expect(propertiesState.getAllProperties().map((p) => p.description)).toEqual([
+			'Shaft speed',
+			'Monthly report'
+		]);
+	});
 });
