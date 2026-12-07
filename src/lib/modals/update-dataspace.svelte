@@ -8,7 +8,6 @@
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 	import type { DataspaceManagement } from '$lib/types';
-	import { createDataspaceManagement } from '$apis/sindit-backend/dataspace';
 	import { DATASPACE_AUTH_TYPES, isSupportedDataspaceAuthType } from '$lib/dataspace-auth';
 
 	export let parent: SvelteComponent;
@@ -62,16 +61,25 @@
 		}
 	});
 
+	// The callback key path is required as in create: without it the connector is rebuilt
+	// with no key and partners can't fetch the published data (FE-34)
 	$: isFormValid =
 		form.label.trim().length > 0 &&
 		form.endpoint.trim().length > 0 &&
-		form.sinditApiBaseUrl.trim().length > 0;
+		form.sinditApiBaseUrl.trim().length > 0 &&
+		form.sinditCallbackKeyPath.trim().length > 0;
+	// A saved key path the vault doesn't list stays selectable, so it isn't changed unseen
+	$: savedCallbackKeyPath = (dataspace?.sinditCallbackKeyPath ?? '').trim();
+	$: callbackKeyPaths =
+		savedCallbackKeyPath && !vaultPaths.includes(savedCallbackKeyPath)
+			? [savedCallbackKeyPath, ...vaultPaths]
+			: vaultPaths;
 
 	async function handleUpdate() {
 		const scope = currentScope();
 		if (!isFormValid || !dataspace) return;
 		try {
-			await createDataspaceManagement({
+			await dataspaceState.create({
 				uri: dataspace.id,
 				label: form.label.trim(),
 				endpoint: form.endpoint.trim(),
@@ -86,10 +94,6 @@
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Updated', `"${form.label}" has been updated.`, 'info');
 			modalStore.close();
-			// Refresh from backend so isActive reflects the connector restart
-			try {
-				await dataspaceState.updateDataspacesFromBackend();
-			} catch (_) { /* non-critical */ }
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
@@ -246,7 +250,7 @@
 			<!-- Callback Key Path -->
 			<div>
 				<label for="upd-ds-callback-key" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-					Callback Key Path
+					Callback Key Path <span class="text-red-500">*</span>
 				</label>
 				{#if vaultPaths.length > 0}
 					<select
@@ -255,8 +259,8 @@
 						bind:value={form.sinditCallbackKeyPath}
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
 					>
-						<option value="">— none —</option>
-						{#each vaultPaths as path}
+						<option value="" disabled>— select a vault path —</option>
+						{#each callbackKeyPaths as path}
 							<option value={path}>{path}</option>
 						{/each}
 					</select>

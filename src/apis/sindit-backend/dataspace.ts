@@ -22,7 +22,15 @@ export async function getAllDataspaces(): Promise<DataspaceManagement[]> {
 	);
 }
 
-export async function createDataspaceManagement(node: Partial<DataspaceManagement> & { uri?: string }): Promise<DataspaceManagement> {
+/**
+ * The backend's create (or update) answer: whether it saved the node, not the node (FE-52);
+ * the list holds it as stored, with the values the server sets (e.g. `isActive`).
+ */
+export type DataspaceSaveResult = { result: boolean };
+
+export async function createDataspaceManagement(
+	node: Partial<DataspaceManagement> & { uri?: string }
+): Promise<DataspaceSaveResult> {
 	const url = `${API_BASE_ENDPOINT}/management`;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -61,7 +69,13 @@ export async function testDataspaceConnection(nodeUri: string): Promise<Dataspac
 	return response.json();
 }
 
-export async function syncDataspace(nodeUri: string): Promise<void> {
+/**
+ * What a push did (the backend's `/dataspace/sync`): of the `local` nodes listed, `published`
+ * were offered again; `removed` offers the connector held but the dataspace no longer lists.
+ */
+export type DataspacePushResult = { local: number; remote: number; published: number; removed: number };
+
+export async function syncDataspace(nodeUri: string): Promise<DataspacePushResult> {
 	const url = `${API_BASE_ENDPOINT}/sync?uri=${encodeURIComponent(nodeUri)}`;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -70,6 +84,7 @@ export async function syncDataspace(nodeUri: string): Promise<void> {
 	if (!response.ok) {
 		throw new Error(`Error performing POST request ${url}: ${response.statusText}`);
 	}
+	return response.json();
 }
 
 export async function getDataspaceCatalog(nodeUri: string): Promise<any[]> {

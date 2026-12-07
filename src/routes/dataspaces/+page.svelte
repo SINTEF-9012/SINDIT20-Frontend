@@ -21,7 +21,7 @@
 	let searchQuery = '';
 	let filteredDataspaces: DataspaceManagement[] = [];
 	let testingIds = new Set<string>();
-	let syncingIds = new Set<string>();
+	let pushingIds = new Set<string>();
 	let unpublishingIds = new Set<string>(); // key: `${dataspaceId}::${assetUri}`
 
 	$: {
@@ -126,23 +126,30 @@
 		}
 	}
 
-	async function onSync(dataspace: DataspaceManagement) {
+	// Push, not a pull (FE-51): the backend offers the dataspace's published nodes on its
+	// connector again and removes the connector's offers the dataspace no longer lists
+	async function onPush(dataspace: DataspaceManagement) {
 		const scope = currentScope();
-		syncingIds = new Set(syncingIds).add(dataspace.id);
-		syncingIds = syncingIds;
+		pushingIds = new Set(pushingIds).add(dataspace.id);
 		try {
-			await dataspaceState.sync(dataspace.id);
+			const result = await dataspaceState.push(dataspace.id);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
-			toastState.add('Sync Triggered', `Sync started for "${dataspace.endpoint}".`, 'info');
+			toastState.add(
+				'Pushed',
+				result
+					? `"${dataspace.endpoint}": ${result.published} of ${result.local} published node(s) offered again, ${result.removed} offer(s) no longer listed removed.`
+					: `Published nodes pushed to "${dataspace.endpoint}".`,
+				result && result.published < result.local ? 'error' : 'info'
+			);
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add('Sync Failed', `Failed to sync: ${err instanceof Error ? err.message : err}`, 'error');
+			toastState.add('Push Failed', `Failed to push: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
-			const next = new Set(syncingIds);
+			const next = new Set(pushingIds);
 			next.delete(dataspace.id);
-			syncingIds = next;
+			pushingIds = next;
 		}
 	}
 
@@ -203,7 +210,7 @@
 				// The connector didn't confirm it: partners may still be offered the asset (FE-16)
 				toastState.add(
 					'Unpublish Not Confirmed',
-					`The connector at "${dataspace.endpoint}" did not confirm removing the asset; partners may still see it. Unpublish it again, or use Sync once the connector is reachable.`,
+					`The connector at "${dataspace.endpoint}" did not confirm removing the asset; partners may still see it. Unpublish it again, or use Push once the connector is reachable.`,
 					'error'
 				);
 			}
@@ -227,7 +234,7 @@
 				Dataspaces
 			</h1>
 			<p class="text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
-				Manage dataspace integrations — connect, sync, and monitor remote SINDIT instances.
+				Manage dataspace integrations — connect, publish to, and monitor remote SINDIT instances.
 			</p>
 		</div>
 
@@ -433,16 +440,16 @@
 
 								<button
 									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-900/50 font-medium rounded-lg transition-all duration-200 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
-									disabled={syncingIds.has(dataspace.id)}
-									on:click={() => onSync(dataspace)}
-								title="Pull/sync data assets from this dataspace"
+									disabled={pushingIds.has(dataspace.id)}
+									on:click={() => onPush(dataspace)}
+									title="Push to the connector: offer this dataspace's published nodes again and remove offers it no longer lists"
 								>
-									{#if syncingIds.has(dataspace.id)}
+									{#if pushingIds.has(dataspace.id)}
 										<RefreshCwIcon size="14" class="animate-spin" />
 									{:else}
 										<RefreshCwIcon size="14" />
 									{/if}
-									Sync
+									Push
 								</button>
 
 								<button

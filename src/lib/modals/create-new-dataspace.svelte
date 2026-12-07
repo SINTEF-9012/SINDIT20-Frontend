@@ -108,9 +108,6 @@
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Created', `Dataspace "${form.endpoint}" has been created.`, 'info');
 			modalStore.close();
-			try {
-				await dataspaceState.updateDataspacesFromBackend();
-			} catch (_) { /* non-critical */ }
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
