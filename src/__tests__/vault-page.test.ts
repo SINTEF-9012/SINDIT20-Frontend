@@ -256,4 +256,41 @@ describe('vault page', () => {
 
 		expect(api.storeSecret).not.toHaveBeenCalled();
 	});
+
+	it('asks when the list answer holds entries that are not paths (FE-33)', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		api.listSecretPaths.mockResolvedValue({ secret_paths: [null] });
+
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		expect(modals()[0].body).toContain('Could not check');
+		expect(api.storeSecret).not.toHaveBeenCalled();
+	});
+
+	it('offers no second save until a write cancelled meanwhile has settled', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		api.listSecretPaths.mockResolvedValue({ secret_paths: ['mqtt/broker'] });
+		const write = deferred<{ result: boolean }>();
+		api.storeSecret.mockReturnValueOnce(write.promise);
+
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledTimes(1));
+		await fireEvent.click(button('Cancel'));
+		await fillForm('opcua/server', 'other made-up');
+		expect(button('Save Secret').disabled).toBe(true);
+		await fireEvent.click(button('Save Secret'));
+
+		write.resolve({ result: true });
+		await waitFor(() => expect(button('Save Secret').disabled).toBe(false));
+		expect(api.storeSecret).toHaveBeenCalledTimes(1);
+		// The reopened form keeps what was typed in it
+		expect((container.querySelector('#secret-path') as HTMLInputElement).value).toBe(
+			'opcua/server'
+		);
+	});
 });

@@ -60,11 +60,13 @@
 	// that answers later neither writes nor asks.
 	let storeRuns = 0;
 	onDestroy(() => storeRuns++);
+	// A write was sent and hasn't settled: no second save until it has (Cancel doesn't end it)
+	let writing = false;
 
 	async function handleStore() {
 		const path = newPath.trim();
 		const value = newValue;
-		if (!path || !value) return;
+		if (!path || !value || writing) return;
 		const run = ++storeRuns;
 		const scope = currentScope();
 		// Still the user's current save, in the session it was started in (not after a sign-out)
@@ -75,7 +77,9 @@
 		try {
 			// A fresh list: the one on the page may be older than a save from another tab
 			const paths = (await listSecretPaths()).secret_paths;
-			exists = Array.isArray(paths) ? paths.includes(path) : undefined;
+			// Only a list of path strings tells that the path is free
+			const valid = Array.isArray(paths) && paths.every((p) => typeof p === 'string');
+			exists = valid ? paths.includes(path) : undefined;
 		} catch (err) {
 			if (isStaleResponse(err) || err instanceof AuthError || !current()) {
 				if (run === storeRuns) submitting = false;
@@ -88,7 +92,7 @@
 			return;
 		}
 		if (exists === false) {
-			await saveSecret(path, value);
+			await saveSecret(path, value, run);
 			return;
 		}
 		submitting = false;
@@ -101,26 +105,31 @@
 					: `Could not check whether a secret is stored at "${path}". If one is, saving replaces its value.`,
 				'Save',
 				() => {
-					if (current()) saveSecret(path, value);
+					if (current() && !writing) saveSecret(path, value, run);
 				}
 			)
 		);
 	}
 
-	async function saveSecret(path: string, value: string) {
+	async function saveSecret(path: string, value: string, run: number) {
+		writing = true;
 		submitting = true;
 		try {
 			await storeSecret(path, value);
 			toastState.add('Secret Stored', `Secret at "${path}" has been saved.`, 'info');
-			// Reset the form, masked again for the next secret (FE-49), and refresh the list
-			newPath = '';
-			newValue = '';
-			showValue = false;
-			showAddForm = false;
+			// Reset the form, masked again for the next secret (FE-49), unless it was cancelled
+			// (and maybe reopened) meanwhile; then refresh the list
+			if (run === storeRuns) {
+				newPath = '';
+				newValue = '';
+				showValue = false;
+				showAddForm = false;
+			}
 			await loadPaths();
 		} catch (err) {
 			toastState.add('Error', `Failed to store secret: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
+			writing = false;
 			submitting = false;
 		}
 	}
@@ -132,7 +141,7 @@
 
 	function cancelAdd() {
 		storeRuns++;
-		submitting = false;
+		if (!writing) submitting = false;
 		newPath = '';
 		newValue = '';
 		showValue = false;
