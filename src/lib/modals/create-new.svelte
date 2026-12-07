@@ -1,11 +1,10 @@
 <script lang="ts">
-	import type { SvelteComponent } from 'svelte';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { get } from 'svelte/store';
+	import { focusOnMount } from '$lib/utils/focus';
 
-	// Skeleton's modal sets `parent`; this modal doesn't use it
-	// svelte-ignore unused-export-let
-	export let parent: SvelteComponent;
+	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
+	export let parent: { buttonTextCancel: string };
 
 	const modalStore = getModalStore();
 
@@ -71,14 +70,13 @@
 				>
 					Workspace Name <span class="text-red-500">*</span>
 				</label>
-				<!-- svelte-ignore a11y-autofocus -->
 				<input
 					id="ws-name"
 					name="ws-name"
 					type="text"
 					bind:value={workspaceName}
 					placeholder="my-workspace"
-					autofocus
+					use:focusOnMount
 					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 					aria-invalid={nameError ? 'true' : undefined}
 					aria-describedby={nameError ? 'ws-name-error' : undefined}
@@ -97,7 +95,7 @@
 				on:click={handleCancel}
 				class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors"
 			>
-				Cancel
+				{parent.buttonTextCancel}
 			</button>
 			<button
 				type="button"

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { isStaleResponse } from '$lib/errors';
@@ -11,9 +10,8 @@
 	import type { DataspaceManagement } from '$lib/types';
 	import { DATASPACE_AUTH_TYPES, isSupportedDataspaceAuthType } from '$lib/dataspace-auth';
 
-	// Skeleton's modal sets `parent`; this modal doesn't use it
-	// svelte-ignore unused-export-let
-	export let parent: SvelteComponent;
+	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
+	export let parent: { buttonTextCancel: string };
 
 	let saving = false;
 
@@ -327,7 +325,7 @@
 				class="flex-1 px-6 py-3 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600 font-medium rounded-xl transition-all duration-200"
 				on:click={handleCancel}
 			>
-				Cancel
+				{parent.buttonTextCancel}
 			</button>
 			<button
 				type="button"

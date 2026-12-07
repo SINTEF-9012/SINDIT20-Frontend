@@ -345,6 +345,7 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 			response
 		});
 		const input = container.querySelector('#ws-name') as HTMLInputElement;
+		expect(document.activeElement).toBe(input); // the name field has focus, as with autofocus (F6.2)
 
 		await fireEvent.input(input, { target: { value: 'plant 2' } });
 

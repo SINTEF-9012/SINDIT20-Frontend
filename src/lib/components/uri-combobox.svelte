@@ -1,3 +1,7 @@
+<script context="module" lang="ts">
+	let instances = 0; // gives each combobox its own listbox id
+</script>
+
 <script lang="ts">
 	import { onDestroy, beforeUpdate } from 'svelte';
 
@@ -35,6 +39,8 @@
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 	let prevValue = value; // track last externally-set value
 	let searchRun = 0; // the latest search; an older one's answer is dropped (FE-46)
+	const listboxId = `uri-combobox-listbox-${++instances}`;
+	$: listShown = open && suggestions.length > 0;
 
 	// Sync query only when value is changed from outside (e.g. prefill / reset),
 	// not when the user is typing (which updates value via handleInput).
@@ -171,7 +177,6 @@
 
 <div class="uri-combobox {className}" bind:this={wrapperEl}>
 	<div class="input-row">
-		<!-- svelte-ignore a11y-role-has-required-aria-props -->
 		<input
 			{id}
 			type="text"
@@ -182,6 +187,10 @@
 			role="combobox"
 			aria-autocomplete="list"
 			aria-expanded={open}
+			aria-controls={listShown ? listboxId : undefined}
+			aria-activedescendant={listShown && activeIndex >= 0
+				? `${listboxId}-option-${activeIndex}`
+				: undefined}
 			autocomplete="off"
 			on:input={handleInput}
 			on:keydown={handleKeyDown}
@@ -213,10 +222,11 @@
 		</button>
 	</div>
 
-	{#if open && suggestions.length > 0}
-		<ul class="suggestions" role="listbox">
+	{#if listShown}
+		<ul class="suggestions" id={listboxId} role="listbox">
 			{#each suggestions as item, i}
 				<li
+					id="{listboxId}-option-{i}"
 					class="suggestion-item"
 					class:active={i === activeIndex}
 					role="option"

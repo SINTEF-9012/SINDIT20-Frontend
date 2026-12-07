@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.postcss';
 	import { Avatar } from '@skeletonlabs/skeleton';
-	import { LightSwitch } from '@skeletonlabs/skeleton';
+	import { LightSwitch, focusTrap } from '@skeletonlabs/skeleton';
 	import { initializeStores, getDrawerStore, getModalStore, Modal } from '@skeletonlabs/skeleton';
 	import Toaster from '$lib/components/toaster.svelte';
 	import { setToastState, getToastState } from '$lib/components/states/toast-state.svelte';
@@ -96,6 +96,7 @@
 	import CreateNewDataspace from '$lib/modals/create-new-dataspace.svelte';
 	import UpdateDataspace from '$lib/modals/update-dataspace.svelte';
 	import CreateNew from '$lib/modals/create-new.svelte';
+	import { returnFocusOnDestroy } from '$lib/utils/focus';
 	import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
 
 	const modalRegistry: Record<string, ModalComponent> = {
@@ -166,6 +167,8 @@
 	});
 
 	let showSignInModal = false;
+	// The button that opened the sign-in dialog; it gets the focus back when the dialog closes
+	let signInOpener: HTMLElement | null = null;
 	let showLogoutModal = false;
 	let signInEmail = '';
 	let signInPassword = '';
@@ -305,7 +308,10 @@
 				<button
 					class="focus:outline-none"
 					aria-label="Sign in"
-					on:click={() => (showSignInModal = true)}
+					on:click={(e) => {
+						signInOpener = e.currentTarget;
+						showSignInModal = true;
+					}}
 				>
 					<Avatar
 						initials="U"
@@ -372,18 +378,20 @@
 
 <!-- Sign-in Modal -->
 {#if showSignInModal && !$isAuthenticated}
+	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its fields -->
 	<div
 		class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in"
-		role="button"
-		tabindex="0"
-		on:click={() => (showSignInModal = false)}
+		role="presentation"
+		on:click|self={() => (showSignInModal = false)}
 		on:keydown={(e) => e.key === 'Escape' && (showSignInModal = false)}
 	>
-		<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
 		<div
 			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-96 max-w-full flex flex-col gap-5 relative"
 			role="dialog"
-			on:click|stopPropagation
+			aria-modal="true"
+			aria-labelledby="sign-in-title"
+			use:returnFocusOnDestroy={signInOpener}
+			use:focusTrap={true}
 		>
 			<button
 				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"
@@ -399,7 +407,9 @@
 					/></svg
 				>
 			</button>
-			<h2 class="text-2xl font-bold text-blue-700 dark:text-blue-200 mb-2">Sign In</h2>
+			<h2 id="sign-in-title" class="text-2xl font-bold text-blue-700 dark:text-blue-200 mb-2">
+				Sign In
+			</h2>
 			<form on:submit|preventDefault={handleSignInSubmit} class="flex flex-col gap-4">
 				<label for="sign-in-username" class="text-sm font-medium text-blue-900 dark:text-blue-100"
 					>Username</label
@@ -413,6 +423,7 @@
 					bind:value={signInEmail}
 					required
 					autocomplete="username"
+					data-focusindex="0"
 				/>
 				<label for="sign-in-password" class="text-sm font-medium text-blue-900 dark:text-blue-100"
 					>Password</label

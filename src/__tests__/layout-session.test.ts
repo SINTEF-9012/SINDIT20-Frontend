@@ -163,6 +163,69 @@ describe('navigation (FE-44)', () => {
 	}
 });
 
+describe('sign-in dialog (F6.2)', () => {
+	const dialog = () => container.ownerDocument.querySelector<HTMLElement>('[role="dialog"]');
+
+	async function openSignIn() {
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		(container.ownerDocument.activeElement as HTMLElement | null)?.blur(); // a click may not focus it (Safari)
+		await fireEvent.click(button('Sign in')!);
+		expect(dialog()).not.toBeNull();
+	}
+
+	it('is a labelled modal dialog that starts in the username field', async () => {
+		await openSignIn();
+		expect(dialog()!.getAttribute('aria-modal')).toBe('true');
+		const title = container.ownerDocument.getElementById(
+			dialog()!.getAttribute('aria-labelledby')!
+		);
+		expect(title?.textContent?.trim()).toBe('Sign In');
+		expect(container.ownerDocument.activeElement?.id).toBe('sign-in-username');
+	});
+
+	it('closes with Escape as with a click outside it', async () => {
+		await openSignIn();
+		await fireEvent.keyDown(container.ownerDocument.activeElement!, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+
+		await fireEvent.click(button('Sign in')!);
+		await fireEvent.click(dialog()!.parentElement!); // the backdrop
+		expect(dialog()).toBeNull();
+	});
+
+	it('keeps the focus inside it and gives it back to the Sign in button', async () => {
+		await openSignIn();
+		const doc = container.ownerDocument;
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		const submit = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+		close.focus();
+		await fireEvent.keyDown(close, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc.activeElement).toBe(submit);
+		await fireEvent.keyDown(submit, { key: 'Tab', code: 'Tab' });
+		expect(doc.activeElement).toBe(close);
+
+		await fireEvent.keyDown(close, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc.activeElement).toBe(button('Sign in'));
+
+		await fireEvent.click(button('Sign in')!);
+		await fireEvent.click(dialog()!.parentElement!);
+		expect(doc.activeElement).toBe(button('Sign in'));
+	});
+
+	it('stays open for clicks and other keys inside it', async () => {
+		await openSignIn();
+		const user = container.ownerDocument.querySelector<HTMLInputElement>('#sign-in-username')!;
+		await fireEvent.click(user);
+		await fireEvent.click(dialog()!);
+		await fireEvent.keyDown(user, { key: 'Enter' });
+		expect(dialog()).not.toBeNull();
+	});
+});
+
 describe('forced sign-out (FE-04)', () => {
 	it('clears everything of the session when an API call gets a 401', async () => {
 		await openSignedIn();
