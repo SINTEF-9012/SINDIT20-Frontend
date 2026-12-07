@@ -4,10 +4,8 @@ import type {
 	PropertyNodeType,
 	KGNodeType,
 	AllBackendNodeTypes,
-	ConnectionType,
 	NodeUri
 } from '$lib/types';
-import { connectionTypes } from '$lib/stores';
 
 /**
  * Type guard to check if a value is a NodeUri
@@ -108,17 +106,12 @@ export function isBackendNode(value: unknown): value is BackendNode {
 	);
 }
 
-/** A connection type the connection forms offer */
-export function isConnectionType(value: unknown): value is ConnectionType {
-	return typeof value === 'string' && (connectionTypes as string[]).includes(value);
-}
-
 /** A connection's fields as both connection loaders keep them */
 export interface ConnectionFields {
 	description: string;
 	host: string;
 	port: number;
-	type: ConnectionType;
+	type: string;
 	isConnected: boolean;
 }
 
@@ -143,8 +136,7 @@ export function readConnectionFields(node: Record<string, unknown>): ConnectionF
 		description: text(node.connectionDescription),
 		host: text(node.host),
 		port: readPort(node.port),
-		// Unknown or missing types stay as stored (see above); ConnectionType names only the known ones
-		type: text(node.type) as ConnectionType,
+		type: text(node.type),
 		isConnected: typeof node.isConnected === 'boolean' ? node.isConnected : false
 	};
 }

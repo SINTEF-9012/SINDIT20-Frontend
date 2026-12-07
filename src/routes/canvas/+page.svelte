@@ -2065,9 +2065,6 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			const currentAlpha = simulation.alpha();
 			simulation.stop();
 
-			// Temporarily reset stability flag for position recalculation
-			const wasStable = isStable;
-
 			// Let the UI update before proceeding
 			setTimeout(() => {
 				if (canvasDestroyed) return;
@@ -2136,8 +2133,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						// Update the zoom level display
 						zoomLevel = scale;
 
-						// Return to previous stability state or force stabilization
-						if (!wasStable) {
+						// Settle again only if the simulation was still running before the fit
+						if (wasRunning) {
 							// Clear stability tracking for a fresh start
 							isStable = false;
 							stableFrameCount = 0;
@@ -2162,7 +2159,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 								}
 							}, 1200); // Shorter timeout - visual fit is more important than perfect physics
 						} else {
-							// If it was already stable, keep it that way
+							// If it was stable or had cooled, keep it that way
 							isStable = true;
 							simulation.stop();
 						}
