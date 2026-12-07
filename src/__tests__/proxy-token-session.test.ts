@@ -1,6 +1,7 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST } from '../routes/api/proxy/+server';
 import { rememberedSignIns } from '$lib/server/proxy-sessions';
+import { SIGN_IN_ENDED_HEADER } from '$lib/errors';
 
 // FE-11: a token renewal finishes in the response to the request that needed it, and the
 // browser stores that response's cookies whenever it arrives. A renewal for an earlier
@@ -33,6 +34,7 @@ function browser(initial: Record<string, string> = {}) {
 		const toStore: Array<[string, string, CookieOptions]> = [];
 		const cookies = {
 			get: (name: string) => held.get(name),
+			getAll: () => [...held].map(([name, value]) => ({ name, value })),
 			set: (name: string, value: string, opts: CookieOptions) => toStore.push([name, value, opts])
 		};
 		const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
@@ -45,7 +47,8 @@ function browser(initial: Record<string, string> = {}) {
 		const response = handler({ request, cookies, url } as never) as Promise<Response>;
 		return {
 			response,
-			setCookies: () => toStore.map(([name]) => name),
+			// Cookies the response stores (not the ones it removes)
+			setCookies: () => toStore.filter(([, , opts]) => opts?.maxAge !== 0).map(([name]) => name),
 			arrive() {
 				for (const [name, value, opts] of toStore) {
 					if (opts?.maxAge === 0) {
@@ -70,6 +73,9 @@ function browser(initial: Record<string, string> = {}) {
 	return {
 		jar,
 		options,
+		// The token cookie of the current sign-in
+		token: () => jar.get(`api_token_${jar.get('session_id')}`),
+		tokenCookies: () => [...jar.keys()].filter((name) => name.startsWith('api_token')),
 		start,
 		send,
 		signIn: (username: string) =>
@@ -158,18 +164,21 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 			const res = await aliceRequest.response;
 			aliceRequest.arrive();
 
-			// The page of the earlier sign-in ignores this 401 (authenticatedFetch, FE-04)
-			expect(res.status).toBe(401);
-			expect(aliceRequest.setCookies()).not.toContain('api_token');
-			expect(b.jar.get('api_token')).toBe('bob-token-1');
+			// The page drops this answer without signing out (authenticatedFetch)
+			expect(res.status).toBe(409);
+			expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
+			expect(aliceRequest.setCookies()).toEqual([]);
+			expect(b.tokenCookies()).toEqual([`api_token_${b.jar.get('session_id')}`]);
+			expect(b.token()).toBe('bob-token-1');
 
 			const next = await b.send('GET', 'kg/nodes');
 			expect(await next.json()).toEqual({ token: 'bob-token-1' });
+			expect(issued.bob).toBe(1);
 			expect(tokensSent.filter((t) => t.startsWith('alice'))).toEqual(['alice-token-1']);
 		}
 	);
 
-	it('does not set the renewed token when the sign-in ends during the retry', async () => {
+	it('neither stores the renewed token nor answers when the sign-in ends during the retry', async () => {
 		const b = browser();
 		await b.signIn('alice');
 		expired.add('alice-token-1');
@@ -181,14 +190,17 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 		await b.signOut();
 		await b.signIn('bob');
 		retry.release.resolve();
-		await aliceRequest.response;
+		const res = await aliceRequest.response;
 		aliceRequest.arrive();
 
-		expect(aliceRequest.setCookies()).not.toContain('api_token');
-		expect(b.jar.get('api_token')).toBe('bob-token-1');
+		expect(res.status).toBe(409);
+		expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
+		expect(JSON.stringify(await res.json())).not.toContain('alice');
+		expect(aliceRequest.setCookies()).toEqual([]);
+		expect(b.token()).toBe('bob-token-1');
 	});
 
-	it('does not use a token of an earlier sign-in that reached the browser after the new one', async () => {
+	it('keeps bob’s token when a renewal of alice reaches the browser after bob signed in', async () => {
 		// The renewal's answer is still on its way (or another proxy process renewed) when
 		// bob signs in, so the proxy could not refuse it
 		const b = browser();
@@ -198,14 +210,26 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 		expect((await aliceRequest.response).status).toBe(200);
 		await b.signIn('bob');
 		aliceRequest.arrive();
-		expect(b.jar.get('api_token')).toBe('alice-token-2');
+		expect(b.token()).toBe('bob-token-1');
 
 		const next = await b.send('GET', 'kg/nodes');
 
-		expect(await next.json()).toEqual({ token: 'bob-token-2' });
-		expect(tokensSent.slice(-1)).toEqual(['bob-token-2']);
-		expect(b.jar.get('api_token')).toBe('bob-token-2');
-		expect(b.jar.get('api_token_session')).toBe(b.jar.get('session_id'));
+		expect(await next.json()).toEqual({ token: 'bob-token-1' });
+		expect(issued.bob).toBe(1);
+		// Alice's token does not stay in the browser
+		expect(b.tokenCookies()).toEqual([`api_token_${b.jar.get('session_id')}`]);
+	});
+
+	it('keeps bob’s token when a renewal by an earlier version of the proxy arrives late', async () => {
+		// An earlier version stores renewed tokens in `api_token`
+		const b = browser();
+		await b.signIn('bob');
+		b.jar.set('api_token', 'alice-token-9');
+
+		const next = await b.send('GET', 'kg/nodes');
+
+		expect(await next.json()).toEqual({ token: 'bob-token-1' });
+		expect(b.jar.has('api_token')).toBe(false);
 	});
 
 	it('keeps renewing for the same sign-in as before', async () => {
@@ -216,8 +240,7 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 		const res = await b.send('GET', 'kg/nodes');
 
 		expect(await res.json()).toEqual({ token: 'alice-token-2' });
-		expect(b.jar.get('api_token')).toBe('alice-token-2');
-		expect(b.jar.get('api_token_session')).toBe(b.jar.get('session_id'));
+		expect(b.token()).toBe('alice-token-2');
 		expect(tokensSent).toEqual(['alice-token-1', 'alice-token-2']);
 	});
 
@@ -233,7 +256,7 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 		expect(await res.json()).toEqual({ token: 'alice-token-0' });
 	});
 
-	it('marks a renewed token of such a session as belonging to no sign-in', async () => {
+	it('keeps bob’s token when a renewal of such a session arrives after bob signed in', async () => {
 		const b = browser({
 			session_username: 'alice',
 			session_password: 'not-a-real-password',
@@ -247,30 +270,30 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 
 		const next = await b.send('GET', 'kg/nodes');
 
-		expect(await next.json()).toEqual({ token: 'bob-token-2' });
+		expect(await next.json()).toEqual({ token: 'bob-token-1' });
 	});
 });
 
 describe('sign-in ids (FE-11)', () => {
-	it('each sign-in gets its own id in an HTTP-only cookie, and sign-out removes it', async () => {
+	it('each sign-in gets its own id and token cookie, and sign-out removes them', async () => {
 		const b = browser();
 		await b.signIn('alice');
 		const first = b.jar.get('session_id');
 		expect(first).toBeTruthy();
 		expect(b.options.get('session_id')).toMatchObject({ httpOnly: true });
-		expect(b.jar.get('api_token_session')).toBe(first);
+		expect(b.options.get(`api_token_${first}`)).toMatchObject({ httpOnly: true });
+		expect(b.token()).toBe('alice-token-1');
 
 		await b.signIn('alice');
 		expect(b.jar.get('session_id')).not.toBe(first);
+		expect(b.tokenCookies()).toEqual([`api_token_${b.jar.get('session_id')}`]);
 
 		await b.signOut();
 		expect(b.jar.has('session_id')).toBe(false);
-		expect(b.jar.has('api_token_session')).toBe(false);
-		expect(b.jar.has('api_token')).toBe(false);
+		expect(b.tokenCookies()).toEqual([]);
 	});
 
-	it('forgets a sign-in after its requests, and an ended one after a while', async () => {
-		vi.useFakeTimers();
+	it('remembers only sign-ins with requests in progress', async () => {
 		const before = rememberedSignIns();
 		const b = browser();
 		await b.signIn('alice');
@@ -278,8 +301,7 @@ describe('sign-in ids (FE-11)', () => {
 		expect(rememberedSignIns()).toBe(before);
 
 		await b.signOut();
-		expect(rememberedSignIns()).toBe(before + 1);
-		await vi.advanceTimersByTimeAsync(120_000);
+		await browser({ session_id: '00000000-0000-4000-8000-000000000000' }).signOut();
 		expect(rememberedSignIns()).toBe(before);
 	});
 });

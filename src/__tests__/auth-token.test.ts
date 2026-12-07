@@ -1,7 +1,7 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { POST } from '../routes/api/proxy/+server';
 
-// FE-07: the access token lives only in the HTTP-only `api_token` cookie set by
+// FE-07: the access token lives only in the HTTP-only `api_token_<sign-in>` cookie set by
 // the proxy. The proxy login must not return it, and the auth state must not keep
 // it where page scripts can read it (localStorage).
 
@@ -32,6 +32,7 @@ function cookieJar() {
 	return {
 		jar,
 		get: (name: string) => jar.get(name)?.value,
+		getAll: () => [...jar].map(([name, { value }]) => ({ name, value })),
 		set: (name: string, value: string, options: Record<string, unknown>) => {
 			jar.set(name, { value, options });
 		}
@@ -80,7 +81,8 @@ describe('proxy login (FE-07)', () => {
 		expect(body).not.toHaveProperty('access_token');
 		expect(body).not.toHaveProperty('token');
 
-		const tokenCookie = cookies.jar.get('api_token');
+		// The token cookie belongs to the sign-in (FE-11)
+		const tokenCookie = cookies.jar.get(`api_token_${cookies.get('session_id')}`);
 		expect(tokenCookie?.value).toBe(TOKEN);
 		expect(tokenCookie?.options).toMatchObject({ httpOnly: true });
 	});
@@ -107,7 +109,7 @@ describe('proxy login (FE-07)', () => {
 		const res = await POST({ request, cookies, url } as never);
 
 		expect(res.status).toBe(401);
-		expect(cookies.jar.has('api_token')).toBe(false);
+		expect([...cookies.jar.keys()].some((name) => name.startsWith('api_token'))).toBe(false);
 	});
 });
 

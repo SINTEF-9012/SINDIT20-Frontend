@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { authenticatedFetch } from '$lib/api-client';
-import { AuthError, StaleResponseError, WorkspaceSwitchRunningError } from '$lib/errors';
+import {
+	AuthError,
+	SIGN_IN_ENDED_HEADER,
+	StaleResponseError,
+	WorkspaceSwitchRunningError
+} from '$lib/errors';
 import {
 	beginWorkspaceSwitch,
 	endWorkspaceSwitch,
@@ -123,6 +128,24 @@ describe('a 401 and the sign-in it belongs to (FE-04)', () => {
 
 		expect(unauthorized).toHaveBeenCalledTimes(1);
 		expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+	});
+
+	it('does not sign out when the proxy says the request’s sign-in ended (FE-11)', async () => {
+		// Another tab signed in again: this tab's own sign-in counter has not changed, and
+		// signing out here would end the newer sign-in the tabs share
+		fetchMock.mockResolvedValue(
+			new Response(JSON.stringify({ error: 'signed in again' }), {
+				status: 409,
+				headers: { [SIGN_IN_ENDED_HEADER]: 'true' }
+			})
+		);
+
+		await expect(authenticatedFetch('/api/proxy?endpoint=kg/nodes')).rejects.toBeInstanceOf(
+			StaleResponseError
+		);
+
+		expect(unauthorized).not.toHaveBeenCalled();
+		expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
 	});
 });
 
