@@ -12,7 +12,8 @@ import {
 	currentScope,
 	isCurrentLogin,
 	isCurrentScope,
-	workspaceSwitching
+	workspaceSwitching,
+	writeStarted
 } from '$lib/session-state';
 
 /**
@@ -36,13 +37,21 @@ export async function authenticatedFetch(
 	duringSwitch = false
 ): Promise<Response> {
 	const method = (options?.method ?? 'GET').toUpperCase();
-	if (method !== 'GET' && method !== 'HEAD' && !duringSwitch && get(workspaceSwitching)) {
+	const isWrite = method !== 'GET' && method !== 'HEAD';
+	if (isWrite && !duringSwitch && get(workspaceSwitching)) {
 		throw new WorkspaceSwitchRunningError(url);
 	}
 	const scope = currentScope();
 	const login = currentLogin();
 	try {
-		const response = await fetch(url, options);
+		// A switch waits until the writes sent before it are answered
+		const finished = isWrite && !duringSwitch ? writeStarted() : () => {};
+		let response: Response;
+		try {
+			response = await fetch(url, options);
+		} finally {
+			finished();
+		}
 
 		// A 401 to a request of an earlier sign-in says nothing about the current one: it
 		// doesn't sign the current user out (FE-04)

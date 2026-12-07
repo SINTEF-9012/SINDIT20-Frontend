@@ -125,6 +125,8 @@
 		const scope = currentScope();
 		try {
 			await updateNode(updatedNode, true);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Connection Updated', `"${form.label}" has been updated.`, 'info');
 			modalStore.close();
 			// Re-test so isConnected reflects any host/port/credential changes
@@ -137,7 +139,7 @@
 			} catch (_) { /* non-critical */ }
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to update connection: ${err instanceof Error ? err.message : err}`, 'error');
 		}
 	}

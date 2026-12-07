@@ -9,7 +9,12 @@ import {
 	kgRefreshTrigger,
 	selectedWorkspace
 } from '$lib/stores';
-import { resetSessionState, type SessionStates } from '$lib/session-state';
+import {
+	beginWorkspaceSwitch,
+	endWorkspaceSwitch,
+	resetSessionState,
+	type SessionStates
+} from '$lib/session-state';
 
 // Loading the canvas: answers that belong to an earlier session, workspace or a destroyed
 // page are dropped (FE-05); refreshes run one after another and end in the latest state
@@ -368,5 +373,41 @@ describe('scope changes, closed pages and queued requests', () => {
 
 		expect(backend.getAllNodes).toHaveBeenCalledTimes(2);
 		expect(storedIds()).toEqual([]);
+	});
+
+	it('removes the old drawing once a switch selects another workspace whose load is pending', async () => {
+		backend.getAllNodes.mockResolvedValue([asset('a1'), asset('a2')]);
+		await openCanvas('ws-a');
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['a1', 'a2']));
+
+		// A refresh is loading when the workspaces page switches to B; B's nodes are slow too
+		backend.getAllNodes.mockReturnValue(new Promise(() => {}));
+		kgRefreshTrigger.update((n) => n + 1);
+		await waitFor(() => expect(backend.getAllNodes).toHaveBeenCalledTimes(2));
+		const token = beginWorkspaceSwitch();
+		resetSessionState(states, 'workspace');
+		selectedWorkspace.set('ws-b');
+		endWorkspaceSwitch(token);
+
+		await waitFor(() => expect(backend.getAllNodes).toHaveBeenCalledTimes(3));
+		await waitFor(() => expect(drawnNodeIds()).toEqual([]));
+	});
+
+	it('loads again on the next visit when the relationships failed to load', async () => {
+		backend.getAllNodes.mockResolvedValue([asset('a')]);
+		backend.getAllRelationships.mockRejectedValueOnce(new Error('Bad Gateway'));
+		const first = await openCanvas('ws-a');
+		await waitFor(() => expect(storedIds()).toEqual(['a']));
+		await sleep(20);
+		expect(get(canvasDataLoadedForWorkspace)).toBe('');
+		// A failed run is not repeated on its own
+		expect(backend.getAllNodes).toHaveBeenCalledTimes(1);
+		first.unmount();
+
+		backend.getAllRelationships.mockResolvedValue([relationship('r1', 'a', 'a')]);
+		await openCanvas('ws-a', ['a']);
+
+		await waitFor(() => expect(storedRelationshipIds()).toEqual(['r1']));
+		expect(get(canvasDataLoadedForWorkspace)).toBe('ws-a');
 	});
 });

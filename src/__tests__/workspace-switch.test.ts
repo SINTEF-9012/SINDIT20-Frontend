@@ -10,6 +10,7 @@ import {
 } from '$lib/stores';
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import { AuthError } from '$lib/errors';
+import { authenticatedFetch } from '$lib/api-client';
 import { workspaceSwitching, type SessionState, type SessionStates } from '$lib/session-state';
 import type { AbstractAsset, DataspaceManagement } from '$lib/types';
 
@@ -238,5 +239,76 @@ describe('opening the page and creating a workspace (FE-04, FE-05)', () => {
 		await waitFor(() => expect(toastTitles()).toContain('Error'));
 		expect(toastTitles()).not.toContain('Workspace Created');
 		expect(get(selectedWorkspace)).toBe('');
+	});
+});
+
+describe('writes and lost answers around a switch (FE-05)', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('waits for a write sent before the switch', async () => {
+		await openWorkspaces();
+		let answerWrite!: (r: Response) => void;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => new Promise<Response>((r) => (answerWrite = r)))
+		);
+		const write = authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' });
+
+		await fireEvent.click(switchButton('ws-b'));
+		await new Promise((r) => setTimeout(r, 10));
+		expect(api.switchWorkspace).not.toHaveBeenCalled();
+
+		answerWrite(new Response('{}', { status: 200 }));
+		await write.catch(() => {});
+		await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+	});
+
+	it('applies a switch whose answer was lost when the backend reports it active', async () => {
+		await openWorkspaces();
+		api.switchWorkspace.mockRejectedValue(new Error('Gateway Timeout'));
+		api.getWorkspace.mockResolvedValue(workspaces[1]);
+
+		await fireEvent.click(switchButton('ws-b'));
+
+		await waitFor(() => expect(toastTitles()).toContain('Workspace Switched'));
+		expect(get(selectedWorkspace)).toBe('ws-b');
+		expect(get(states.nodesState.visualizableNodes)).toEqual([]);
+		expect(get(rightPanelState)).toEqual({ type: null, mode: 'create' });
+	});
+
+	it('clears the data and selects none when the active workspace is unknown', async () => {
+		await openWorkspaces();
+		api.switchWorkspace.mockRejectedValue(new Error('Gateway Timeout'));
+		api.getWorkspace.mockRejectedValue(new Error('Gateway Timeout'));
+
+		await fireEvent.click(switchButton('ws-b'));
+
+		await waitFor(() => expect(toastTitles()).toContain('Error'));
+		expect(get(selectedWorkspace)).toBe('');
+		expect(get(states.nodesState.visualizableNodes)).toEqual([]);
+	});
+
+	it('loads the list again when the page opened during a switch that finished later', async () => {
+		await openWorkspaces();
+		const answer = deferred<unknown>();
+		api.switchWorkspace.mockReturnValueOnce(answer.promise);
+		await fireEvent.click(switchButton('ws-b'));
+		cleanup();
+
+		// The page opens again; its list arrives after the switch has finished
+		const list = deferred<unknown>();
+		api.listWorkspaces.mockReturnValueOnce(list.promise);
+		({ container } = render(SessionHarness, {
+			props: { page: WorkspacesPage, onStates: (s: States) => (states = s) }
+		}));
+		answer.resolve({});
+		await waitFor(() => expect(get(workspaceSwitching)).toBe(false));
+		list.resolve(workspaces);
+
+		await waitFor(() => expect(switchButton('ws-a')).not.toBeNull());
+		expect(container.querySelector('#workspace-ws-b')?.textContent).toContain('Active');
 	});
 });

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { sessionScope, workspaceSwitching } from '$lib/session-state';
 	import { selectedWorkspace } from '$lib/stores';
 	import { get } from 'svelte/store';
@@ -49,12 +50,15 @@
 	}
 
 	async function loadDataspaces() {
+		const scope = currentScope();
 		loadedFor = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
 		try {
 			await dataspaceState.updateDataspacesFromBackend();
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
 				toastState.add('Authentication Required', 'You must sign in to load dataspaces.', 'error');
 			} else {
@@ -71,14 +75,17 @@
 	}
 
 	async function onTestConnection(dataspace: DataspaceManagement) {
+		const scope = currentScope();
 		testingIds = new Set(testingIds).add(dataspace.id);
 		testingIds = testingIds; // trigger reactivity
 		try {
 			await dataspaceState.testConnection(dataspace.id);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Connection Tested', `Connection to "${dataspace.endpoint}" tested successfully.`, 'info');
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Test Failed', `Failed to test connection: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			const next = new Set(testingIds);
@@ -88,14 +95,17 @@
 	}
 
 	async function onSync(dataspace: DataspaceManagement) {
+		const scope = currentScope();
 		syncingIds = new Set(syncingIds).add(dataspace.id);
 		syncingIds = syncingIds;
 		try {
 			await dataspaceState.sync(dataspace.id);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Sync Triggered', `Sync started for "${dataspace.endpoint}".`, 'info');
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Sync Failed', `Failed to sync: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			const next = new Set(syncingIds);
@@ -105,12 +115,15 @@
 	}
 
 	async function onDelete(dataspace: DataspaceManagement) {
+		const scope = currentScope();
 		try {
 			await dataspaceState.delete(dataspace.id);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Deleted', `"${dataspace.endpoint}" has been removed.`, 'info');
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to delete dataspace: ${err instanceof Error ? err.message : err}`, 'error');
 		}
 	}
@@ -133,14 +146,17 @@
 	}
 
 	async function onUnpublishAsset(dataspace: DataspaceManagement, assetUri: string) {
+		const scope = currentScope();
 		const key = `${dataspace.id}::${assetUri}`;
 		unpublishingIds = new Set(unpublishingIds).add(key);
 		try {
 			await dataspaceState.unpublishAsset(dataspace.id, assetUri);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Asset Unpublished', `Asset removed from "${dataspace.endpoint}".`, 'info');
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to unpublish asset: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			const next = new Set(unpublishingIds);

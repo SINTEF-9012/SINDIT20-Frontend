@@ -2,6 +2,7 @@
 	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
 	import { isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
@@ -91,6 +92,7 @@
 		form.sinditCallbackKeyPath.trim().length > 0;
 
 	async function handleCreate() {
+		const scope = currentScope();
 		if (!isFormValid) return;
 		try {
 			await dataspaceState.create({
@@ -102,6 +104,8 @@
 				sinditWorkspaceUri: form.sinditWorkspaceUri.trim() || undefined,
 				sinditCallbackKeyPath: form.sinditCallbackKeyPath.trim() || undefined
 			});
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Created', `Dataspace "${form.endpoint}" has been created.`, 'info');
 			modalStore.close();
 			try {
@@ -109,7 +113,7 @@
 			} catch (_) { /* non-critical */ }
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to create dataspace: ${err instanceof Error ? err.message : err}`, 'error');
 		}
 	}

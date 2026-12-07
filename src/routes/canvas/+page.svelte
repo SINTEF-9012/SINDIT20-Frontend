@@ -95,9 +95,9 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	});
 	$: redrawScheduler.update(
 		graphSnapshot($visualizableNodes, drawableLinks(allLinks, $visualizableNodes)),
-		// Kept only within one session scope: after a sign-out or switch the old drawing goes
-		// at once, so nothing of the previous workspace stays clickable while the next loads
-		isLoadingGraph && loadingScope === $sessionScope
+		// Kept only while the drawing belongs to the current session scope: after a sign-out
+		// or switch the old drawing is redrawn from the cleared stores at once
+		isLoadingGraph && drawnScope === $sessionScope
 	);
 
 	let isCreateNodeMode: boolean;
@@ -149,13 +149,23 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	// Declared before the subscriptions below, which may request a load.
 	let canvasDestroyed = false;
 	let isLoadingGraph = false; // a load or refresh is filling the stores
-	let loadingScope = -1; // the session scope the running load started in
+	let drawnScope = currentScope(); // the session scope the drawn graph belongs to
 	// Requests waiting for the running load, each noted with the session scope and workspace
 	// it was made in (null: none); one made in an earlier scope or workspace is dropped
 	let loadQueued: string | null = null; // a load, due if the workspace isn't loaded yet
 	let refreshQueued: string | null = null; // a reload of the stored graph
 	let loadRun = 0; // the loop that owns the queue
 	let loadRunKey = ''; // the session scope and workspace its current run started in
+
+	// A new session scope (sign-out, workspace switch) redraws the graph from the stores at
+	// once, once the reset that started it has cleared them: nothing of the previous session
+	// or workspace stays drawn and clickable while the next one loads (FE-04)
+	const unsubscribeScope = sessionScope.subscribe((scope) => {
+		if (scope === drawnScope) return;
+		void Promise.resolve().then(() => {
+			if (!canvasDestroyed && currentScope() !== drawnScope) redrawForDataChange('nodes');
+		});
+	});
 
 	// Reload full KG when RightPanel signals a mutation (create/update/delete). The value
 	// the trigger holds when the page opens was requested before it: not a request to it.
@@ -462,6 +472,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		const run = ++loadRun;
 		isLoadingGraph = true;
 		let first = true;
+		let lastKey: string | null = null; // the scope and workspace the last run loaded
 		try {
 			while (run === loadRun && !canvasDestroyed && (refreshQueued || loadQueued)) {
 				const key = loadKey();
@@ -470,14 +481,20 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 				refreshQueued = null;
 				loadQueued = null;
 				// Nothing to load without a workspace; a load queued behind another run is due
-				// only if that one didn't load the workspace shown now
+				// only if that one was for another scope or workspace and the workspace shown
+				// isn't loaded (a run that failed is not repeated on its own)
 				const due =
 					!!get(selectedWorkspace) &&
 					(refresh ||
 						(load &&
-							(first || get(canvasDataLoadedForWorkspace) !== get(selectedWorkspace))));
+							(first ||
+								(key !== lastKey &&
+									get(canvasDataLoadedForWorkspace) !== get(selectedWorkspace)))));
 				first = false;
-				if (due) await loadGraph(run, refresh);
+				if (due) {
+					lastKey = key;
+					await loadGraph(run, refresh);
+				}
 			}
 		} finally {
 			if (run === loadRun) {
@@ -491,7 +508,6 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	async function loadGraph(run: number, refresh: boolean) {
 		loadRunKey = loadKey();
 		const scope = currentScope();
-		loadingScope = scope;
 		const workspace = get(selectedWorkspace);
 		// The refresh requests the loaded graph will include
 		const revision = get(kgRefreshTrigger);
@@ -524,9 +540,11 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 
 			// Fetch relationships after nodes are loaded
 			let relationships: Awaited<ReturnType<typeof getAllRelationships>> = [];
+			let relationshipsLoaded = true;
 			try {
 				relationships = (await getAllRelationships()) || [];
 			} catch (relError) {
+				relationshipsLoaded = false;
 				if (current()) {
 					console.warn('No relationships found or error loading relationships:', relError);
 				}
@@ -543,7 +561,9 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			}
 
 			// Mark that data has been loaded for this workspace, so the reactive loader
-			// doesn't load it again
+			// doesn't load it again; not if the relationships failed to load, so the next
+			// visit (or a refresh) loads them again
+			if (!relationshipsLoaded) return;
 			canvasDataLoadedForWorkspace.set(workspace);
 			kgRefreshLoaded.set(revision);
 
@@ -954,6 +974,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			.alphaTarget(0) // No target energy - allow simulation to come to rest
 			.stop(); // Start paused - we'll start it manually			// Function to update the graph based on changes to nodes and links
 		function updateGraph(keepPositions = false) {
+			drawnScope = currentScope();
 			// First ensure all nodes have valid positions
 			nodesState.ensureNodePositions();
 			const previousNodes = nodes;
@@ -2096,6 +2117,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	onDestroy(() => {
 		canvasDestroyed = true;
 		unsubscribeRefreshTrigger();
+		unsubscribeScope();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress

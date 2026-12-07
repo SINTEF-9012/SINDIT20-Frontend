@@ -84,7 +84,8 @@ export const workspaceSwitching: Readable<boolean> = { subscribe: switching.subs
 
 /**
  * Starts a workspace switch, before its request is sent: a new scope begins, so answers to
- * requests sent before are dropped even if the backend switches before the switch answers.
+ * requests sent before are dropped even if the backend switches before the switch answers,
+ * and no new write is sent; wait for `writesSettled()` before sending the switch.
  * The data shown stays until the switch succeeds (then `reset('workspace')`).
  * @returns the token for `endWorkspaceSwitch`
  */
@@ -92,6 +93,34 @@ export function beginWorkspaceSwitch(): number {
 	nextScope();
 	switching.set(true);
 	return ++switchToken;
+}
+
+// Writes sent and not yet answered: a switch waits for them before it is sent, so a write
+// meant for the previous workspace (which the proxy may retry after renewing the token)
+// can't reach the new one
+let pendingWrites = 0;
+let whenWritesSettle: Array<() => void> = [];
+
+/** Called by `authenticatedFetch` when it sends a write; call the result once answered. */
+export function writeStarted(): () => void {
+	pendingWrites++;
+	let finished = false;
+	return () => {
+		if (finished) return;
+		finished = true;
+		pendingWrites--;
+		if (pendingWrites === 0) {
+			const waiting = whenWritesSettle;
+			whenWritesSettle = [];
+			for (const resolve of waiting) resolve();
+		}
+	};
+}
+
+/** Resolves once every write sent so far has been answered (or failed). */
+export function writesSettled(): Promise<void> {
+	if (pendingWrites === 0) return Promise.resolve();
+	return new Promise((resolve) => whenWritesSettle.push(resolve));
 }
 
 /** Ends the switch started with `token` (unless a sign-out already ended it). */

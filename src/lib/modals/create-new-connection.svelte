@@ -147,6 +147,8 @@
 				form.tokenPath.trim() || undefined,
 				parsedConfig
 			);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Connection Created', `Connection "${form.label}" has been created.`, 'info');
 			modalStore.close();
 			// Trigger backend refresh for this specific connection so isConnected is populated
@@ -159,7 +161,7 @@
 			} catch (_) { /* non-critical */ }
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to create connection: ${err instanceof Error ? err.message : err}`, 'error');
 		}
 	}

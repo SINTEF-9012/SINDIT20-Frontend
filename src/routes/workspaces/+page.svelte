@@ -7,9 +7,13 @@
         getSessionState,
         currentScope,
         isCurrentScope,
+        currentLogin,
+        isCurrentLogin,
         beginWorkspaceSwitch,
         endWorkspaceSwitch,
         workspaceSwitching,
+        writesSettled,
+        sessionScope,
     } from '$lib/session-state';
     import { isStaleResponse } from '$lib/errors';
     import { get } from 'svelte/store';
@@ -58,14 +62,19 @@
         }
     };
 
-    // A switch (or a create, which switches) runs one at a time for the whole app, and from
-    // the moment it is sent, answers to earlier requests are dropped: the backend may switch
-    // before it answers (FE-05). The data shown stays until the backend has switched.
+    // A switch (or a create, which switches) runs one at a time for the whole app. From its
+    // start no write is sent, it waits for the writes already sent, and answers to earlier
+    // requests are dropped: the backend may switch before it answers (FE-05). The data shown
+    // stays until the backend has switched.
 	async function selectWorkspace(workspace: Workspace) {
         if (get(workspaceSwitching)) return;
+        const previous = get(selectedWorkspace);
+        const login = currentLogin();
         const token = beginWorkspaceSwitch();
         const scope = currentScope();
         try {
+            await writesSettled();
+            if (!isCurrentScope(scope)) return;
             await switchWorkspace(workspace.uri);
             // Signed out meanwhile: nothing of this switch is shown
             if (!isCurrentScope(scope)) return;
@@ -79,7 +88,13 @@
         } catch (err) {
             if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             if (err) console.error('Error switching workspace:', err);
-            if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
+            const active = await settleFailedSwitch(previous, scope);
+            // Signed out meanwhile
+            if (!isCurrentLogin(login)) return;
+            if (active === workspace.name) {
+                // Switched, with the answer lost
+                toastState.add('Workspace Switched', `Switched to workspace: ${workspace.name}`, 'info');
+            } else if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
                 toastState.add('Authentication Required', 'You must sign in to switch workspaces.', 'error');
             } else {
                 toastState.add('Error', 'Failed to switch workspace.', 'error');
@@ -89,15 +104,32 @@
         }
 	}
 
+    /**
+     * After a failed switch (or create): the backend may have switched with the answer lost.
+     * Asks it which workspace is active before writes are allowed again; the data shown stays
+     * only if that is still `previous`, otherwise it is cleared. Returns the active name ('' if
+     * it couldn't be read; then none is selected).
+     */
+    async function settleFailedSwitch(previous: string, scope: number): Promise<string> {
+        const active = await getCurrentWorkspace();
+        if (!isCurrentScope(scope)) return '';
+        if (!active.name || active.name !== previous) session.reset('workspace');
+        return active.name;
+    }
+
     function onCreateWorkspace() {
         modalStore.trigger(modalCreateNewDashboard);
     }
 
     async function createWorkspace(workspaceName: string) {
         if (get(workspaceSwitching)) return;
+        const previous = get(selectedWorkspace);
+        const login = currentLogin();
         const token = beginWorkspaceSwitch();
         let scope = currentScope();
         try {
+            await writesSettled();
+            if (!isCurrentScope(scope)) return;
             await switchWorkspace(workspaceName);
             if (!isCurrentScope(scope)) return;
             // The backend is in the new workspace now: clear the previous one's data, and
@@ -118,6 +150,8 @@
         } catch (err) {
             if (isStaleResponse(err) || !isCurrentScope(scope)) return;
             if (err) console.error('Error creating workspace:', err);
+            await settleFailedSwitch(previous, scope);
+            if (!isCurrentLogin(login)) return;
             if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
                 toastState.add('Authentication Required', 'You must sign in to create a workspace.', 'error');
             } else {
@@ -128,8 +162,22 @@
         }
     }
 
+    // The session scope the list shown was loaded in (null: not loaded yet)
+    let listScope: number | null = null;
+    // A switch that finished while the page was open (also one started before it opened)
+    // dropped the list's answer: load it again for the new scope
+    $: if (
+        listScope !== null &&
+        listScope !== $sessionScope &&
+        !$workspaceSwitching &&
+        $selectedWorkspace
+    ) {
+        getWorkspaces();
+    }
+
     async function getWorkspaces(): Promise<void> {
         const scope = currentScope();
+        listScope = scope;
         try {
             const workspaceList = await listWorkspaces();
             // Signed out or switched meanwhile: the list belongs to the earlier session

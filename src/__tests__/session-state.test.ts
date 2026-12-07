@@ -22,7 +22,7 @@ import {
 	type SessionStates
 } from '$lib/session-state';
 import type { DataspaceManagement, Relationship } from '$lib/types';
-import { StaleResponseError } from '$lib/errors';
+import { AuthError, StaleResponseError } from '$lib/errors';
 
 // Sign-out and workspace switch end the session scope (FE-04): every user- and
 // workspace-scoped state is cleared, and answers to requests started before are dropped
@@ -344,5 +344,26 @@ describe('writes answered in a later session scope (FE-05)', () => {
 		await expect(creating).rejects.toBeInstanceOf(StaleResponseError);
 		expect(get(states.connectionsState.connections)).toEqual([]);
 		expect(get(states.toastState.toasts)).toEqual([]);
+	});
+
+	it('rejects a connection create refused by the 401 that signs out, as stale', async () => {
+		backend.createConnectionNode.mockImplementation(async () => {
+			states.session.reset('sign-out');
+			throw new AuthError('Authentication required. Please sign in.');
+		});
+
+		await expect(
+			states.connectionsState.createConnectionNode('Broker', '', 'h', 1883, 'MQTT', 'ws-a/b')
+		).rejects.toBeInstanceOf(StaleResponseError);
+		expect(get(states.toastState.toasts)).toEqual([]);
+	});
+
+	it('passes a failed connection create on to the caller', async () => {
+		backend.createConnectionNode.mockRejectedValue(new Error('Bad Gateway'));
+
+		await expect(
+			states.connectionsState.createConnectionNode('Broker', '', 'h', 1883, 'MQTT', 'ws-a/b')
+		).rejects.toThrow('Bad Gateway');
+		expect(get(states.connectionsState.connections)).toEqual([]);
 	});
 });

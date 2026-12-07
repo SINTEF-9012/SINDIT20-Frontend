@@ -23,6 +23,7 @@ vi.mock('$apis/sindit-backend/kg', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$apis/sindit-backend/kg')>()),
 	getAllNodesByClass: api.getAllNodesByClass
 }));
+// deleteNode stays real: authenticatedFetch refuses it during a switch
 vi.mock('$apis/sindit-backend/dataspace', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$apis/sindit-backend/dataspace')>()),
 	getAllDataspaces: api.getAllDataspaces
@@ -118,5 +119,33 @@ describe('a workspace switch that finishes while a list page is open', () => {
 		await new Promise((r) => setTimeout(r, 10));
 
 		expect(api.getAllNodesByClass).toHaveBeenCalledTimes(1);
+	});
+
+	it('says why a connection is not deleted while a switch runs', async () => {
+		api.getAllNodesByClass.mockResolvedValue([connection('ws-a')]);
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+		open(ConnectionsPage);
+		await waitFor(() => expect(get(states.connectionsState.connections)).toHaveLength(1));
+
+		const token = beginWorkspaceSwitch();
+		try {
+			const remove = document.querySelector<HTMLButtonElement>(
+				'button[title="Delete this connection"]'
+			)!;
+			remove.click();
+			await waitFor(() =>
+				expect(
+					get(states.toastState.toasts)
+						.map((t) => t.message)
+						.join()
+				).toMatch(/workspace switch is running/)
+			);
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect(get(states.connectionsState.connections)).toHaveLength(1);
+		} finally {
+			endWorkspaceSwitch(token);
+			vi.unstubAllGlobals();
+		}
 	});
 });

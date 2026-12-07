@@ -2,6 +2,7 @@
 	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
 	import { isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
@@ -41,15 +42,18 @@
 	});
 
 	onMount(async () => {
+		const scope = currentScope();
 		try {
 			const nodes = await getAllNodes(1, 200);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			allNodes = (nodes as KGNode[]).filter((n) => {
 				const uri = n.uri ?? n.id ?? '';
 				return uri.length > 0 && !existingAssetUris.has(uri);
 			});
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to load nodes: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			loading = false;
@@ -75,15 +79,18 @@
 	}
 
 	async function handlePublish() {
+		const scope = currentScope();
 		if (selected.size === 0 || publishing) return;
 		publishing = true;
 		try {
 			await dataspaceState.publishAssets(dataspaceId, [...selected]);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Published', `${selected.size} node(s) published to dataspace.`, 'info');
 			modalStore.close();
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err)) return;
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to publish: ${err instanceof Error ? err.message : err}`, 'error');
 		} finally {
 			publishing = false;

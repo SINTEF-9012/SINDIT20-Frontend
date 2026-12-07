@@ -4,7 +4,7 @@ import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { nodeClasses } from '$lib/stores';
 import { currentScope, isCurrentScope, throwIfStale } from '$lib/session-state';
-import { isStaleResponse } from '$lib/errors';
+import { isStaleResponse, StaleResponseError } from '$lib/errors';
 import {
 	getAllNodesByClass as getAllNodesByClassQuery,
 	createConnectionNode as createConnectionNodeQuery
@@ -202,18 +202,14 @@ export class Connections {
 			throwIfStale(scope, 'connection create');
 			this.addConnection(newNode);
 		} catch (error: any) {
-			// Signed out or switched meanwhile: the caller shows and sends nothing more (FE-05)
-			if (isStaleResponse(error)) throw error;
-			this.deleteConnection(newNode.id);
-			if (error instanceof Error && error.message === 'NOT_AUTHENTICATED') {
-				this.toastState.add(
-					'Authentication Required',
-					'You must sign in to create a connection.',
-					'error'
-				);
-			} else {
-				this.toastState.add('Error creating Connection', error?.message || String(error), 'error');
+			// Signed out (also by this request's 401) or switched meanwhile: the caller shows
+			// and sends nothing more (FE-05)
+			if (isStaleResponse(error) || !isCurrentScope(scope)) {
+				throw isStaleResponse(error) ? error : new StaleResponseError('connection create');
 			}
+			this.deleteConnection(newNode.id);
+			// The caller reports the failure; it must not announce a connection not created
+			throw error;
 		}
 	}
 }
