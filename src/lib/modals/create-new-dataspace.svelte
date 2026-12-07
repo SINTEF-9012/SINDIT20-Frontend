@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
+	import { get } from 'svelte/store';
 	import { isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
@@ -12,6 +13,8 @@
 	import { DATASPACE_AUTH_TYPES } from '$lib/dataspace-auth';
 
 	export let parent: SvelteComponent;
+
+	let saving = false;
 
 	const modalStore = getModalStore();
 	const toastState = getToastState();
@@ -93,7 +96,10 @@
 
 	async function handleCreate() {
 		const scope = currentScope();
-		if (!isFormValid) return;
+		if (!isFormValid || saving) return;
+		const settings = $modalStore[0];
+		// One save at a time: a second click would save (and restart the connector) again
+		saving = true;
 		try {
 			await dataspaceState.create({
 				...(form.uri.trim() ? { uri: form.uri.trim() } : {}),			label: form.label.trim(),				endpoint: form.endpoint.trim(),
@@ -107,14 +113,14 @@
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Created', `Dataspace "${form.endpoint}" has been created.`, 'info');
-			modalStore.close();
-			try {
-				await dataspaceState.updateDataspacesFromBackend();
-			} catch (_) { /* non-critical */ }
+			// Not another dialog opened meanwhile (this one cancelled)
+			if (get(modalStore)[0] === settings) modalStore.close();
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to create dataspace: ${err instanceof Error ? err.message : err}`, 'error');
+		} finally {
+			saving = false;
 		}
 	}
 
@@ -312,7 +318,7 @@
 			</button>
 			<button
 				class="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-				disabled={!isFormValid}
+				disabled={!isFormValid || saving}
 				on:click={handleCreate}
 			>
 				Create

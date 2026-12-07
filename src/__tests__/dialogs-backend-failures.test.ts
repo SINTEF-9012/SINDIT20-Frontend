@@ -197,8 +197,8 @@ describe('dataspace results (FE-16)', () => {
 
 		async function publishBoth() {
 			api.getAllNodes.mockResolvedValue([
-				{ uri: a, label: 'Motor' },
-				{ uri: b, label: 'Valve' }
+				{ uri: a, label: 'Motor', class_uri: nodeClasses.AbstractAsset },
+				{ uri: b, label: 'Valve', class_uri: nodeClasses.AbstractAsset }
 			]);
 			openModal(PublishToDataspace, {
 				type: 'component',

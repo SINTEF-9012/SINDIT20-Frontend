@@ -33,6 +33,23 @@
 	let searchQuery = '';
 	let selected = new Set<string>();
 
+	// Only assets and properties can be offered on a dataspace: never Connection nodes (their
+	// settings name credentials), dataspaces, the graph root or relationships (FE-35)
+	const SINDIT_CLASS_NAMESPACE = 'urn:samm:sindit.sintef.no:1.0.0#';
+	const PUBLISHABLE_CLASSES = new Set(
+		[
+			'AbstractAsset',
+			'AbstractAssetProperty',
+			'DatabaseProperty',
+			'StreamingProperty',
+			'TimeseriesProperty',
+			'S3ObjectProperty',
+			'PropertyCollection',
+			'File',
+			'AIInferenceProperty'
+		].map((c) => `${SINDIT_CLASS_NAMESPACE}${c}`)
+	);
+
 	$: filtered = allNodes.filter((n) => {
 		const uri = n.uri ?? n.id ?? '';
 		const label = n.label ?? n.name ?? '';
@@ -49,7 +66,11 @@
 			if (!isCurrentScope(scope)) return;
 			allNodes = (nodes as KGNode[]).filter((n) => {
 				const uri = n.uri ?? n.id ?? '';
-				return uri.length > 0 && !existingAssetUris.has(uri);
+				return (
+					uri.length > 0 &&
+					!existingAssetUris.has(uri) &&
+					PUBLISHABLE_CLASSES.has(n.class_uri ?? '')
+				);
 			});
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
@@ -72,13 +93,19 @@
 		selected = next;
 	}
 
+	$: filteredUris = filtered.map((n) => n.uri ?? n.id ?? '').filter(Boolean);
+	$: allFilteredSelected = filteredUris.length > 0 && filteredUris.every((u) => selected.has(u));
+
+	// Adds or removes only the nodes shown: selections the filter hides stay (FE-40)
 	function toggleAll() {
 		if (publishing) return;
-		if (selected.size === filtered.length && filtered.length > 0) {
-			selected = new Set();
+		const next = new Set(selected);
+		if (allFilteredSelected) {
+			filteredUris.forEach((u) => next.delete(u));
 		} else {
-			selected = new Set(filtered.map((n) => n.uri ?? n.id ?? '').filter(Boolean));
+			filteredUris.forEach((u) => next.add(u));
 		}
+		selected = next;
 	}
 
 	async function handlePublish() {
@@ -158,7 +185,7 @@
 					disabled={publishing}
 					on:click={toggleAll}
 				>
-					{selected.size === filtered.length && filtered.length > 0 ? 'Deselect all' : 'Select all'} ({filtered.length})
+					{allFilteredSelected ? 'Deselect all' : 'Select all'} ({filtered.length})
 				</button>
 				<span class="text-slate-500 dark:text-slate-400">{selected.size} selected</span>
 			</div>
@@ -176,7 +203,7 @@
 			</div>
 		{:else if filtered.length === 0}
 			<div class="text-center py-12 text-slate-400 text-sm">
-				{searchQuery ? 'No nodes match your search.' : 'All nodes are already published to this dataspace.'}
+				{searchQuery ? 'No nodes match your search.' : 'No assets or properties left to publish to this dataspace.'}
 			</div>
 		{:else}
 			<ul class="space-y-1.5">

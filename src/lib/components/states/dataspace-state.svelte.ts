@@ -11,7 +11,8 @@ import {
 	syncDataspace as syncDataspaceQuery,
 	deleteDataspaceManagement as deleteDataspaceManagementQuery,
 	unpublishFromDataspace as unpublishFromDataspaceQuery,
-	publishToDataspace as publishToDataspaceQuery
+	publishToDataspace as publishToDataspaceQuery,
+	type DataspacePushResult
 } from '$apis/sindit-backend/dataspace';
 
 const DATASPACES_STATE_KEY = Symbol('dataspaces');
@@ -56,24 +57,9 @@ export class DataspacesState {
 			const backendNodes = await getAllDataspacesQuery();
 			// Signed out or switched workspace meanwhile: the list belongs to the earlier one
 			if (!isCurrentScope(scope)) return;
-			this.dataspaces.set([]);
-			backendNodes.forEach((node: any) => {
-				const dataspace: DataspaceManagement = {
-					id: node.uri ?? node.id ?? crypto.randomUUID(),
-					nodeType: 'DataspaceManagement',
-					label: node.label ?? '',
-					endpoint: node.endpoint ?? '',
-					dataspaceDescription: node.dataspaceDescription ?? '',
-					authenticationType: node.authenticationType ?? '',
-					authenticationKeyPath: node.authenticationKeyPath ?? '',
-					isActive: node.isActive ?? false,
-					sinditApiBaseUrl: node.sinditApiBaseUrl ?? '',
-					sinditWorkspaceUri: node.sinditWorkspaceUri ?? '',
-					sinditCallbackKeyPath: node.sinditCallbackKeyPath ?? '',
-					dataspaceAssets: node.dataspaceAssets ?? []
-				};
-				this.addDataspace(dataspace);
-			});
+			this.dataspaces.set(
+				backendNodes.map((node: StoredDataspace) => toDataspace(node, node.uri ?? node.id))
+			);
 		} catch (err) {
 			if (!isStaleResponse(err)) console.error('Failed to load dataspaces from backend:', err);
 			throw err;
@@ -97,8 +83,18 @@ export class DataspacesState {
 		return { healthy, reason };
 	}
 
-	async sync(id: string) {
-		await syncDataspaceQuery(id);
+	/**
+	 * Pushes the dataspace's published nodes to its connector again (backend `sync`, FE-51):
+	 * offers them anew and removes offers the dataspace no longer lists. Returns what it did,
+	 * or undefined when the answer doesn't say.
+	 */
+	async push(id: string): Promise<DataspacePushResult | undefined> {
+		const scope = currentScope();
+		const result = await syncDataspaceQuery(id);
+		throwIfStale(scope, 'dataspace push');
+		const counts = ['local', 'remote', 'published', 'removed'] as const;
+		const answer = result as Partial<Record<string, unknown>> | null | undefined;
+		return counts.every((k) => Number.isInteger(answer?.[k])) ? result : undefined;
 	}
 
 	async delete(id: string) {
@@ -161,27 +157,68 @@ export class DataspacesState {
 		return { published, notPublished };
 	}
 
-	async create(node: Partial<DataspaceManagement> & { uri?: string }): Promise<DataspaceManagement> {
+	/**
+	 * Creates or updates a dataspace (the backend saves both through one endpoint). Its answer
+	 * says only whether the node was saved (FE-52): `result` not true is a failure. The list
+	 * is then read again, so it shows the node as stored, with the values the server set
+	 * (`isActive`); if that read fails, the fields sent are shown (over the entry already
+	 * listed, whose server-kept fields stay). Returns the node shown.
+	 */
+	async create(
+		node: Partial<DataspaceManagement> & { uri?: string }
+	): Promise<DataspaceManagement | undefined> {
 		const scope = currentScope();
-		const created = await createDataspaceManagementQuery(node);
+		const answer = await createDataspaceManagementQuery(node);
 		throwIfStale(scope, 'dataspace create');
-		const dataspace: DataspaceManagement = {
-			id: (created as any).uri ?? node.uri ?? (created as any).id ?? crypto.randomUUID(),
-			nodeType: 'DataspaceManagement',
-			label: (created as any).label ?? node.label ?? '',
-			endpoint: (created as any).endpoint ?? node.endpoint ?? '',
-			dataspaceDescription: (created as any).dataspaceDescription ?? node.dataspaceDescription ?? '',
-			authenticationType: (created as any).authenticationType ?? node.authenticationType ?? '',
-			authenticationKeyPath: (created as any).authenticationKeyPath ?? node.authenticationKeyPath ?? '',
-			isActive: (created as any).isActive ?? false,
-			sinditApiBaseUrl: (created as any).sinditApiBaseUrl ?? node.sinditApiBaseUrl ?? '',
-			sinditWorkspaceUri: (created as any).sinditWorkspaceUri ?? node.sinditWorkspaceUri ?? '',
-			sinditCallbackKeyPath: (created as any).sinditCallbackKeyPath ?? node.sinditCallbackKeyPath ?? '',
-			dataspaceAssets: (created as any).dataspaceAssets ?? []
+		if (answer?.result !== true) throw new Error('The backend did not save the dataspace.');
+		let reloaded = true;
+		try {
+			await this.updateDataspacesFromBackend();
+		} catch (err) {
+			if (isStaleResponse(err)) throw err;
+			reloaded = false;
+		}
+		throwIfStale(scope, 'dataspace create');
+		const id = node.uri;
+		if (!id) return undefined;
+		const listed = this.getDataspace(id);
+		if (reloaded) return listed;
+		const sent = toDataspace(node, id);
+		if (!listed) {
+			this.addDataspace(sent);
+			return sent;
+		}
+		// The backend keeps these itself (the workspace is always the caller's)
+		const shown: DataspaceManagement = {
+			...sent,
+			isActive: listed.isActive,
+			sinditWorkspaceUri: listed.sinditWorkspaceUri,
+			dataspaceAssets: listed.dataspaceAssets
 		};
-		this.addDataspace(dataspace);
-		return dataspace;
+		this.updateDataspace(shown);
+		return shown;
 	}
+}
+
+/** A dataspace node as the backend lists it (any field may be missing). */
+type StoredDataspace = Partial<DataspaceManagement> & { uri?: string };
+
+/** A dataspace as the list shows it, from a backend node (or the fields sent to create one). */
+function toDataspace(node: StoredDataspace, id: string | undefined): DataspaceManagement {
+	return {
+		id: id ?? crypto.randomUUID(),
+		nodeType: 'DataspaceManagement',
+		label: node.label ?? '',
+		endpoint: node.endpoint ?? '',
+		dataspaceDescription: node.dataspaceDescription ?? '',
+		authenticationType: node.authenticationType ?? '',
+		authenticationKeyPath: node.authenticationKeyPath ?? '',
+		isActive: node.isActive ?? false,
+		sinditApiBaseUrl: node.sinditApiBaseUrl ?? '',
+		sinditWorkspaceUri: node.sinditWorkspaceUri ?? '',
+		sinditCallbackKeyPath: node.sinditCallbackKeyPath ?? '',
+		dataspaceAssets: node.dataspaceAssets ?? []
+	};
 }
 
 /** The strings of a URI list in a backend answer (none if it isn't a list). */
