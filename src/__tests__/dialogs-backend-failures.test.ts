@@ -1,0 +1,504 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
+import { get } from 'svelte/store';
+import type { ComponentType } from 'svelte';
+import type { ModalSettings, ModalStore } from '@skeletonlabs/skeleton';
+import { isWorkspaceSelected, nodeClasses, selectedWorkspace } from '$lib/stores';
+import type { DataspaceManagement } from '$lib/types';
+import type { ToastState } from '$lib/components/states/toast-state.svelte';
+import type { DataspacesState } from '$lib/components/states/dataspace-state.svelte';
+import type { Connections } from '$lib/components/states/connections.svelte';
+import type { Nodes } from '$lib/components/states/nodes-state.svelte';
+import { getNodeIdFromBackendUri } from '$lib/utils';
+import { escapeHtml } from '$lib/utils/confirm';
+import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
+
+// Dialogs report what the backend did (F4.1): a dataspace test answered healthy: false, and
+// publish/unpublish results the connector didn't confirm, are failures (FE-16); a failed create
+// keeps its dialog open (FE-31); a workspace name in use is refused instead of opened (FE-36);
+// deletes ask first and report a failure (FE-37). The APIs are mocked.
+
+const api = vi.hoisted(() => ({
+	testDataspaceConnection: vi.fn(),
+	publishToDataspace: vi.fn(),
+	unpublishFromDataspace: vi.fn(),
+	deleteDataspaceManagement: vi.fn(),
+	getAllDataspaces: vi.fn(),
+	getAllNodes: vi.fn(),
+	getAllNodesByClass: vi.fn(),
+	deleteNode: vi.fn(),
+	createAbstractNode: vi.fn(),
+	createConnectionNode: vi.fn(),
+	listWorkspaces: vi.fn(),
+	getWorkspace: vi.fn(),
+	switchWorkspace: vi.fn(),
+	refreshConnectionByUri: vi.fn(),
+	listSecretPaths: vi.fn()
+}));
+vi.mock('$apis/sindit-backend/dataspace', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/dataspace')>()),
+	testDataspaceConnection: api.testDataspaceConnection,
+	publishToDataspace: api.publishToDataspace,
+	unpublishFromDataspace: api.unpublishFromDataspace,
+	deleteDataspaceManagement: api.deleteDataspaceManagement,
+	getAllDataspaces: api.getAllDataspaces
+}));
+vi.mock('$apis/sindit-backend/kg', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/kg')>()),
+	getAllNodes: api.getAllNodes,
+	getAllNodesByClass: api.getAllNodesByClass,
+	deleteNode: api.deleteNode,
+	createAbstractNode: api.createAbstractNode,
+	createConnectionNode: api.createConnectionNode
+}));
+vi.mock('$apis/sindit-backend/workspace', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/workspace')>()),
+	listWorkspaces: api.listWorkspaces,
+	getWorkspace: api.getWorkspace,
+	switchWorkspace: api.switchWorkspace
+}));
+vi.mock('$apis/sindit-backend/connection', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/connection')>()),
+	refreshConnectionByUri: api.refreshConnectionByUri
+}));
+vi.mock('$apis/sindit-backend/vault', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/vault')>()),
+	listSecretPaths: api.listSecretPaths
+}));
+
+import SessionHarness from './harness/SessionHarness.svelte';
+import ModalHarness from './harness/ModalHarness.svelte';
+import DataspacesPage from '../routes/dataspaces/+page.svelte';
+import ConnectionsPage from '../routes/connections/+page.svelte';
+import WorkspacesPage from '../routes/workspaces/+page.svelte';
+import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
+import CreateNewNode from '$lib/modals/create-new-node.svelte';
+import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
+import CreateNew from '$lib/modals/create-new.svelte';
+
+type States = {
+	toastState: ToastState;
+	dataspacesState: DataspacesState;
+	connectionsState: Connections;
+	nodesState: Nodes;
+	modalStore: ModalStore;
+};
+let states!: States;
+let container: HTMLElement;
+
+const toasts = () => get(states.toastState.toasts);
+const titles = () => toasts().map((t) => t.title);
+const errors = () => toasts().filter((t) => t.logLevel === 'error');
+const modals = () => get(states.modalStore);
+const button = (text: string) =>
+	Array.from(container.querySelectorAll('button')).find((b) =>
+		b.textContent?.trim().startsWith(text)
+	) as HTMLButtonElement | undefined;
+
+function openPage(page: ComponentType) {
+	({ container } = render(SessionHarness, {
+		props: { page, onStates: (s: States) => (states = s) }
+	}));
+}
+
+function openModal(modal: ComponentType, settings: ModalSettings) {
+	({ container } = render(ModalHarness, {
+		props: { modal, settings, onStates: (s: States) => (states = s) }
+	}));
+}
+
+const dataspace = {
+	uri: 'http://sindit#ws-a/edc',
+	label: 'EDC A',
+	endpoint: 'https://edc.example',
+	dataspaceAssets: [{ uri: 'http://sindit#ws-a/pump' }]
+};
+
+beforeEach(() => {
+	for (const fn of Object.values(api)) fn.mockReset();
+	api.getWorkspace.mockResolvedValue({ name: 'ws-a', uri: 'http://sindit#ws-a' });
+	api.listSecretPaths.mockResolvedValue({ secret_paths: [] });
+	api.getAllDataspaces.mockResolvedValue([dataspace]);
+	selectedWorkspace.set('ws-a');
+	isWorkspaceSelected.set(true);
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+	selectedWorkspace.set('');
+	isWorkspaceSelected.set(false);
+});
+
+describe('dataspace results (FE-16)', () => {
+	async function openDataspaces() {
+		openPage(DataspacesPage);
+		await waitFor(() => expect(container.textContent).toContain('EDC A'));
+	}
+
+	it('reports a test answered with healthy: false as a failure', async () => {
+		api.testDataspaceConnection.mockResolvedValue({
+			healthy: false,
+			reason: 'connector not started'
+		});
+		await openDataspaces();
+
+		await fireEvent.click(button('Test')!);
+
+		await waitFor(() => expect(titles()).toContain('Test Failed'));
+		expect(errors()[0].message).toContain('connector not started');
+		expect(titles()).not.toContain('Connection Tested');
+		expect(get(states.dataspacesState.dataspaces)[0].isActive).toBe(false);
+	});
+
+	it('reports a healthy test as reachable', async () => {
+		api.testDataspaceConnection.mockResolvedValue({ healthy: true });
+		await openDataspaces();
+
+		await fireEvent.click(button('Test')!);
+
+		await waitFor(() => expect(titles()).toContain('Connection Tested'));
+		expect(get(states.dataspacesState.dataspaces)[0].isActive).toBe(true);
+	});
+
+	it('keeps an asset the connector did not confirm unpublishing, and says so', async () => {
+		api.unpublishFromDataspace.mockResolvedValue({
+			requested: ['http://sindit#ws-a/pump'],
+			unpublished: []
+		});
+		await openDataspaces();
+
+		await fireEvent.click(container.querySelector('[title="Unpublish asset"]')!);
+
+		await waitFor(() => expect(titles()).toContain('Unpublish Not Confirmed'));
+		expect(titles()).not.toContain('Asset Unpublished');
+		expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([
+			{ uri: 'http://sindit#ws-a/pump' }
+		]);
+	});
+
+	it('removes an asset the connector confirmed unpublishing', async () => {
+		api.unpublishFromDataspace.mockResolvedValue({
+			requested: ['http://sindit#ws-a/pump'],
+			unpublished: ['http://sindit#ws-a/pump']
+		});
+		await openDataspaces();
+
+		await fireEvent.click(container.querySelector('[title="Unpublish asset"]')!);
+
+		await waitFor(() => expect(titles()).toContain('Asset Unpublished'));
+		expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([]);
+	});
+
+	describe('publishing', () => {
+		const a = 'http://sindit#ws-a/motor';
+		const b = 'http://sindit#ws-a/valve';
+
+		async function publishBoth() {
+			api.getAllNodes.mockResolvedValue([
+				{ uri: a, label: 'Motor' },
+				{ uri: b, label: 'Valve' }
+			]);
+			openModal(PublishToDataspace, {
+				type: 'component',
+				component: 'publishToDataspace',
+				meta: { dataspaceId: 'ds-a', existingAssets: [] }
+			});
+			states.dataspacesState.addDataspace({
+				id: 'ds-a',
+				dataspaceAssets: []
+			} as unknown as DataspaceManagement);
+			await waitFor(() => expect(container.textContent).toContain('Valve'));
+			await fireEvent.click(button('Select all')!);
+			await fireEvent.click(button('Publish (2)')!);
+		}
+
+		it('keeps the dialog open with the nodes the connector did not confirm', async () => {
+			api.publishToDataspace.mockResolvedValue({ requested: [a, b], published: [a] });
+			await publishBoth();
+
+			await waitFor(() => expect(titles()).toContain('Partly Published'));
+			expect(titles()).not.toContain('Published');
+			expect(modals()).toHaveLength(1);
+			// Only the node published is listed in the dataspace; the other stays selected
+			expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([{ uri: a }]);
+			expect(container.textContent).not.toContain('Motor');
+			expect(button('Publish (1)')).toBeDefined();
+		});
+
+		it('keeps the selection while a publish runs', async () => {
+			let answer!: (r: unknown) => void;
+			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
+			await publishBoth();
+
+			await fireEvent.click(button('Deselect all')!);
+			await fireEvent.click(Array.from(container.querySelectorAll('li button'))[0]);
+			expect(container.textContent).toContain('2 selected');
+
+			answer({ requested: [a, b], published: [a] });
+			await waitFor(() => expect(titles()).toContain('Partly Published'));
+			expect(container.textContent).toContain('1 selected');
+		});
+
+		it('closes the dialog when every node was published', async () => {
+			api.publishToDataspace.mockResolvedValue({ requested: [a, b], published: [a, b] });
+			await publishBoth();
+
+			await waitFor(() => expect(titles()).toContain('Published'));
+			expect(modals()).toHaveLength(0);
+			expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([
+				{ uri: a },
+				{ uri: b }
+			]);
+		});
+	});
+});
+
+describe('a failed create keeps its dialog open (FE-31)', () => {
+	it('node: no success message, the dialog and the form stay', async () => {
+		api.createAbstractNode.mockRejectedValue(new Error('Error performing POST request 500'));
+		openModal(CreateNewNode, { type: 'component', component: 'createNewNode' });
+		await waitFor(() => expect(container.querySelector('#node-label')).not.toBeNull());
+
+		await fireEvent.input(container.querySelector('#node-label')!, { target: { value: 'Pump' } });
+		await fireEvent.click(button('Create Node')!);
+
+		await waitFor(() => expect(errors()).toHaveLength(1));
+		expect(errors()[0].message).toContain('500');
+		expect(titles()).not.toContain('Node Created');
+		expect(modals()).toHaveLength(1);
+		expect((container.querySelector('#node-label') as HTMLInputElement).value).toBe('Pump');
+	});
+
+	it('node: a failed create under an id already shown leaves that node', async () => {
+		openModal(CreateNewNode, { type: 'component', component: 'createNewNode' });
+		const pump = 'http://sindit#ws-a/pump';
+		const existing = states.nodesState.addAbstractAssetNode(
+			getNodeIdFromBackendUri(pump),
+			'Pump',
+			'Stored',
+			[]
+		);
+		api.createAbstractNode.mockRejectedValue(new Error('Error performing POST request 500'));
+
+		await expect(
+			states.nodesState.createAbstractAssetNode('Pump', '', { x: 2, y: 2 }, pump)
+		).rejects.toThrow('500');
+
+		expect(get(states.nodesState.visualizableNodes)).toEqual([existing]);
+		expect(titles()).toEqual([]);
+	});
+
+	it('connection: no success message, the dialog stays', async () => {
+		api.createConnectionNode.mockRejectedValue(new Error('Error performing POST request 422'));
+		openModal(CreateNewConnection, { type: 'component', component: 'createNewConnection' });
+		await waitFor(() => expect(container.querySelector('#conn-label')).not.toBeNull());
+
+		await fireEvent.input(container.querySelector('#conn-label')!, { target: { value: 'Broker' } });
+		await fireEvent.change(container.querySelector('#conn-type')!, { target: { value: 'MQTT' } });
+		await fireEvent.input(container.querySelector('#conn-host')!, {
+			target: { value: 'mqtt.local' }
+		});
+		await fireEvent.input(container.querySelector('#conn-port')!, { target: { value: '1883' } });
+		await fireEvent.click(button('Create')!);
+
+		await waitFor(() => expect(errors()).toHaveLength(1));
+		expect(titles()).not.toContain('Connection Created');
+		expect(modals()).toHaveLength(1);
+		expect(get(states.connectionsState.connections)).toEqual([]);
+	});
+});
+
+describe('creating a workspace with a name in use (FE-36)', () => {
+	const workspaces = [
+		{ name: 'ws-a', uri: 'http://sindit#ws-a', is_default: true },
+		{ name: 'plant-2', uri: 'http://sindit#plant-2', is_default: false }
+	];
+
+	async function openCreate() {
+		api.listWorkspaces.mockResolvedValue(workspaces);
+		openPage(WorkspacesPage);
+		await waitFor(() => expect(container.textContent).toContain('plant-2'));
+		await fireEvent.click(button('Create Workspace')!);
+		return modals()[0];
+	}
+
+	it('the dialog refuses a name the backend stores as one in use', async () => {
+		const settings = await openCreate();
+		const validate = settings.meta.validate as (name: string) => string;
+
+		expect(validate('plant 2')).toContain('"plant-2" already exists');
+		expect(validate('plant-3')).toBe('');
+	});
+
+	it('nothing is switched to when the name is taken meanwhile', async () => {
+		const settings = await openCreate();
+		api.listWorkspaces.mockResolvedValue([
+			...workspaces,
+			{ name: 'line-9', uri: 'http://sindit#line-9' }
+		]);
+
+		// False: the dialog stays open, and its check now knows the name
+		expect(await settings.response!({ name: 'line 9' })).toBe(false);
+
+		expect(titles()).toContain('Workspace Exists');
+		expect(api.switchWorkspace).not.toHaveBeenCalled();
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect((settings.meta.validate as (name: string) => string)('line 9')).toContain(
+			'already exists'
+		);
+		expect(container.textContent).toContain('line-9');
+	});
+
+	it('a new name selects the workspace the backend names in its answer', async () => {
+		const settings = await openCreate();
+		api.switchWorkspace.mockResolvedValue({
+			name: 'line-9',
+			uri: 'http://sindit#line-9',
+			is_default: true
+		});
+		const lookups = api.getWorkspace.mock.calls.length;
+
+		settings.response!({ name: 'line 9' });
+
+		await waitFor(() => expect(titles()).toContain('Workspace Active'));
+		expect(api.switchWorkspace).toHaveBeenCalledWith('line 9');
+		expect(toasts().find((t) => t.title === 'Workspace Active')?.message).toContain('"line-9"');
+		expect(get(selectedWorkspace)).toBe('line-9');
+		expect(api.getWorkspace.mock.calls.length).toBe(lookups);
+	});
+
+	it('the dialog shows the message and does not submit', async () => {
+		const response = vi.fn();
+		openModal(CreateNew, {
+			type: 'component',
+			component: 'createNew',
+			meta: {
+				name: 'workspace',
+				validate: (n: string) => (existingWorkspace(n, workspaces) ? 'in use' : '')
+			},
+			response
+		});
+		const input = container.querySelector('#ws-name') as HTMLInputElement;
+
+		await fireEvent.input(input, { target: { value: 'plant 2' } });
+
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe('in use');
+		expect(button('Create Workspace')!.disabled).toBe(true);
+		await fireEvent.keyDown(container.querySelector('[role="dialog"]')!, { key: 'Enter' });
+		expect(response).not.toHaveBeenCalled();
+		expect(modals()).toHaveLength(1);
+	});
+
+	it('the dialog stays open while the create runs and when nothing was created', async () => {
+		let answer!: (created: boolean) => void;
+		// The name is taken while the create runs: the check knows it afterwards
+		let taken = false;
+		openModal(CreateNew, {
+			type: 'component',
+			component: 'createNew',
+			meta: { name: 'workspace', validate: () => (taken ? 'in use' : '') },
+			response: () => new Promise<boolean>((r) => (answer = r))
+		});
+		await fireEvent.input(container.querySelector('#ws-name')!, { target: { value: 'line 9' } });
+
+		await fireEvent.click(button('Create Workspace')!);
+		expect(button('Creating')!.disabled).toBe(true);
+		taken = true;
+		answer(false);
+		await waitFor(() =>
+			expect(container.querySelector('[role="alert"]')?.textContent).toBe('in use')
+		);
+		expect(button('Create Workspace')!.disabled).toBe(true);
+		expect(modals()).toHaveLength(1);
+		expect((container.querySelector('#ws-name') as HTMLInputElement).value).toBe('line 9');
+
+		taken = false;
+		await fireEvent.input(container.querySelector('#ws-name')!, { target: { value: 'line 10' } });
+		await fireEvent.click(button('Create Workspace')!);
+		answer(true);
+		await waitFor(() => expect(modals()).toHaveLength(0));
+	});
+
+	it('names are compared as the backend stores them', () => {
+		expect(storedWorkspaceName('plant 2')).toBe('plant-2');
+		expect(storedWorkspaceName('Größe_1')).toBe('Größe-1');
+		expect(storedWorkspaceName('https://example.org/ws#line-9')).toBe('line-9');
+		expect(storedWorkspaceName('http://example.org/a/b/')).toBe('b');
+		expect(existingWorkspace('Plant 2', workspaces)).toBeUndefined();
+	});
+});
+
+describe('deletes ask first and report failures (FE-37)', () => {
+	const connection = {
+		uri: 'http://sindit#ws-a/broker',
+		class_uri: nodeClasses.Connection,
+		label: 'Broker <b>A</b>',
+		host: 'broker.example',
+		port: 1883,
+		type: 'MQTT'
+	};
+
+	async function clickDeleteConnection() {
+		api.getAllNodesByClass.mockResolvedValue([connection]);
+		openPage(ConnectionsPage);
+		await waitFor(() => expect(container.textContent).toContain('Broker <b>A</b>'));
+		await fireEvent.click(container.querySelector('[title="Delete this connection"]')!);
+		return modals()[0];
+	}
+
+	it('a connection is deleted only after confirming', async () => {
+		api.deleteNode.mockResolvedValue(new Response(null, { status: 200 }));
+		const confirm = await clickDeleteConnection();
+
+		expect(confirm.type).toBe('confirm');
+		// The name is shown as text: Skeleton renders the body as HTML
+		expect(confirm.body).toContain('Broker &lt;b&gt;A&lt;/b&gt;');
+		expect(api.deleteNode).not.toHaveBeenCalled();
+
+		confirm.response!(false);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(api.deleteNode).not.toHaveBeenCalled();
+
+		await fireEvent.click(container.querySelector('[title="Delete this connection"]')!);
+		modals()[0].response!(true);
+
+		await waitFor(() => expect(titles()).toContain('Connection Deleted'));
+		expect(api.deleteNode).toHaveBeenCalledWith('http://sindit#ws-a/broker');
+		expect(container.textContent).not.toContain('Broker <b>A</b>');
+	});
+
+	it('a failed connection delete shows an error and keeps the connection', async () => {
+		api.deleteNode.mockRejectedValue(new Error('Error performing DELETE request 500'));
+		const confirm = await clickDeleteConnection();
+
+		confirm.response!(true);
+
+		await waitFor(() => expect(errors()).toHaveLength(1));
+		expect(errors()[0].message).toContain('500');
+		expect(titles()).not.toContain('Connection Deleted');
+		expect(container.textContent).toContain('Broker <b>A</b>');
+	});
+
+	it('a dataspace is deleted only after confirming', async () => {
+		api.deleteDataspaceManagement.mockResolvedValue(undefined);
+		openPage(DataspacesPage);
+		await waitFor(() => expect(container.textContent).toContain('EDC A'));
+
+		await fireEvent.click(container.querySelector('[title="Remove this dataspace node"]')!);
+		expect(modals()[0].type).toBe('confirm');
+		expect(api.deleteDataspaceManagement).not.toHaveBeenCalled();
+
+		modals()[0].response!(true);
+
+		await waitFor(() => expect(titles()).toContain('Dataspace Deleted'));
+		expect(api.deleteDataspaceManagement).toHaveBeenCalledWith('http://sindit#ws-a/edc');
+	});
+
+	it('escapes text for HTML', () => {
+		expect(escapeHtml(`<img src=x onerror="a('b')">&`)).toBe(
+			'&lt;img src=x onerror=&quot;a(&#39;b&#39;)&quot;&gt;&amp;'
+		);
+	});
+});

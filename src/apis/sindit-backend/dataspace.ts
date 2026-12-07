@@ -46,7 +46,10 @@ export async function deleteDataspaceManagement(nodeUri: string): Promise<void> 
 	}
 }
 
-export async function testDataspaceConnection(nodeUri: string): Promise<DataspaceManagement> {
+/** The backend's test answer: `healthy` false (with a `reason`, when it has one) is a failed test. */
+export type DataspaceTestResult = { healthy: boolean; reason?: string };
+
+export async function testDataspaceConnection(nodeUri: string): Promise<DataspaceTestResult> {
 	const url = `${API_BASE_ENDPOINT}/test_connection?uri=${encodeURIComponent(nodeUri)}`;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -77,7 +80,11 @@ export async function getDataspaceCatalog(nodeUri: string): Promise<any[]> {
 	}
 	return response.json();
 }
-export async function unpublishFromDataspace(dataspaceUri: string, nodeUris: string[]): Promise<void> {
+
+/** The URIs asked for, and those the dataspace connector confirmed removing. */
+export type DataspaceUnpublishResult = { requested: string[]; unpublished: string[] };
+
+export async function unpublishFromDataspace(dataspaceUri: string, nodeUris: string[]): Promise<DataspaceUnpublishResult> {
 	const url = `${API_BASE_ENDPOINT}/publish?uri=${encodeURIComponent(dataspaceUri)}`;
 	const response = await authenticatedFetch(url, {
 		method: 'DELETE',
@@ -87,9 +94,13 @@ export async function unpublishFromDataspace(dataspaceUri: string, nodeUris: str
 	if (!response.ok) {
 		throw new Error(`Error performing DELETE request ${url}: ${response.statusText}`);
 	}
+	return response.json();
 }
 
-export async function publishToDataspace(dataspaceUri: string, nodeUris: string[]): Promise<{ requested: string[]; published: string[] }> {
+/** The URIs asked for, and those the dataspace connector confirmed publishing. */
+export type DataspacePublishResult = { requested: string[]; published: string[] };
+
+export async function publishToDataspace(dataspaceUri: string, nodeUris: string[]): Promise<DataspacePublishResult> {
 	const url = `${API_BASE_ENDPOINT}/publish?uri=${encodeURIComponent(dataspaceUri)}`;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',

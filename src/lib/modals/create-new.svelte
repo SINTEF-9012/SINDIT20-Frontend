@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SvelteComponent } from 'svelte';
 	import { getModalStore } from '@skeletonlabs/skeleton';
+	import { get } from 'svelte/store';
 
 	export let parent: SvelteComponent;
 
@@ -8,14 +9,36 @@
 
 	let workspaceName = '';
 
-	$: isFormValid = workspaceName.trim().length > 0;
+	// The opener may check the name (e.g. against the names in use): a message keeps the
+	// dialog from submitting it (FE-36)
+	const validate: ((name: string) => string) | undefined = $modalStore[0]?.meta?.validate;
+	// Raised to run the check again for the same name (after the opener refused it)
+	let recheck = 0;
+	// (`recheck >= 0` is always true: it makes the check depend on it)
+	$: nameError =
+		recheck >= 0 && validate && workspaceName.trim() ? validate(workspaceName.trim()) : '';
+	$: isFormValid = workspaceName.trim().length > 0 && !nameError;
 
-	function handleCreate() {
-		if (!isFormValid) return;
-		if ($modalStore[0]?.response) {
-			$modalStore[0].response({ name: workspaceName.trim() });
+	let submitting = false;
+
+	// The opener's response may answer (also later, as a promise) false when it did nothing:
+	// the form then stays open for another try, with its check run again (FE-36)
+	async function handleCreate() {
+		if (!isFormValid || submitting) return;
+		const settings = $modalStore[0];
+		submitting = true;
+		let outcome: unknown;
+		try {
+			outcome = await settings?.response?.({ name: workspaceName.trim() });
+		} finally {
+			submitting = false;
 		}
-		modalStore.close();
+		if (outcome === false) {
+			recheck += 1;
+			return;
+		}
+		// Not another dialog opened meanwhile (e.g. after a sign-out closed this one)
+		if (get(modalStore)[0] === settings) modalStore.close();
 	}
 
 	function handleCancel() {
@@ -51,7 +74,12 @@
 					placeholder="my-workspace"
 					autofocus
 					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					aria-invalid={nameError ? 'true' : undefined}
+					aria-describedby={nameError ? 'ws-name-error' : undefined}
 				/>
+				{#if nameError}
+					<p id="ws-name-error" class="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">{nameError}</p>
+				{/if}
 			</div>
 		</div>
 
@@ -66,10 +94,10 @@
 			<button
 				type="button"
 				on:click={handleCreate}
-				disabled={!isFormValid}
+				disabled={!isFormValid || submitting}
 				class="px-4 py-2 rounded-xl text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
 			>
-				Create Workspace
+				{submitting ? 'Creating…' : 'Create Workspace'}
 			</button>
 		</div>
 	</div>

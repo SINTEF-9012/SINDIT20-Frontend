@@ -10,6 +10,7 @@
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
+	import { confirmDialog } from '$lib/utils/confirm';
 	import { RefreshCwIcon, CheckCircleIcon, XCircleIcon, Trash2Icon, Edit2Icon } from 'svelte-feather-icons';
 
 	const modalStore = getModalStore();
@@ -101,10 +102,19 @@
 		testingIds = new Set(testingIds).add(dataspace.id);
 		testingIds = testingIds; // trigger reactivity
 		try {
-			await dataspaceState.testConnection(dataspace.id);
+			const { healthy, reason } = await dataspaceState.testConnection(dataspace.id);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
-			toastState.add('Connection Tested', `Connection to "${dataspace.endpoint}" tested successfully.`, 'info');
+			if (healthy) {
+				toastState.add('Connection Tested', `The connector at "${dataspace.endpoint}" is reachable.`, 'info');
+			} else {
+				// The backend answers a failed test with healthy: false (FE-16)
+				toastState.add(
+					'Test Failed',
+					`The connector at "${dataspace.endpoint}" is not reachable${reason ? `: ${reason}` : ''}.`,
+					'error'
+				);
+			}
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
@@ -136,7 +146,19 @@
 		}
 	}
 
-	async function onDelete(dataspace: DataspaceManagement) {
+	// A delete runs only after the user confirmed it (FE-37)
+	function onDelete(dataspace: DataspaceManagement) {
+		modalStore.trigger(
+			confirmDialog(
+				'Delete dataspace',
+				`Delete the dataspace "${dataspace.label || dataspace.endpoint}"? This cannot be undone.`,
+				'Delete',
+				() => deleteDataspace(dataspace)
+			)
+		);
+	}
+
+	async function deleteDataspace(dataspace: DataspaceManagement) {
 		const scope = currentScope();
 		try {
 			await dataspaceState.delete(dataspace.id);
@@ -172,10 +194,19 @@
 		const key = `${dataspace.id}::${assetUri}`;
 		unpublishingIds = new Set(unpublishingIds).add(key);
 		try {
-			await dataspaceState.unpublishAsset(dataspace.id, assetUri);
+			const removed = await dataspaceState.unpublishAsset(dataspace.id, assetUri);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
-			toastState.add('Asset Unpublished', `Asset removed from "${dataspace.endpoint}".`, 'info');
+			if (removed) {
+				toastState.add('Asset Unpublished', `Asset removed from "${dataspace.endpoint}".`, 'info');
+			} else {
+				// The connector didn't confirm it: partners may still be offered the asset (FE-16)
+				toastState.add(
+					'Unpublish Not Confirmed',
+					`The connector at "${dataspace.endpoint}" did not confirm removing the asset; partners may still see it. Unpublish it again, or use Sync once the connector is reachable.`,
+					'error'
+				);
+			}
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;

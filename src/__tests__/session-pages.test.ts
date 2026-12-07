@@ -134,6 +134,8 @@ describe('a workspace switch that finishes while a list page is open', () => {
 				'button[title="Delete this connection"]'
 			)!;
 			remove.click();
+			// The delete runs once confirmed (FE-37)
+			get(states.modalStore)[0].response!(true);
 			await waitFor(() =>
 				expect(
 					get(states.toastState.toasts)

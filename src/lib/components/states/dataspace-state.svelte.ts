@@ -82,16 +82,19 @@ export class DataspacesState {
 
 	// The mutations below change the list only in the session scope they started in; an
 	// answer from an earlier one rejects with StaleResponseError (FE-05)
-	async testConnection(id: string) {
+	/**
+	 * Tests the connection; the backend answers 200 also for a failed test, so the answer's
+	 * `healthy` is the result (FE-16). Returns it, with the backend's reason for a failure.
+	 */
+	async testConnection(id: string): Promise<{ healthy: boolean; reason?: string }> {
 		const scope = currentScope();
-		const updated = await testDataspaceConnectionQuery(id);
+		const result = await testDataspaceConnectionQuery(id);
 		throwIfStale(scope, 'dataspace test');
-		const dataspace: DataspaceManagement = {
-			...this.getDataspace(id)!,
-			isActive: (updated as any).healthy ?? (updated as any).isActive ?? false
-		};
-		this.updateDataspace(dataspace);
-		return dataspace;
+		const healthy = result?.healthy === true;
+		const reason = typeof result?.reason === 'string' && result.reason ? result.reason : undefined;
+		const current = this.getDataspace(id);
+		if (current) this.updateDataspace({ ...current, isActive: healthy });
+		return { healthy, reason };
 	}
 
 	async sync(id: string) {
@@ -105,10 +108,17 @@ export class DataspacesState {
 		this.deleteDataspace(id);
 	}
 
-	async unpublishAsset(dataspaceId: string, assetUri: string) {
+	/**
+	 * Unpublishes an asset. The backend drops it from the dataspace's list whatever the
+	 * connector did and names the assets the connector confirmed removing (FE-16): one it
+	 * didn't confirm may still be offered to partners, so it stays in the list shown (until
+	 * the list is loaded again) and false is returned.
+	 */
+	async unpublishAsset(dataspaceId: string, assetUri: string): Promise<boolean> {
 		const scope = currentScope();
-		await unpublishFromDataspaceQuery(dataspaceId, [assetUri]);
+		const result = await unpublishFromDataspaceQuery(dataspaceId, [assetUri]);
 		throwIfStale(scope, 'dataspace unpublish');
+		if (!uriList(result?.unpublished).includes(assetUri)) return false;
 		const current = this.getDataspace(dataspaceId);
 		if (current) {
 			const updated: DataspaceManagement = {
@@ -119,24 +129,36 @@ export class DataspacesState {
 			};
 			this.updateDataspace(updated);
 		}
+		return true;
 	}
 
-	async publishAssets(dataspaceId: string, nodeUris: string[]) {
+	/**
+	 * Publishes assets. The backend names those the connector confirmed publishing (FE-16):
+	 * only these are added to the list shown; the others are returned as `notPublished`.
+	 */
+	async publishAssets(
+		dataspaceId: string,
+		nodeUris: string[]
+	): Promise<{ published: string[]; notPublished: string[] }> {
 		const scope = currentScope();
-		await publishToDataspaceQuery(dataspaceId, nodeUris);
+		const result = await publishToDataspaceQuery(dataspaceId, nodeUris);
 		throwIfStale(scope, 'dataspace publish');
+		const confirmed = new Set(uriList(result?.published));
+		const published = nodeUris.filter((u) => confirmed.has(u));
+		const notPublished = nodeUris.filter((u) => !confirmed.has(u));
 		const current = this.getDataspace(dataspaceId);
-		if (current) {
+		if (current && published.length > 0) {
 			const existingUris = new Set(
 				(current.dataspaceAssets ?? []).map((a: any) => a.uri ?? a)
 			);
 			const newAssets = [
 				...(current.dataspaceAssets ?? []),
-				...nodeUris.filter((u) => !existingUris.has(u)).map((u) => ({ uri: u }))
+				...published.filter((u) => !existingUris.has(u)).map((u) => ({ uri: u }))
 			];
 			const updated: DataspaceManagement = { ...current, dataspaceAssets: newAssets };
 			this.updateDataspace(updated);
 		}
+		return { published, notPublished };
 	}
 
 	async create(node: Partial<DataspaceManagement> & { uri?: string }): Promise<DataspaceManagement> {
@@ -160,6 +182,11 @@ export class DataspacesState {
 		this.addDataspace(dataspace);
 		return dataspace;
 	}
+}
+
+/** The strings of a URI list in a backend answer (none if it isn't a list). */
+function uriList(value: unknown): string[] {
+	return Array.isArray(value) ? value.filter((u): u is string => typeof u === 'string') : [];
 }
 
 export function getDataspacesState(): DataspacesState {

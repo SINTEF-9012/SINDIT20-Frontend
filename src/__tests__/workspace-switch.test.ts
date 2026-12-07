@@ -234,7 +234,7 @@ describe('opening the page and creating a workspace (FE-04, FE-05)', () => {
 		expect(get(states.nodesState.visualizableNodes)).toEqual([]);
 		active.resolve({ name: 'ws-new', uri: 'http://sindit#ws-new' });
 		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-new'));
-		await waitFor(() => expect(toastTitles()).toContain('Workspace Created'));
+		await waitFor(() => expect(toastTitles()).toContain('Workspace Active'));
 	});
 
 	it('reports a created workspace it could not confirm as active', async () => {
@@ -244,7 +244,7 @@ describe('opening the page and creating a workspace (FE-04, FE-05)', () => {
 		await createWorkspace('ws-new');
 
 		await waitFor(() => expect(toastTitles()).toContain('Error'));
-		expect(toastTitles()).not.toContain('Workspace Created');
+		expect(toastTitles()).not.toContain('Workspace Active');
 		expect(get(selectedWorkspace)).toBe('');
 		// Which workspace is active is unknown: writes stay refused
 		expect(get(workspaceUnconfirmed)).toBe(true);
@@ -375,7 +375,7 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 
 		await waitFor(() => expect(toastTitles()).toContain('Workspace Active'));
 		expect(toastTitles()).not.toContain('Error');
-		expect(toastTitles()).not.toContain('Workspace Created');
+		expect(toastTitles().filter((t) => t === 'Workspace Active')).toHaveLength(1);
 		expect(get(selectedWorkspace)).toBe('ws-new');
 	});
 
@@ -403,13 +403,14 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 		await openWorkspaces();
 		api.getWorkspace.mockRejectedValueOnce(new Error('Gateway Timeout'));
 		const list = deferred<unknown>();
-		api.listWorkspaces.mockReturnValueOnce(list.promise);
+		// The name check before the switch reads the list, then the list after it waits
+		api.listWorkspaces.mockResolvedValueOnce(workspaces).mockReturnValueOnce(list.promise);
 		const create = Array.from(container.querySelectorAll('button')).find((b) =>
 			b.textContent?.includes('Create Workspace')
 		)!;
 		await fireEvent.click(create);
 		get(states.modalStore)[0].response!({ name: 'ws-new' });
-		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(3));
 		expect(get(workspaceUnconfirmed)).toBe(true);
 
 		// The page opened again meanwhile confirms the active workspace
@@ -448,6 +449,6 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 		expect(get(isWorkspaceSelected)).toBe(true);
 		expect(get(workspaceUnconfirmed)).toBe(false);
 		// The create reports the workspace the latest lookup named, not an error
-		expect(toastTitles().slice(toastsBefore)).toEqual(['Workspace Created']);
+		expect(toastTitles().slice(toastsBefore)).toEqual(['Workspace Active']);
 	});
 });

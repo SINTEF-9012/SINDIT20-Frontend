@@ -12,6 +12,7 @@
     import { RefreshCwIcon, CheckCircleIcon, XCircleIcon, ZapIcon, Edit2Icon, Trash2Icon } from "svelte-feather-icons";
     import { getToastState } from "$lib/components/states/toast-state.svelte";
     import LoadError from "$lib/components/load-error.svelte";
+    import { confirmDialog } from "$lib/utils/confirm";
 
     const modalStore = getModalStore();
     const connectionsState = getConnectionsState();
@@ -78,9 +79,18 @@
         loadConnections();
     }
 
+    // A delete runs only after the user confirmed it: it also stops the connection's
+    // properties (FE-37)
     function handleDeleteConnection(event: MouseEvent, connection: Connection) {
         event.preventDefault();
-        onDeleteConnection(connection);
+        modalStore.trigger(
+            confirmDialog(
+                'Delete connection',
+                `Delete the connection "${connection.connectionName}"? Properties that read through it stop receiving data. This cannot be undone.`,
+                'Delete',
+                () => onDeleteConnection(connection)
+            )
+        );
     }
 
     async function onRefreshConnections() {
@@ -131,7 +141,6 @@
 
     async function onDeleteConnection(connection: Connection): Promise<void> {
         const scope = currentScope();
-        console.log("Deleting connection", connection);
         try {
             await deleteNodeQuery(connection.id);
         } catch (err) {
@@ -148,6 +157,7 @@
         if (!isCurrentScope(scope)) return;
         connectionsState.deleteConnection(connection.id);
         connections = connectionsState.connections;
+        toastState.add('Connection Deleted', `Connection "${connection.connectionName}" has been deleted.`, 'info');
     }
 
     let testingConnectionId: string | null = null;
