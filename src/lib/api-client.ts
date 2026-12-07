@@ -4,6 +4,7 @@ import { get } from 'svelte/store';
 import {
 	AuthError,
 	NetworkError,
+	SIGN_IN_ENDED_HEADER,
 	StaleResponseError,
 	WorkspaceSwitchRunningError
 } from '$lib/errors';
@@ -56,7 +57,12 @@ export async function authenticatedFetch(
 		}
 
 		// A 401 to a request of an earlier sign-in says nothing about the current one: it
-		// doesn't sign the current user out (FE-04)
+		// doesn't sign the current user out (FE-04). Nor does the proxy's answer to a request
+		// whose sign-in ended during a token renewal, also when this tab did not see the newer
+		// sign-in (it was made in another tab) (FE-11).
+		if (response.headers.get(SIGN_IN_ENDED_HEADER) === 'true') {
+			throw new StaleResponseError(url);
+		}
 		if (response.status === 401 && !isCurrentLogin(login)) {
 			throw new StaleResponseError(url);
 		}

@@ -85,6 +85,13 @@ export class StaleResponseError extends SinditError {
 	}
 }
 
+/**
+ * Header of the proxy's answer to a request whose sign-in ended while the proxy renewed its
+ * token (FE-11): the page drops the answer and does not sign out, since the browser may
+ * already hold a newer sign-in (also when another tab made it).
+ */
+export const SIGN_IN_ENDED_HEADER = 'x-sindit-sign-in-ended';
+
 /** Whether `error` is an answer dropped because its session scope ended. */
 export function isStaleResponse(error: unknown): error is StaleResponseError {
 	return error instanceof StaleResponseError;

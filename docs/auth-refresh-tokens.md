@@ -15,6 +15,13 @@ browser cookie so it can log in again when the backend token expires.
   (`handleProxy`). If the backend answers 401, it calls `getToken(username, password)`
   again and stores the new `api_token`.
 - Logout clears the three cookies.
+- Since fix plan step F3.2 (FE-11), each sign-in also gets a random id (`session_id`), and
+  its token is stored in `api_token_<id>` (sessions from before keep `api_token`). A
+  renewal can only write its own sign-in's token cookie; one whose sign-in ended while it
+  ran (sign-out, or another sign-in in the same browser) stores nothing and answers 409
+  with `x-sindit-sign-in-ended`, which the page drops without signing out. Token cookies of
+  other sign-ins are removed. The sign-in id stays useful when refresh tokens replace the
+  password cookie.
 
 The cookies are `httpOnly`, `secure` and `sameSite: strict`, which blocks page scripts,
 plain HTTP and cross-site requests. The remaining risks:
