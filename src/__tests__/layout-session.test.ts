@@ -1,0 +1,193 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
+import { get } from 'svelte/store';
+import {
+	backendNodesData,
+	canvasDataLoadedForWorkspace,
+	isWorkspaceSelected,
+	rightPanelState,
+	selectedNodes,
+	selectedWorkspace
+} from '$lib/stores';
+import { authenticatedFetch } from '$lib/api-client';
+import type { SessionStates } from '$lib/session-state';
+import type { AbstractAsset, DataspaceManagement, Relationship } from '$lib/types';
+
+// Sign-out in the root layout (FE-04): the forced sign-out after a 401 clears every user- and
+// workspace-scoped state, as the Log Out button does, so whoever signs in next in the tab
+// sees none of it. Transient failures keep the session (F1.4b). The proxy is mocked.
+
+vi.mock('$app/environment', () => ({ browser: true }));
+
+import LayoutHarness from './harness/LayoutHarness.svelte';
+
+const STORAGE_KEY = 'sindit_auth_user';
+let states!: SessionStates;
+let container: HTMLElement;
+// The workspace the proxy reports as active
+let activeWorkspace = 'ws-a';
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function jsonResponse(body: unknown, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { 'Content-Type': 'application/json' }
+	});
+}
+
+function proxy(url: string): Response {
+	if (url.includes('endpoint=health/live')) return new Response(null, { status: 204 });
+	if (url.includes('endpoint=ws/get')) {
+		return jsonResponse({ name: activeWorkspace, uri: `http://sindit#${activeWorkspace}` });
+	}
+	if (url.includes('endpoint=login')) return jsonResponse({ success: true });
+	if (url.includes('endpoint=users/me')) return jsonResponse({});
+	if (url.includes('endpoint=logout')) return jsonResponse({ success: true });
+	if (url.includes('endpoint=kg/unavailable')) return jsonResponse({ error: 'Bad Gateway' }, 502);
+	return jsonResponse({});
+}
+
+const calls = (endpoint: string) =>
+	fetchMock.mock.calls.filter(([url]) => String(url).includes(`endpoint=${endpoint}`));
+const toastTitles = () => get(states.toastState.toasts).map((t) => t.title);
+const button = (label: string) =>
+	container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+/** Opens the app for a user whose session cookie is still valid. */
+async function openSignedIn() {
+	localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+	({ container } = render(LayoutHarness, {
+		props: { onStates: (s: SessionStates) => (states = s) }
+	}));
+	await waitFor(() => expect(button('Account')).not.toBeNull());
+	await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
+}
+
+/** What user A has on screen in workspace A. */
+function fillSession() {
+	states.nodesState.addVisualizableNode({
+		id: 'ws-a/pump',
+		nodeType: 'AbstractAsset',
+		nodeName: 'Pump',
+		description: '',
+		assetProperties: [],
+		position: { x: 1, y: 1 }
+	} as AbstractAsset);
+	states.propertiesState.addAbstractAssetProperty('ws-a/flow', 'Flow', '', '', '');
+	states.connectionsState.addConnectionNode('ws-a/broker', 'Broker', '', 'h', 1883, 'MQTT', false);
+	states.linksState.setRelationships([{ id: 'rel-a' } as Relationship]);
+	states.dataspacesState.addDataspace({ id: 'ds-a' } as DataspaceManagement);
+	backendNodesData.set([{ uri: 'http://sindit#ws-a/pump' }]);
+	canvasDataLoadedForWorkspace.set('ws-a');
+	selectedNodes.set(['ws-a/pump']);
+	rightPanelState.set({ type: 'node', mode: 'update', data: { id: 'ws-a/pump' } });
+	states.toastState.add('Node Created', 'AbstractAsset "Pump" has been created.');
+}
+
+function expectNothingOfTheSession() {
+	expect(get(states.nodesState.visualizableNodes)).toEqual([]);
+	expect(get(states.propertiesState.properties)).toEqual([]);
+	expect(get(states.connectionsState.connections)).toEqual([]);
+	expect(get(states.linksState.relationships)).toEqual([]);
+	expect(get(states.dataspacesState.dataspaces)).toEqual([]);
+	expect(get(backendNodesData)).toEqual([]);
+	expect(get(canvasDataLoadedForWorkspace)).toBe('');
+	expect(get(selectedNodes)).toEqual([]);
+	expect(get(rightPanelState)).toEqual({ type: null, mode: 'create' });
+	expect(get(selectedWorkspace)).toBe('');
+	expect(get(isWorkspaceSelected)).toBe(false);
+	expect(toastTitles()).not.toContain('Node Created');
+	expect(container.textContent).not.toContain('ws-a');
+}
+
+beforeEach(() => {
+	localStorage.clear();
+	activeWorkspace = 'ws-a';
+	selectedWorkspace.set('');
+	isWorkspaceSelected.set(false);
+	fetchMock = vi.fn(async (url: string | URL) => proxy(String(url)));
+	vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+	localStorage.clear();
+	rightPanelState.set({ type: null, mode: 'create' });
+	selectedNodes.set([]);
+	canvasDataLoadedForWorkspace.set('');
+	backendNodesData.set([]);
+});
+
+describe('forced sign-out (FE-04)', () => {
+	it('clears everything of the session when an API call gets a 401', async () => {
+		await openSignedIn();
+		fillSession();
+
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		expectNothingOfTheSession();
+		await waitFor(() => expect(calls('logout')).toHaveLength(1));
+		await waitFor(() => expect(toastTitles()).toEqual(['Signed out']));
+	});
+
+	it('loads the workspace of whoever signs in next', async () => {
+		await openSignedIn();
+		fillSession();
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+
+		// Another user signs in in the same tab; their active workspace is B
+		activeWorkspace = 'ws-b';
+		await fireEvent.click(button('Sign in')!);
+		const username = container.ownerDocument.querySelector<HTMLInputElement>('#sign-in-username')!;
+		const password = container.ownerDocument.querySelector<HTMLInputElement>('#sign-in-password')!;
+		await fireEvent.input(username, { target: { value: 'user-b' } });
+		await fireEvent.input(password, { target: { value: 'not-a-real-password' } });
+		await fireEvent.submit(username.form!);
+
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		expect(get(states.nodesState.visualizableNodes)).toEqual([]);
+	});
+
+	it('keeps the session when the backend is only unreachable (502)', async () => {
+		await openSignedIn();
+		fillSession();
+
+		const response = await authenticatedFetch('/api/proxy?endpoint=kg/unavailable');
+
+		expect(response.status).toBe(502);
+		expect(button('Account')).not.toBeNull();
+		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect(calls('logout')).toHaveLength(0);
+	});
+
+	it('stops listening for forced sign-outs when the layout is destroyed', async () => {
+		await openSignedIn();
+		cleanup();
+
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await new Promise((r) => setTimeout(r, 10));
+
+		expect(calls('logout')).toHaveLength(0);
+	});
+});
+
+describe('Log Out (FE-04)', () => {
+	it('clears everything of the session', async () => {
+		await openSignedIn();
+		fillSession();
+
+		await fireEvent.click(button('Account')!);
+		const logOut = Array.from(container.ownerDocument.querySelectorAll('button')).find(
+			(b) => b.textContent?.trim() === 'Log Out'
+		)!;
+		await fireEvent.click(logOut);
+
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		expectNothingOfTheSession();
+		await waitFor(() => expect(toastTitles()).toEqual(['Signed out']));
+	});
+});

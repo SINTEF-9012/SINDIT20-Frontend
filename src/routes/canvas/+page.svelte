@@ -19,6 +19,7 @@ import { backendNodesData, selectedWorkspace, canvasDataLoadedForWorkspace, kgRe
 import { getNodeIdFromBackendUri, addNodesToStates } from '$lib/utils';
 import { isVisualizablePropertyType } from '$lib/utils/validators';
 import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
+import { currentScope, isCurrentScope } from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
 	import {
@@ -94,7 +95,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	});
 	$: redrawScheduler.update(
 		graphSnapshot($visualizableNodes, drawableLinks(allLinks, $visualizableNodes)),
-		isRefreshing || isLoadingCanvasData
+		isLoadingGraph
 	);
 
 	let isCreateNodeMode: boolean;
@@ -139,8 +140,24 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		// Navigate to selected node in JSON editor
 		navigateToNodeInEditor(value);
 	});
-	// Reload full KG when RightPanel signals a mutation (create/update/delete)
-	kgRefreshTrigger.subscribe((val) => {
+	// Loading (FE-05, FE-06). One loader fills the stores, for the first load and for
+	// refreshes; a request while it runs queues one more run after it, so the last request
+	// ends in the latest state. A run writes nothing once its page is destroyed, the session
+	// scope (sign-out, workspace switch) or the workspace changed, or a newer run took over.
+	// Declared before the subscriptions below, which may request a load.
+	let canvasDestroyed = false;
+	let isLoadingGraph = false; // a load or refresh is filling the stores
+	let loadQueued = false; // a load is due if the workspace shown isn't loaded yet
+	let refreshQueued = false; // a reload of the stored graph is due
+	let loadRun = 0; // the loop that owns the queue
+	let loadRunKey = ''; // the session scope and workspace its current run started in
+
+	// Reload full KG when RightPanel signals a mutation (create/update/delete). The value
+	// the trigger holds when the page opens was requested before it: not a request to it.
+	let seenRefreshRequest = get(kgRefreshTrigger);
+	const unsubscribeRefreshTrigger = kgRefreshTrigger.subscribe((val) => {
+		if (val === seenRefreshRequest) return;
+		seenRefreshRequest = val;
 		if (val > 0) refreshData();
 	});
     $: content = {
@@ -283,7 +300,7 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	// Function to apply different layout algorithms
 	function applyLayout() {
 		if (canvasDestroyed) return;
-		if (isRefreshing || isLoadingCanvasData) {
+		if (isLoadingGraph) {
 			// The drawn nodes are what a refresh restores positions and pins from: switch the
 			// layout once the loaded data is in the stores
 			layoutDeferred = true;
@@ -413,12 +430,64 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		});
 	}
 
-	// Function to refresh data from backend
-	let isRefreshing = false;
-	async function refreshData() {
-		// Prevent concurrent refreshes — if one is already running, skip
-		if (isRefreshing) return;
-		isRefreshing = true;
+	// Reload the graph from the backend (after a change, or the Refresh button)
+	function refreshData() {
+		requestLoad('refresh');
+	}
+
+	// Load the graph of the selected workspace (first visit, workspace not loaded yet)
+	function loadCanvasData() {
+		requestLoad('load');
+	}
+
+	function loadKey() {
+		return `${currentScope()}\n${get(selectedWorkspace)}`;
+	}
+
+	function requestLoad(kind: 'load' | 'refresh') {
+		if (canvasDestroyed) return;
+		if (kind === 'refresh') refreshQueued = true;
+		else loadQueued = true;
+		// A run started in an earlier session scope or workspace writes nothing more: the new
+		// request doesn't wait for its answers
+		if (!isLoadingGraph || loadRunKey !== loadKey()) void runLoads();
+	}
+
+	async function runLoads() {
+		const run = ++loadRun;
+		isLoadingGraph = true;
+		let first = true;
+		try {
+			while (run === loadRun && !canvasDestroyed && (refreshQueued || loadQueued)) {
+				const refresh = refreshQueued;
+				// A load queued behind another run is due only if that one didn't load the
+				// workspace shown now
+				const due =
+					refresh || first || get(canvasDataLoadedForWorkspace) !== get(selectedWorkspace);
+				refreshQueued = false;
+				loadQueued = false;
+				first = false;
+				if (due) await loadGraph(run, refresh);
+			}
+		} finally {
+			if (run === loadRun) {
+				isLoadingGraph = false;
+				applyDeferredLayout();
+			}
+		}
+	}
+
+	/** One load: clear the stores and fill them from the backend. */
+	async function loadGraph(run: number, refresh: boolean) {
+		loadRunKey = loadKey();
+		const scope = currentScope();
+		const workspace = get(selectedWorkspace);
+		// The answers belong to this page, this run, the session scope and the workspace
+		const current = () =>
+			!canvasDestroyed &&
+			run === loadRun &&
+			isCurrentScope(scope) &&
+			get(selectedWorkspace) === workspace;
 		try {
 			// Clear all existing state data before loading new data
 			nodesState.deleteAllNodes();
@@ -427,40 +496,49 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 			linksState.setRelationships([]);
 
 			const nodes = await getNodesBackendQuery();
-			await addNodesToStates(nodes, nodesState, propertiesState, connectionsState);
-			// Nothing is redrawn while the refresh runs, so the simulation still holds the drawn
-			// nodes, with any move or pin made meanwhile: put those into the refilled store
-			const drawn = simulation ? simulation.nodes() : [];
-			nodesState.visualizableNodes.update((loaded) => withDrawnPositions(loaded, drawn));
-
-			// Fetch relationships after nodes are loaded
-			try {
-				const relationships = await getAllRelationships();
-				linksState.setRelationships(relationships || []);
-			} catch (relError) {
-				console.warn('No relationships found or error loading relationships:', relError);
-				linksState.setRelationships([]);
+			if (!current()) return;
+			await addNodesToStates(nodes, nodesState, propertiesState, connectionsState, current);
+			if (!current()) return;
+			if (refresh) {
+				// Nothing is redrawn while the refresh runs, so the simulation still holds the
+				// drawn nodes, with any move or pin made meanwhile: put those into the refilled store
+				const drawn = simulation ? simulation.nodes() : [];
+				nodesState.visualizableNodes.update((loaded) => withDrawnPositions(loaded, drawn));
 			}
 
+			// Fetch relationships after nodes are loaded
+			let relationships: Awaited<ReturnType<typeof getAllRelationships>> = [];
+			try {
+				relationships = (await getAllRelationships()) || [];
+			} catch (relError) {
+				if (current()) {
+					console.warn('No relationships found or error loading relationships:', relError);
+				}
+			}
+			if (!current()) return;
+			linksState.setRelationships(relationships);
+
 			// Update JSON editor content after data refresh
-			if (jsonEditor && jsonEditor.update) {
+			if (refresh && jsonEditor && jsonEditor.update) {
 				content = {
 					text: undefined,
 					json: $backendNodesData,
 				};
 			}
 
-			// Keep canvasDataLoadedForWorkspace in sync so the reactive loader
-			// does not trigger loadCanvasData() in parallel with this refresh
-			canvasDataLoadedForWorkspace.set($selectedWorkspace);
+			// Mark that data has been loaded for this workspace, so the reactive loader
+			// doesn't load it again
+			canvasDataLoadedForWorkspace.set(workspace);
 
 			// A fixed layout is applied again by the redraw when the set of nodes changed
 			// (redrawForDataChange); otherwise the nodes stay where they are
 		} catch (error) {
-			console.error('Error refreshing workspace data:', error);
-		} finally {
-			isRefreshing = false;
-			applyDeferredLayout();
+			if (current()) {
+				console.error(
+					refresh ? 'Error refreshing workspace data:' : 'Error loading canvas data:',
+					error
+				);
+			}
 		}
 	}
 
@@ -602,8 +680,6 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		isToolboxCollapsed = !isToolboxCollapsed;
 	}
 
-	let isLoadingCanvasData = false;
-
 	// Save layout type to localStorage when it changes
 	$: if (typeof localStorage !== 'undefined' && layoutType) {
 		localStorage.setItem('canvasLayoutType', layoutType);
@@ -646,42 +722,6 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 		// Data loading is cached, so this won't reload data unless workspace changed
 		initializeD3ForceGraph();
 	});
-
-	// Load data specifically for canvas page
-	async function loadCanvasData() {
-		if (isLoadingCanvasData) {
-			return;
-		}
-
-		isLoadingCanvasData = true;
-		try {
-			// Clear existing state data before loading
-			nodesState.deleteAllNodes();
-			propertiesState.deleteAllProperties();
-			connectionsState.deleteAllConnections();
-			linksState.setRelationships([]);
-
-			const nodes = await getNodesBackendQuery();
-			await addNodesToStates(nodes, nodesState, propertiesState, connectionsState);
-
-			// Fetch relationships after nodes are loaded
-			try {
-				const relationships = await getAllRelationships();
-				linksState.setRelationships(relationships || []);
-			} catch (relError) {
-				console.warn('No relationships found or error loading relationships:', relError);
-				linksState.setRelationships([]);
-			}
-
-			// Mark that data has been loaded for this workspace
-			canvasDataLoadedForWorkspace.set($selectedWorkspace);
-		} catch (error) {
-			console.error('Error loading canvas data:', error);
-		} finally {
-			isLoadingCanvasData = false;
-			applyDeferredLayout();
-		}
-	}
 
 	// Wrap a node label into multiple <tspan> lines so long names are fully visible
 	function wrapNodeLabel(textEl: SVGTextElement, name: string) {
@@ -2029,12 +2069,12 @@ import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/
 	}
 
 	// Store for cleanup variables
-	let canvasDestroyed = false;
 	let pendingFit: ReturnType<typeof setTimeout> | null = null;
 	let simulation: d3.Simulation<D3Node, undefined>;
 
 	onDestroy(() => {
 		canvasDestroyed = true;
+		unsubscribeRefreshTrigger();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress

@@ -3,6 +3,7 @@ import { writable, get } from 'svelte/store';
 import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { nodeClasses } from '$lib/stores';
+import { currentScope, isCurrentScope } from '$lib/session-state';
 import {
 	getAllNodesByClass as getAllNodesByClassQuery,
 	createConnectionNode as createConnectionNodeQuery
@@ -77,7 +78,10 @@ export class Connections {
 	async updateConnectionsFromBackend() {
 		const connections_node_class = nodeClasses['Connection'];
 		// Fetch ALL connections using pagination to ensure we get every connection
+		const scope = currentScope();
 		const backendNodes = await getAllNodesByClassQuery(connections_node_class);
+		// Signed out or switched workspace meanwhile: the list belongs to the earlier one
+		if (!isCurrentScope(scope)) return;
 
 		// Clear existing connections first
 		this.deleteAllConnections();

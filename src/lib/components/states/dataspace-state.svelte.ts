@@ -2,6 +2,7 @@ import type { DataspaceManagement } from '$lib/types';
 import { writable, get } from 'svelte/store';
 import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
+import { currentScope, isCurrentScope } from '$lib/session-state';
 import {
 	getAllDataspaces as getAllDataspacesQuery,
 	createDataspaceManagement as createDataspaceManagementQuery,
@@ -50,7 +51,10 @@ export class DataspacesState {
 
 	async updateDataspacesFromBackend() {
 		try {
+			const scope = currentScope();
 			const backendNodes = await getAllDataspacesQuery();
+			// Signed out or switched workspace meanwhile: the list belongs to the earlier one
+			if (!isCurrentScope(scope)) return;
 			this.dataspaces.set([]);
 			backendNodes.forEach((node: any) => {
 				const dataspace: DataspaceManagement = {
