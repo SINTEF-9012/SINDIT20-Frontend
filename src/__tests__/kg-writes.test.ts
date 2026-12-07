@@ -15,7 +15,8 @@ import {
 	createPropertyCollectionNode,
 	updateNode
 } from '$apis/sindit-backend/kg';
-import type { AbstractAssetProperty, PropertyCollection } from '$lib/types';
+import type { NewPropertyCollection } from '$apis/sindit-backend/kg';
+import type { AbstractAssetProperty } from '$lib/types';
 
 const BASE = process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI ?? 'http://';
 const uri = (id: string) => `${BASE}${id}`;
@@ -193,7 +194,7 @@ describe('create helpers keep the asset type and the connection (FE-21)', () => 
 
 describe('a property collection lists its members as references (F6.4)', () => {
 	it('sends a plain string entry as a reference instead of throwing', async () => {
-		const collection = {
+		const collection: NewPropertyCollection = {
 			id: 'ws/readings',
 			nodeType: 'PropertyCollection',
 			propertyName: 'Readings',
@@ -204,7 +205,7 @@ describe('a property collection lists its members as references (F6.4)', () => {
 				{ uri: uri('ws/level') },
 				{ id: 'ws/temp', nodeType: 'AbstractAssetProperty', propertyName: 'T', description: '' }
 			]
-		} as unknown as PropertyCollection;
+		};
 
 		await createPropertyCollectionNode(collection);
 
