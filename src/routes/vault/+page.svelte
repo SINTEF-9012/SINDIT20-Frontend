@@ -42,7 +42,7 @@
 		} catch (err) {
 			if (run !== loadRuns) return;
 			loadFailed = true;
-			if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
+			if (err instanceof AuthError) {
 				toastState.add('Authentication Required', 'You must sign in to view the vault.', 'error');
 			} else {
 				toastState.add('Error', 'Failed to load vault secrets.', 'error');

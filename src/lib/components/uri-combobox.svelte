@@ -27,32 +27,39 @@
 	// ---- State ----
 	let inputEl: HTMLInputElement;
 	let wrapperEl: HTMLDivElement;
-	let query = '';          // tracks what the user is typing (may differ from value)
+	let query = value ?? ''; // what the user types (may differ from value); starts at the mounted value (FE-28)
 	let suggestions: Array<{ uri: string; label: string }> = [];
 	let open = false;
 	let activeIndex = -1;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 	let prevValue = value;  // track last externally-set value
+	let searchRun = 0; // the latest search; an older one's answer is dropped (FE-46)
 
 	// Sync query only when value is changed from outside (e.g. prefill / reset),
 	// not when the user is typing (which updates value via handleInput).
 	beforeUpdate(() => {
 		if (value !== prevValue) {
-			query = value;
+			query = value ?? '';
 			prevValue = value;
 		}
 	});
+
+	// An item may come without a label (or URI): it is matched on what it has
+	const lowered = (text: unknown) => (typeof text === 'string' ? text.toLowerCase() : '');
 
 	function filterStatic(q: string) {
 		if (!q.trim()) return staticItems.slice(0, 20);
 		const lower = q.toLowerCase();
 		return staticItems
-			.filter(
-				(item) =>
-					item.label.toLowerCase().includes(lower) ||
-					item.uri.toLowerCase().includes(lower)
-			)
+			.filter((item) => lowered(item.label).includes(lower) || lowered(item.uri).includes(lower))
 			.slice(0, 20);
+	}
+
+	/** Ends a pending search: its answer, if any, is dropped. */
+	function cancelSearch() {
+		searchRun++;
+		if (debounceTimer) clearTimeout(debounceTimer);
+		debounceTimer = null;
 	}
 
 	// Opens the full unfiltered list and highlights the current value if it's in the list.
@@ -73,6 +80,7 @@
 	async function handleInput() {
 		value = query; // keep bound value in sync as user types
 		activeIndex = -1;
+		cancelSearch();
 
 		if (!query.trim()) {
 			// Cleared input — show the full list
@@ -81,19 +89,22 @@
 		}
 
 		if (searchFn) {
-			if (debounceTimer) clearTimeout(debounceTimer);
+			const run = searchRun;
+			const q = query;
 			debounceTimer = setTimeout(async () => {
+				debounceTimer = null;
+				let found: Array<{ uri: string; label: string }>;
 				try {
-					suggestions = await searchFn!(query);
+					found = await searchFn!(q);
 					// Fall back to static filter if searchFn returned nothing
-					if (suggestions.length === 0 && staticItems.length > 0) {
-						suggestions = filterStatic(query);
-					}
-					open = suggestions.length > 0;
+					if (found.length === 0 && staticItems.length > 0) found = filterStatic(q);
 				} catch {
-					suggestions = filterStatic(query);
-					open = suggestions.length > 0;
+					found = filterStatic(q);
 				}
+				// Typed on, cleared, picked an item or left meanwhile: this answer is stale
+				if (run !== searchRun) return;
+				suggestions = found;
+				open = suggestions.length > 0;
 			}, 250);
 		} else {
 			suggestions = filterStatic(query);
@@ -110,6 +121,7 @@
 	}
 
 	function selectItem(item: { uri: string; label: string }) {
+		cancelSearch();
 		value = item.uri;
 		query = item.uri;
 		prevValue = item.uri;
@@ -130,6 +142,7 @@
 			e.preventDefault();
 			selectItem(suggestions[activeIndex]);
 		} else if (e.key === 'Escape') {
+			cancelSearch();
 			open = false;
 		}
 	}
@@ -138,14 +151,14 @@
 		// Delay so click on suggestion registers first
 		setTimeout(() => {
 			if (!wrapperEl?.contains(document.activeElement)) {
+				// Left the field: a search still pending doesn't open the list again
+				cancelSearch();
 				open = false;
 			}
 		}, 150);
 	}
 
-	onDestroy(() => {
-		if (debounceTimer) clearTimeout(debounceTimer);
-	});
+	onDestroy(cancelSearch);
 </script>
 
 <div class="uri-combobox {className}" bind:this={wrapperEl}>
@@ -204,7 +217,7 @@
 					on:mousedown|preventDefault={() => selectItem(item)}
 					on:mousemove={() => (activeIndex = i)}
 				>
-					<span class="suggestion-label">{item.label}</span>
+					<span class="suggestion-label">{item.label || item.uri}</span>
 					<span class="suggestion-uri">{item.uri}</span>
 				</li>
 			{/each}

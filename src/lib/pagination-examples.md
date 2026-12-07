@@ -196,10 +196,12 @@ All pagination functions automatically handle 401 errors via the `authenticatedF
 For other errors, wrap in try-catch:
 
 ```typescript
+import { AuthError } from '$lib/errors';
+
 try {
     const nodes = await getAllNodes();
 } catch (error) {
-    if (error.message === 'NOT_AUTHENTICATED') {
+    if (error instanceof AuthError) {
         // User will be redirected to login automatically
     } else {
         console.error('Failed to load nodes:', error);

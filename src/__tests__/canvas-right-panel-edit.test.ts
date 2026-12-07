@@ -91,6 +91,17 @@ const level = {
 	streamingPath: 'value'
 };
 
+// A property saved with a unit and a data type (FE-28)
+const pressure = {
+	uri: uri('ws/pressure'),
+	class_uri: nodeClasses.AbstractAssetProperty,
+	label: 'pressure',
+	propertyName: 'Pressure',
+	propertyValue: 2,
+	propertyUnit: { uri: 'urn:example:unit:bar' },
+	propertyDataType: { uri: 'urn:example:type:float' }
+};
+
 let container: HTMLElement;
 let states!: {
 	nodesState: LoaderStates[1];
@@ -103,7 +114,7 @@ beforeEach(async () => {
 	rightPanelState.set({ type: null, mode: 'create' });
 	({ container } = render(RightPanelHarness, { props: { onStates: (s) => (states = s) } }));
 	await addNodesToStates(
-		[pump, speed, settings, running, flow, level],
+		[pump, speed, settings, running, flow, level, pressure],
 		states.nodesState,
 		states.propertiesState,
 		states.connectionsState
@@ -300,6 +311,14 @@ describe('edit form payload (FE-18, FE-19)', () => {
 			await waitFor(() => expect(button.disabled).toBe(false));
 		}
 		expect(backend.updateNode).not.toHaveBeenCalled();
+	});
+});
+
+describe('edit form unit and data type (FE-28)', () => {
+	it('shows the saved unit and data type when the form opens', async () => {
+		await edit('ws/pressure');
+		await waitFor(() => expect(field('rp-prop-unit').value).toBe('urn:example:unit:bar'));
+		expect(field('rp-prop-datatype').value).toBe('urn:example:type:float');
 	});
 });
 

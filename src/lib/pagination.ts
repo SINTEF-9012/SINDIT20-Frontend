@@ -2,6 +2,8 @@
  * Pagination utilities for handling paginated API responses
  */
 
+import { AuthError } from '$lib/errors';
+
 export interface PaginationOptions {
     depth?: number;
     skip?: number;
@@ -158,7 +160,7 @@ export async function fetchWithRetry<T>(
             lastError = error instanceof Error ? error : new Error(String(error));
 
             // Don't retry on authentication errors
-            if (lastError.message === 'NOT_AUTHENTICATED') {
+            if (error instanceof AuthError) {
                 throw lastError;
             }
 

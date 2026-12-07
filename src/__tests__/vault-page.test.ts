@@ -21,14 +21,20 @@ import VaultPage from '../routes/vault/+page.svelte';
 let container: HTMLElement;
 let modalStore: ModalStore;
 let session: SessionState;
+let toastTitles: () => string[];
 
 function open() {
 	({ container } = render(SessionHarness, {
 		props: {
 			page: VaultPage,
-			onStates: (s: { modalStore: ModalStore; session: SessionState }) => {
+			onStates: (s: {
+				modalStore: ModalStore;
+				session: SessionState;
+				toastState: { toasts: import('svelte/store').Readable<Array<{ title: string }>> };
+			}) => {
 				modalStore = s.modalStore;
 				session = s.session;
+				toastTitles = () => get(s.toastState.toasts).map((t) => t.title);
 			}
 		}
 	}));
@@ -292,5 +298,15 @@ describe('vault page', () => {
 		expect((container.querySelector('#secret-path') as HTMLInputElement).value).toBe(
 			'opcua/server'
 		);
+	});
+
+	it('asks to sign in when listing the paths needs a sign-in (FE-47)', async () => {
+		api.listSecretPaths.mockRejectedValue(
+			new AuthError('Authentication required. Please sign in.')
+		);
+		open();
+
+		await waitFor(() => expect(toastTitles()).toContain('Authentication Required'));
+		expect(toastTitles()).not.toContain('Error');
 	});
 });

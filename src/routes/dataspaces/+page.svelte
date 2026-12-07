@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isStaleResponse } from '$lib/errors';
+	import { AuthError, isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { sessionScope, workspaceSwitching } from '$lib/session-state';
 	import { selectedWorkspace } from '$lib/stores';
@@ -80,7 +80,7 @@
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			if (run === loadRuns) loadFailed = true;
-			if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
+			if (err instanceof AuthError) {
 				toastState.add('Authentication Required', 'You must sign in to load dataspaces.', 'error');
 			} else {
 				toastState.add('Error', 'Failed to load dataspaces.', 'error');
