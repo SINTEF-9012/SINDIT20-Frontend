@@ -92,4 +92,37 @@ describe('Properties State', () => {
 		expect(properties[0]).to.have.property('propertyValue', node3.propertyValue);
 		expect(properties[0]).to.have.property('nodeType', propertyNodeType);
 	});
+
+	it('keeps the semantic id of loaded generic, streaming and S3 properties', () => {
+		const semanticID = { uri: 'urn:example:speed' };
+		propertiesState.addPropertyNode('AbstractAssetProperty', {
+			...node1,
+			uri: 'http://ws/speed',
+			propertySemanticID: semanticID
+		});
+		propertiesState.addPropertyNode('StreamingProperty', {
+			...node3,
+			uri: 'http://ws/level',
+			propertySemanticID: semanticID
+		});
+		propertiesState.addPropertyNode('S3ObjectProperty', {
+			uri: 'http://ws/report',
+			propertyName: 'Report',
+			bucket: 'b',
+			key: 'k',
+			propertySemanticID: 'urn:example:report'
+		});
+		propertiesState.addPropertyNode('AbstractAssetProperty', { ...node2, uri: 'http://ws/plain' });
+
+		const byId = Object.fromEntries(
+			propertiesState.getAllProperties().map((p) => [p.id, p.propertySemanticID])
+		);
+		expect(byId).toEqual({
+			'http://ws/speed': semanticID,
+			'http://ws/level': semanticID,
+			'http://ws/report': 'urn:example:report',
+			'http://ws/plain': undefined
+		});
+		expect(propertiesState.getAllProperties()[3]).not.toHaveProperty('propertySemanticID');
+	});
 });

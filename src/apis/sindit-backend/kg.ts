@@ -135,15 +135,27 @@ export async function getAllNodesByClass(
 	);
 }
 
-export async function createAbstractNode(nodeId: string, nodeName: string, description: string) {
+export async function createAbstractNode(
+	nodeId: string,
+	nodeName: string,
+	description: string,
+	assetType?: string
+) {
 	const endpoint = 'asset';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const data = {
+	const data: {
+		uri: string;
+		label: string;
+		assetDescription: string;
+		assetType?: string;
+		assetProperties: NodeUri[];
+	} = {
 		uri: getBackendUri(nodeId),
 		label: nodeName,
 		assetDescription: description,
 		assetProperties: []
 	};
+	if (assetType) data.assetType = assetType;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
 		headers: {
@@ -157,28 +169,13 @@ export async function createAbstractNode(nodeId: string, nodeName: string, descr
 	return response.json();
 }
 
+/**
+ * Links a property to an asset. Sends only the link, as a partial update that adds it to the
+ * asset's properties (`POST /kg/node?overwrite=false`), so the asset's other fields and links
+ * written meanwhile stay as stored.
+ */
 export async function addPropertyToAssetNode(nodeId: string, propertyURI: string) {
-	const endpoint = 'asset';
-	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const asset = await getNode(nodeId);
-	if (!asset) {
-		throw new Error('Node not found');
-	}
-	if (!asset.assetProperties) {
-		asset.assetProperties = [];
-	}
-	asset.assetProperties.push({ uri: getBackendUri(propertyURI) });
-	const response = await authenticatedFetch(url, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify(asset)
-	});
-	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
-	}
-	return response.json();
+	return updateNode({ uri: nodeId, assetProperties: [{ uri: getBackendUri(propertyURI) }] }, false);
 }
 
 // A value to send: 0 and false are values; only a missing or empty one is left out
@@ -199,12 +196,16 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
+		propertyConnection?: { uri: string };
 	} = {
 		uri: getBackendUri(newProperty.id),
 		label: newProperty.propertyName,
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description
 	};
+	if (newProperty.propertyConnection?.uri) {
+		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
+	}
 	if (isPresent(newProperty.propertyValue)) {
 		data.propertyValue = newProperty.propertyValue;
 	}

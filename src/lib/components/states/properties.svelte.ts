@@ -274,7 +274,8 @@ export class Properties {
 				node.propertyDataType?.uri,
 				node.propertyUnit?.uri,
 				node.propertyValue,
-				node.propertyValueTimestamp
+				node.propertyValueTimestamp,
+				node.propertySemanticID
 			);
 		} else if (class_type === 'StreamingProperty') {
 			this.addStreamingProperty(
@@ -287,7 +288,8 @@ export class Properties {
 				node.propertyUnit?.uri,
 				node.propertyConnection?.uri,
 				node.propertyValue,
-				node.propertyValueTimestamp
+				node.propertyValueTimestamp,
+				node.propertySemanticID
 			);
 		} else if (class_type === 'DatabaseProperty' || class_type === 'TimeseriesProperty') {
 			this.addDatabaseProperty(class_type, node, propertyName);
@@ -300,7 +302,8 @@ export class Properties {
 				node.description,
 				node.propertyConnection?.uri,
 				node.propertyValue,
-				node.propertyValueTimestamp
+				node.propertyValueTimestamp,
+				node.propertySemanticID
 			);
 		} else if (class_type === 'PropertyCollection') {
 			// Add PropertyCollection to properties state so lookups and UI can resolve labels
@@ -351,7 +354,8 @@ export class Properties {
 		propertyDataTypeURI: string,
 		propertyUnitURI: string,
 		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValueTimestamp?: string,
+		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.abstractAssetPropertyObject(
 			propertyName,
@@ -362,6 +366,7 @@ export class Properties {
 			propertyValue,
 			propertyValueTimestamp
 		);
+		if (propertySemanticID) newProperty.propertySemanticID = propertySemanticID;
 		this.addProperty(newProperty);
 	}
 
@@ -408,7 +413,8 @@ export class Properties {
 		propertyUnitURI: string,
 		connectionURI: string | undefined,
 		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValueTimestamp?: string,
+		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.streamingPropertyObject(
 			streamingTopic,
@@ -422,6 +428,7 @@ export class Properties {
 			propertyValue,
 			propertyValueTimestamp
 		);
+		if (propertySemanticID) newProperty.propertySemanticID = propertySemanticID;
 		this.addProperty(newProperty);
 		// Streaming functionality removed - the /kg/stream API is experimental
 	}
@@ -434,7 +441,8 @@ export class Properties {
 		description: string,
 		connectionURI: string | undefined,
 		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValueTimestamp?: string,
+		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.s3PropertyObject(
 			bucket,
@@ -446,6 +454,7 @@ export class Properties {
 			propertyValue,
 			propertyValueTimestamp
 		);
+		if (propertySemanticID) newProperty.propertySemanticID = propertySemanticID;
 		this.addProperty(newProperty);
 	}
 

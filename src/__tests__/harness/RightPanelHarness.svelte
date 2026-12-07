@@ -12,14 +12,16 @@
 		nodesState: ReturnType<typeof setNodesState>;
 		propertiesState: ReturnType<typeof setPropertiesState>;
 		connectionsState: ReturnType<typeof setConnectionsState>;
+		linksState: ReturnType<typeof setLinksState>;
+		toastState: ReturnType<typeof setToastState>;
 	}) => void;
 
-	setToastState();
+	const toastState = setToastState();
 	const nodesState = setNodesState();
 	const connectionsState = setConnectionsState();
 	const propertiesState = setPropertiesState();
-	setLinksState();
-	onStates({ nodesState, propertiesState, connectionsState });
+	const linksState = setLinksState();
+	onStates({ nodesState, propertiesState, connectionsState, linksState, toastState });
 </script>
 
 <RightPanel />

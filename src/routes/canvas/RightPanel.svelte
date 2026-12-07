@@ -480,11 +480,24 @@
 					kgLinkedAssetIds.map((id) => ({ uri: getBackendUri(id) }))
 				);
 			} else if (selectedNodeType === 'AbstractAsset') {
-				const linkedProps = assetLinkedPropertyIds.map((id) => ({ uri: getBackendUri(id) }));
-				await createAbstractNode(uri, assetLabel.trim(), assetDescription.trim());
-				// Link selected properties via API
+				await createAbstractNode(
+					uri,
+					assetLabel.trim(),
+					assetDescription.trim(),
+					assetType.trim() || undefined
+				);
+				// Link the selected properties one by one; the asset shows only the links written
+				const linkedProps: Array<{ uri: string }> = [];
+				const failedLinks: string[] = [];
 				for (const propId of assetLinkedPropertyIds) {
-					try { await addPropertyToAssetNode(localId, propId); } catch (_) {}
+					try {
+						await addPropertyToAssetNode(localId, propId);
+						linkedProps.push({ uri: getBackendUri(propId) });
+					} catch (err) {
+						const prop = allPropertyNodes.find((p) => p.id === propId);
+						const name = prop ? getPropertyDisplayName(prop) : propId;
+						failedLinks.push(`${name} (${err instanceof Error ? err.message : err})`);
+					}
 				}
 				nodesState.addVisualizableNode({
 					id: localId,
@@ -495,6 +508,13 @@
 					assetProperties: linkedProps,
 					assetType: assetType.trim() || undefined
 				});
+				if (failedLinks.length > 0) {
+					toastState.add(
+						'Properties Not Linked',
+						`Asset "${assetLabel.trim()}" was created, but these properties could not be linked to it: ${failedLinks.join(', ')}. Edit the asset to link them.`,
+						'error'
+					);
+				}
 			} else if (selectedNodeType === 'AbstractAssetProperty') {
 				const prop: any = {
 					id: localId,
@@ -861,17 +881,16 @@
 			const originalRel = $rightPanelState.data;
 			const sourceUri = getBackendUri(relSourceId);
 			const targetUri = getBackendUri(relTargetId);
-			// The stored value as it is when untouched, else in its type; before the delete, so
-			// invalid input changes nothing
+			// The stored value as it is when untouched, else in its type; before anything is
+			// written, so invalid input changes nothing
 			const relationshipValue =
 				relValue === toFormText(originalRel.relationshipValue)
 					? (originalRel.relationshipValue ?? undefined)
 					: relValue.trim()
 						? fromFormText(relValue.trim(), originalRel.relationshipValue, 'Value')
 						: undefined;
-			// Delete old relationship first, then recreate with a new UUID to avoid
-			// any URI collision in the triple store (same URI with different class)
-			await deleteRelationship(originalRel.id);
+			// The replacement gets a new URI (its class may differ from the stored one's). It is
+			// created before the old relationship is deleted, so a failed create changes nothing
 			const newRelId = crypto.randomUUID();
 			const updatedRel: any = {
 				id: newRelId,
@@ -885,23 +904,38 @@
 				relationshipTarget: { uri: targetUri }
 			};
 			await createRelationship(updatedRel);
-			// Replace old relationship in local state with the newly created one
-			const rels = get(linksState.relationships);
-			const idx = rels.findIndex((r) => r.id === originalRel.id);
-			if (idx >= 0) {
-				linksState.relationships.update((arr) => [
-					...arr.slice(0, idx),
-					updatedRel,
-					...arr.slice(idx + 1)
-				]);
-			} else {
+			let oldRemoved = true;
+			try {
+				await deleteRelationship(originalRel.id);
+			} catch (err) {
+				oldRemoved = false;
+				// Both are stored now: show both, and say which one is left over
 				linksState.addRelationship(updatedRel);
+				toastState.add(
+					'Previous Relationship Kept',
+					`The updated relationship was saved, but the previous relationship could not be removed: ${err instanceof Error ? err.message : err}. Delete it to avoid a duplicate.`,
+					'error'
+				);
 			}
-			toastState.add(
-				'Relationship Updated',
-				`${relType === 'AbstractRelationship' ? relCustomType.trim() : selectedRelOption.label} relationship updated.`,
-				'info'
-			);
+			if (oldRemoved) {
+				// Replace old relationship in local state with the newly created one
+				const rels = get(linksState.relationships);
+				const idx = rels.findIndex((r) => r.id === originalRel.id);
+				if (idx >= 0) {
+					linksState.relationships.update((arr) => [
+						...arr.slice(0, idx),
+						updatedRel,
+						...arr.slice(idx + 1)
+					]);
+				} else {
+					linksState.addRelationship(updatedRel);
+				}
+				toastState.add(
+					'Relationship Updated',
+					`${relType === 'AbstractRelationship' ? relCustomType.trim() : selectedRelOption.label} relationship updated.`,
+					'info'
+				);
+			}
 			kgRefreshTrigger.update((n) => n + 1);
 			closePanel();
 		} catch (err) {
