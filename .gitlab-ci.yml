@@ -28,9 +28,11 @@ variables:
 check:
   stage: check
   extends: .base-rules
-  image: alpine:latest
+  image: node:23
   script:
-    - echo "This step always passes."
+    - npm ci
+    - npm run check
+    - npm run lint
 
 npm-test:
   stage: test

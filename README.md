@@ -60,6 +60,13 @@ npm run test
 
 The tests need no `.env`: `vitest-setup.js` sets the two backend variables to fixed test values (a local `.env` or shell variables don't change them).
 
+Check types and lint (the CI `check` job runs both, and fails on an error in either):
+
+```bash
+npm run check
+npm run lint
+```
+
 ### Run using vscode Run & Debug launcher
 
 This configuration can be applied to launch the application:
