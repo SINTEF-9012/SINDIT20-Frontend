@@ -9,6 +9,7 @@ import {
 	getAllNodesByClass as getAllNodesByClassQuery,
 	createConnectionNode as createConnectionNodeQuery
 } from '$apis/sindit-backend/kg';
+import { getBackendUri } from '$lib/utils/uri';
 
 export class Connections {
 	connections = writable<Connection[]>([]); // ConnectionNodes
@@ -176,6 +177,7 @@ export class Connections {
 		tokenPath?: string,
 		configuration?: Record<string, unknown>
 	) {
+		// Known by its full URI from the start, as the loaders will read it back (FE-29)
 		const newNode = this.connectionNodeObject(
 			nodeName,
 			description,
@@ -183,7 +185,7 @@ export class Connections {
 			port,
 			connectionType,
 			false,
-			id ?? null
+			getBackendUri(id || crypto.randomUUID())
 		);
 		const scope = currentScope();
 		try {
@@ -201,6 +203,7 @@ export class Connections {
 			);
 			throwIfStale(scope, 'connection create');
 			this.addConnection(newNode);
+			return newNode;
 		} catch (error: any) {
 			// Signed out (also by this request's 401) or switched meanwhile: the caller shows
 			// and sends nothing more (FE-05)

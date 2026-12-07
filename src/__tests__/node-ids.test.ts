@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup } from '@testing-library/svelte';
-import { env } from '$env/dynamic/public';
 import { nodeClasses, rightPanelState } from '$lib/stores';
 import { addNodesToStates } from '$lib/utils';
 import { getBackendUri, getNodeIdFromBackendUri } from '$lib/utils/uri';
@@ -29,6 +28,12 @@ const backend = vi.hoisted(() => ({
 	getNode: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/kg', () => backend);
+// The public environment, owned by this file: each suite sets the base URI it runs with
+const env = vi.hoisted(() => ({
+	PUBLIC_SINDIT_BACKEND_API: 'http://backend.test',
+	PUBLIC_SINDIT_BACKEND_API_BASE_URI: undefined as string | undefined
+}));
+vi.mock('$env/dynamic/public', () => ({ env }));
 vi.mock('$apis/sindit-backend/workspace', () => ({
 	getWorkspace: vi.fn(async () => ({ uri: 'http://ws#' }))
 }));
@@ -42,14 +47,13 @@ import RightPanelHarness from './harness/RightPanelHarness.svelte';
 
 type LoaderStates = Parameters<typeof addNodesToStates>;
 
-const CONFIGURED_BASE = env.PUBLIC_SINDIT_BACKEND_API_BASE_URI;
 const BASES = ['http://', 'http://sindit.sintef.no/ws#', 'https://sindit.example.org/kg/'];
 
 function useBase(base: string | undefined) {
-	(env as Record<string, string | undefined>).PUBLIC_SINDIT_BACKEND_API_BASE_URI = base;
+	env.PUBLIC_SINDIT_BACKEND_API_BASE_URI = base;
 }
 
-afterEach(() => useBase(CONFIGURED_BASE));
+afterEach(() => useBase(undefined));
 
 describe.each(BASES)('node ids with base URI %s (FE-15)', (base) => {
 	beforeEach(() => useBase(base));
@@ -94,7 +98,7 @@ describe.each(BASES)('node ids with base URI %s (FE-15)', (base) => {
 });
 
 describe('loaders and the edit panel', () => {
-	const BASE = CONFIGURED_BASE ?? 'http://';
+	const BASE = 'http://sindit.example.org/kg#';
 	const uri = (id: string) => `${BASE}${id}`;
 
 	const broker = {
@@ -139,6 +143,7 @@ describe('loaders and the edit panel', () => {
 	};
 
 	beforeEach(async () => {
+		useBase(BASE);
 		for (const fn of Object.values(backend)) fn.mockReset().mockResolvedValue({});
 		backend.getAllNodesByClass.mockResolvedValue([broker]);
 		rightPanelState.set({ type: null, mode: 'create' });
@@ -184,6 +189,39 @@ describe('loaders and the edit panel', () => {
 			value: broker.uri,
 			label: 'Broker (MQTT)'
 		});
+	});
+
+	it('stores and sends a connection created under a short id by its full URI (FE-29)', async () => {
+		states.connectionsState.deleteAllConnections();
+		const created = await states.connectionsState.createConnectionNode(
+			'Broker',
+			'',
+			'h',
+			1883,
+			'MQTT',
+			getNodeIdFromBackendUri(broker.uri)
+		);
+		expect(created.id).toBe(broker.uri);
+		expect(backend.createConnectionNode.mock.calls[0][0]).toBe(broker.uri);
+		expect(states.connectionsState.getAllConnectionNodes().map((c) => c.id)).toEqual([broker.uri]);
+		// Before either loader runs again
+		expect(await connectionShownFor(getNodeIdFromBackendUri(running.uri))).toEqual({
+			value: broker.uri,
+			label: 'Broker (MQTT)'
+		});
+	});
+
+	it('does not give a property stored under a short id for a reference with another scheme', () => {
+		// With the base http://, the short id example.org/p denotes http://example.org/p
+		useBase('http://');
+		const property = (id: string) =>
+			({ id, nodeType: 'AbstractAssetProperty', propertyName: id, description: '' }) as never;
+		states.propertiesState.addProperty(property('example.org/p'));
+		const found = (ref: string) =>
+			states.propertiesState.getProperties([{ uri: ref }]).map((p) => p.id);
+
+		expect(found('http://example.org/p')).toEqual(['example.org/p']);
+		expect(found('https://example.org/p')).toEqual([]);
 	});
 
 	it('draws relationships and property links between https and urn nodes (FE-15)', () => {

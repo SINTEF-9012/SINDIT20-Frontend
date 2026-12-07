@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { env } from '$env/dynamic/public';
+import { getBackendUri } from '$lib/utils/uri';
 import { writable, get } from 'svelte/store';
 import { getToastState } from './toast-state.svelte';
 import type {
@@ -571,27 +571,11 @@ export class Properties {
 	// Get properties by their IDs
 	getProperties(ids: NodeUri[]): Property[] {
 		const properties = get(this.properties);
-		//const uris = ids.map((id) => getNodeIdFromBackendUri(id.uri));
-		// Normalize IDs: for backend API URIs, strip API base; for ontology URIs, strip protocol; otherwise return as-is
-		const API_BASE_URI = env.PUBLIC_SINDIT_BACKEND_API_BASE_URI;
-		const normalizeUriToId = (uri: string): string => {
-			if (API_BASE_URI && uri.startsWith(API_BASE_URI)) {
-				return uri.slice(API_BASE_URI.length);
-			}
-			if (uri.startsWith('http://') || uri.startsWith('https://')) {
-				return uri.replace(/^https?:\/\//, '');
-			}
-			return uri;
-		};
-		// Loaded properties are stored under their full URI and must match a reference exactly
-		// (http://x/p and https://x/p are different nodes); others under a short id, which is
-		// compared with the shortened reference
-		const isAbsolute = (id: string) => /^[a-z][a-z0-9+.-]*:/i.test(id);
-		const exact = new Set(ids.map((id) => id.uri));
-		const short = new Set(ids.map((id) => normalizeUriToId(id.uri)));
-		return properties.filter((property) =>
-			isAbsolute(property.id) ? exact.has(property.id) : short.has(property.id)
-		);
+		// A property matches a reference when both denote the same backend URI: loaded
+		// properties are stored under their full URI, others under a short id read relative to
+		// the base URI (http://x/p and https://x/p are different nodes)
+		const wanted = new Set(ids.map((id) => getBackendUri(id.uri)));
+		return properties.filter((property) => wanted.has(getBackendUri(property.id)));
 	}
 }
 
