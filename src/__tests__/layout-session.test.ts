@@ -171,7 +171,7 @@ describe('sign-in dialog (F6.2)', () => {
 			props: { onStates: (s: SessionStates) => (states = s) }
 		}));
 		await waitFor(() => expect(button('Sign in')).not.toBeNull());
-		button('Sign in')!.focus(); // as a click or Enter on it does in a browser
+		(container.ownerDocument.activeElement as HTMLElement | null)?.blur(); // a click may not focus it (Safari)
 		await fireEvent.click(button('Sign in')!);
 		expect(dialog()).not.toBeNull();
 	}

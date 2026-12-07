@@ -167,6 +167,8 @@
 	});
 
 	let showSignInModal = false;
+	// The button that opened the sign-in dialog; it gets the focus back when the dialog closes
+	let signInOpener: HTMLElement | null = null;
 	let showLogoutModal = false;
 	let signInEmail = '';
 	let signInPassword = '';
@@ -306,7 +308,10 @@
 				<button
 					class="focus:outline-none"
 					aria-label="Sign in"
-					on:click={() => (showSignInModal = true)}
+					on:click={(e) => {
+						signInOpener = e.currentTarget;
+						showSignInModal = true;
+					}}
 				>
 					<Avatar
 						initials="U"
@@ -385,7 +390,7 @@
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="sign-in-title"
-			use:returnFocusOnDestroy
+			use:returnFocusOnDestroy={signInOpener}
 			use:focusTrap={true}
 		>
 			<button

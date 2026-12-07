@@ -9,15 +9,19 @@ export function focusOnMount(node: HTMLElement, enabled: boolean = true) {
 }
 
 /**
- * Svelte action for a dialog: when the dialog goes away, the focus goes back to the element
- * that had it when the dialog opened (e.g. the button that opened it), if that is still shown.
- * Put it before any action that moves the focus into the dialog.
+ * Svelte action for a dialog: when the dialog goes away, the focus goes back to `opener` (the
+ * element that opened it), if that is still shown. Without one it goes back to the element that
+ * had the focus when the dialog opened (some browsers don't focus a clicked button, so pass the
+ * opener where there is one). Put it before any action that moves the focus into the dialog.
  */
-export function returnFocusOnDestroy(_node: HTMLElement) {
-	const previous = document.activeElement;
+export function returnFocusOnDestroy(_node: HTMLElement, opener: HTMLElement | null = null) {
+	let target = opener ?? document.activeElement;
 	return {
+		update(next: HTMLElement | null) {
+			if (next) target = next;
+		},
 		destroy() {
-			if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+			if (target instanceof HTMLElement && target.isConnected) target.focus();
 		}
 	};
 }
