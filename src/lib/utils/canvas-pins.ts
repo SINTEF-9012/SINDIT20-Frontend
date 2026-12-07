@@ -5,8 +5,13 @@
  * One entry per user and workspace (node ids repeat across workspaces):
  * key `sindit_canvas_pins:<user>:<workspace>` (both URI-encoded), value
  * `{"version":1,"pins":{"<node id>":{"fx":<number>,"fy":<number>}}}`. A workspace without pins
- * has no entry. A sign-out (also a session found expired on page load) removes every entry. Storage that can't be read or written
- * (disabled, full, an entry that isn't this shape) counts as no stored pins.
+ * has no entry. A sign-out (also a session found expired on page load) removes every entry.
+ * Storage that can't be read or written (disabled, full, an entry that isn't this shape)
+ * counts as no stored pins.
+ *
+ * `sindit_canvas_pins_signin` holds a random id of the browser's current sign-in, new at each
+ * sign-in and removed with the pins: a tab writes pins only while it holds the same id, so a
+ * tab left open over a sign-out and a new sign-in in another tab writes nothing back.
  */
 import { storedPin } from './canvas-redraw';
 
@@ -73,11 +78,47 @@ export function writeStoredPins(
 	}
 }
 
-/** Removes every user's stored pins (on sign-out). */
+const SIGN_IN_KEY = 'sindit_canvas_pins_signin';
+
+/** The id of the browser's current sign-in (shared by its tabs), or null. */
+export function storedPinsSignIn(): string | null {
+	try {
+		return storage()?.getItem(SIGN_IN_KEY) ?? null;
+	} catch {
+		return null;
+	}
+}
+
+function newId(): string {
+	return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+		? crypto.randomUUID()
+		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** Starts a new sign-in id (on sign-in); null if storage fails (no pins are written then). */
+export function startPinsSignIn(): string | null {
+	const id = newId();
+	try {
+		const store = storage();
+		if (!store) return null;
+		store.setItem(SIGN_IN_KEY, id);
+		return id;
+	} catch {
+		return null;
+	}
+}
+
+/** The current sign-in id, started if there is none (a session restored on page load). */
+export function ensurePinsSignIn(): string | null {
+	return storedPinsSignIn() ?? startPinsSignIn();
+}
+
+/** Removes every user's stored pins and the sign-in id (on sign-out). */
 export function clearStoredPins(): void {
 	const store = storage();
 	if (!store) return;
 	try {
+		store.removeItem(SIGN_IN_KEY);
 		const keys: string[] = [];
 		for (let i = 0; i < store.length; i++) {
 			const key = store.key(i);

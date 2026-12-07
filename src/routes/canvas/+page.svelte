@@ -54,7 +54,13 @@
 		withDrawnPositions,
 		type RedrawKind
 	} from '$lib/utils/canvas-redraw';
-	import { pinsOf, readStoredPins, withStoredPins, writeStoredPins } from '$lib/utils/canvas-pins';
+	import {
+		pinsOf,
+		readStoredPins,
+		storedPinsSignIn,
+		withStoredPins,
+		writeStoredPins
+	} from '$lib/utils/canvas-pins';
 	import { getAuthState, storedProfileUsername } from '$lib/components/states/auth.svelte';
 	import * as d3 from 'd3';
 
@@ -172,15 +178,19 @@
 	let drawnScope = currentScope(); // the session scope the drawn graph belongs to
 	let drawnWorkspace: string | null = null; // the workspace whose graph is drawn
 	// The signed-in user, whose pins the browser keeps per workspace
-	const authUser = getAuthState().user;
+	const authState = getAuthState();
+	const authUser = authState.user;
 
 	/**
 	 * The user whose pins may be stored: the page's user while the browser still holds that
-	 * sign-in (a sign-out in another tab removes it, and its pins with it)
+	 * sign-in (a sign-out in another tab ends it and removes its pins; a sign-in there starts
+	 * another, even for the same user)
 	 */
 	function pinsUser(): string | null {
 		const user = get(authUser)?.username;
-		return user && user === storedProfileUsername() ? user : null;
+		if (!user || user !== storedProfileUsername()) return null;
+		const signIn = authState.pinsSignIn;
+		return signIn !== null && signIn === storedPinsSignIn() ? user : null;
 	}
 
 	/**

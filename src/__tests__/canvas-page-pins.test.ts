@@ -9,7 +9,7 @@ import {
 	selectedWorkspace
 } from '$lib/stores';
 import { resetSessionState, type SessionStates } from '$lib/session-state';
-import { pinsKey, readStoredPins } from '$lib/utils/canvas-pins';
+import { clearStoredPins, pinsKey, readStoredPins, startPinsSignIn } from '$lib/utils/canvas-pins';
 import type { AuthState } from '$lib/components/states/auth.svelte';
 
 // F6.3: the user's canvas pins survive a browser reload (localStorage, per user and
@@ -159,10 +159,11 @@ async function openCanvas(
 }
 
 const PROFILE_KEY = 'sindit_auth_user';
-const pinKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('sindit_canvas_pins'));
+const pinKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('sindit_canvas_pins:'));
 
 /** Signed in, as the browser keeps it (all its tabs share it) and as the page's state has it. */
 function signIn(s: typeof states, user: string) {
+	s.authState.pinsSignIn = startPinsSignIn();
 	localStorage.setItem(PROFILE_KEY, JSON.stringify({ username: user }));
 	s.authState.user.set({ username: user });
 }
@@ -285,6 +286,20 @@ describe('canvas pins survive a browser reload (F6.3)', () => {
 	it('stores nothing once another tab signed out', async () => {
 		await openCanvas('alice', 'ws', ['a']);
 		localStorage.removeItem(PROFILE_KEY); // signed out in another tab
+
+		drag('a', 10, 10, true);
+
+		expect(nodeDatum('a')).toMatchObject({ isPinned: true });
+		expect(pinKeys()).toEqual([]);
+	});
+
+	it('stores nothing once another tab signed out and in again as the same user', async () => {
+		await openCanvas('alice', 'ws', ['a']);
+		// Another tab: sign-out (removes the pins), then a new sign-in as alice
+		clearStoredPins();
+		localStorage.removeItem(PROFILE_KEY);
+		startPinsSignIn();
+		localStorage.setItem(PROFILE_KEY, JSON.stringify({ username: 'alice' }));
 
 		drag('a', 10, 10, true);
 

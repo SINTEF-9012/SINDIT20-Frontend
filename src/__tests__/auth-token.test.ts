@@ -284,4 +284,25 @@ describe('AuthState (FE-07)', () => {
 		expect(user).toBeNull();
 		expect(Object.keys(localStorage)).toEqual(['canvasLayoutType']);
 	});
+
+	it("leaves a newer sign-in's profile and pins when an old session check gets a 401 (F6.3)", async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		let answer!: (r: Response) => void;
+		vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise((r) => (answer = r))));
+
+		const auth = await newAuthState(); // the check starts
+		// Meanwhile another tab signs out and in again, and pins a node
+		localStorage.setItem('sindit_canvas_pins_signin', 'newer');
+		localStorage.setItem('sindit_canvas_pins:alice:ws', '{"version":1,"pins":{}}');
+		answer(jsonResponse({}, 401));
+		await vi.waitFor(() => {
+			let user: unknown = 'not checked';
+			auth.user.subscribe((v) => (user = v))();
+			expect(user).toBeNull(); // this tab is signed out
+		});
+
+		expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+		expect(localStorage.getItem('sindit_canvas_pins:alice:ws')).not.toBeNull();
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe('newer');
+	});
 });

@@ -3,7 +3,12 @@ import { setContext, getContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
 import { restoreLogin, startLogin } from '$lib/session-state';
-import { clearStoredPins } from '$lib/utils/canvas-pins';
+import {
+	clearStoredPins,
+	ensurePinsSignIn,
+	startPinsSignIn,
+	storedPinsSignIn
+} from '$lib/utils/canvas-pins';
 
 // Profile data only. The access token stays in the proxy's HTTP-only cookie and
 // is never kept in the page (FE-07).
@@ -46,6 +51,8 @@ export class AuthState {
 	// Counts successful sign-ins and sign-outs, so a session check that started before
 	// one of them does not change the state afterwards.
 	private sessionChanges = 0;
+	/** The browser sign-in this tab's session belongs to; the canvas stores pins only while it is current */
+	pinsSignIn: string | null = null;
 
 	constructor() {
 		this.toastState = getToastState();
@@ -71,6 +78,7 @@ export class AuthState {
 						}
 					}
 					this.user.set(user);
+					this.pinsSignIn = ensurePinsSignIn();
 					// No write until a lookup names the active workspace
 					restoreLogin();
 					// Validate the session cookie before setting authenticated
@@ -120,6 +128,7 @@ export class AuthState {
 			this.user.set(user);
 			this.isAuthenticated.set(true);
 			if (browser) {
+				this.pinsSignIn = startPinsSignIn();
 				localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
@@ -133,6 +142,8 @@ export class AuthState {
 
 	async validateSession() {
 		const startedAt = this.sessionChanges;
+		// The browser's sign-in when the check started (another tab may sign in meanwhile)
+		const signInAt = browser ? storedPinsSignIn() : null;
 		let status: number | null = null;
 		try {
 			// Call a lightweight endpoint to verify the session is still valid
@@ -149,7 +160,8 @@ export class AuthState {
 			// The proxy or the backend rejected the session: clear state
 			this.user.set(null);
 			this.isAuthenticated.set(false);
-			if (browser) {
+			// The browser's profile and pins only if no tab signed in again since the check started
+			if (browser && storedPinsSignIn() === signInAt) {
 				localStorage.removeItem(STORAGE_KEY);
 				clearStoredPins(); // as a sign-out does
 			}
@@ -163,6 +175,7 @@ export class AuthState {
 
 	async signOut() {
 		this.sessionChanges++;
+		this.pinsSignIn = null;
 		this.user.set(null);
 		this.isAuthenticated.set(false);
 		if (browser) {
