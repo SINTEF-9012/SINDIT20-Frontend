@@ -92,7 +92,7 @@ export class DataspacesState {
 		const scope = currentScope();
 		const result = await syncDataspaceQuery(id);
 		throwIfStale(scope, 'dataspace push');
-		const counts = ['local', 'published', 'removed'] as const;
+		const counts = ['local', 'remote', 'published', 'removed'] as const;
 		const answer = result as Partial<Record<string, unknown>> | null | undefined;
 		return counts.every((k) => Number.isInteger(answer?.[k])) ? result : undefined;
 	}
@@ -161,7 +161,8 @@ export class DataspacesState {
 	 * Creates or updates a dataspace (the backend saves both through one endpoint). Its answer
 	 * says only whether the node was saved (FE-52): `result` not true is a failure. The list
 	 * is then read again, so it shows the node as stored, with the values the server set
-	 * (`isActive`); if that read fails, the node as sent is shown. Returns the node shown.
+	 * (`isActive`); if that read fails, the fields sent are shown (over the entry already
+	 * listed, whose server-kept fields stay). Returns the node shown.
 	 */
 	async create(
 		node: Partial<DataspaceManagement> & { uri?: string }
@@ -181,10 +182,21 @@ export class DataspacesState {
 		const id = node.uri;
 		if (!id) return undefined;
 		const listed = this.getDataspace(id);
-		if (listed || reloaded) return listed;
+		if (reloaded) return listed;
 		const sent = toDataspace(node, id);
-		this.addDataspace(sent);
-		return sent;
+		if (!listed) {
+			this.addDataspace(sent);
+			return sent;
+		}
+		// The backend keeps these itself (the workspace is always the caller's)
+		const shown: DataspaceManagement = {
+			...sent,
+			isActive: listed.isActive,
+			sinditWorkspaceUri: listed.sinditWorkspaceUri,
+			dataspaceAssets: listed.dataspaceAssets
+		};
+		this.updateDataspace(shown);
+		return shown;
 	}
 }
 

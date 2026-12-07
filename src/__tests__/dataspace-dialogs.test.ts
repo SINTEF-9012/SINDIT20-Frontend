@@ -4,6 +4,7 @@ import { get } from 'svelte/store';
 import type { ComponentType } from 'svelte';
 import type { ModalSettings, ModalStore } from '@skeletonlabs/skeleton';
 import { isWorkspaceSelected, nodeClasses, selectedWorkspace } from '$lib/stores';
+import type { DataspaceManagement } from '$lib/types';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import type { DataspacesState } from '$lib/components/states/dataspace-state.svelte';
 
@@ -162,6 +163,61 @@ describe('update needs a callback key path (FE-34)', () => {
 		await waitFor(() => expect(titles()).toContain('Dataspace Updated'));
 	});
 
+	it('shows the fields saved when the list cannot be read again', async () => {
+		api.getAllDataspaces.mockRejectedValue(new Error('down'));
+		api.createDataspaceManagement.mockResolvedValue({ result: true });
+		await openUpdate('callback/key');
+		const asset = { uri: 'http://sindit#ws-a/pump' };
+		states.dataspacesState.addDataspace({
+			id: DS,
+			label: 'EDC A',
+			endpoint: 'https://edc.example',
+			sinditCallbackKeyPath: 'callback/key',
+			sinditWorkspaceUri: 'http://sindit#ws-a',
+			isActive: true,
+			dataspaceAssets: [asset]
+		} as unknown as DataspaceManagement);
+
+		await fireEvent.input(field<HTMLInputElement>('upd-ds-endpoint'), {
+			target: { value: 'https://edc2.example' }
+		});
+		await fireEvent.change(field<HTMLSelectElement>('upd-ds-callback-key'), {
+			target: { value: 'edc/key' }
+		});
+		await fireEvent.click(button('Save Changes')!);
+
+		await waitFor(() => expect(titles()).toContain('Dataspace Updated'));
+		const list = get(states.dataspacesState.dataspaces);
+		expect(list).toHaveLength(1);
+		expect(list[0]).toMatchObject({
+			id: DS,
+			endpoint: 'https://edc2.example',
+			sinditCallbackKeyPath: 'edc/key',
+			sinditWorkspaceUri: 'http://sindit#ws-a',
+			isActive: true,
+			dataspaceAssets: [asset]
+		});
+	});
+
+	it('saves once while a save runs, and a late answer closes no other dialog', async () => {
+		let answer!: (r: unknown) => void;
+		api.createDataspaceManagement.mockReturnValue(new Promise((r) => (answer = r)));
+		await openUpdate('callback/key');
+
+		await fireEvent.click(button('Save Changes')!);
+		await fireEvent.click(button('Save Changes')!);
+		expect(api.createDataspaceManagement).toHaveBeenCalledOnce();
+		expect(button('Save Changes')!.disabled).toBe(true);
+
+		await fireEvent.click(button('Cancel')!);
+		const other = { type: 'alert' as const, title: 'Other' };
+		states.modalStore.trigger(other);
+		answer({ result: true });
+
+		await waitFor(() => expect(titles()).toContain('Dataspace Updated'));
+		expect(modals()).toEqual([other]);
+	});
+
 	it('reports a save the backend answers with result false', async () => {
 		api.createDataspaceManagement.mockResolvedValue({ result: false });
 		await openUpdate('callback/key');
@@ -258,6 +314,32 @@ describe('Push, not Sync (FE-51)', () => {
 		expect(message).toContain('2 of 2');
 		expect(message).toContain('1 offer');
 	});
+
+	async function push(answer: unknown) {
+		api.syncDataspace.mockResolvedValue(answer);
+		({ container } = render(SessionHarness, {
+			props: { page: DataspacesPage, onStates: (s: States) => (states = s) }
+		}));
+		await waitFor(() => expect(container.textContent).toContain('EDC A'));
+		await fireEvent.click(button('Push')!);
+	}
+
+	it('an offer left that the dataspace no longer lists is an incomplete push', async () => {
+		await push({ local: 0, remote: 1, published: 0, removed: 0 });
+		await waitFor(() => expect(titles()).toContain('Push Incomplete'));
+		expect(titles()).not.toContain('Pushed');
+	});
+
+	it('a node not offered again is an incomplete push', async () => {
+		await push({ local: 2, remote: 2, published: 1, removed: 0 });
+		await waitFor(() => expect(titles()).toContain('Push Incomplete'));
+	});
+
+	it('an answer without the counts is not a confirmed push', async () => {
+		await push({});
+		await waitFor(() => expect(titles()).toContain('Push Not Confirmed'));
+		expect(titles()).not.toContain('Pushed');
+	});
 });
 
 describe('create reads the backend answer (FE-52)', () => {
@@ -271,6 +353,10 @@ describe('create reads the backend answer (FE-52)', () => {
 		await fireEvent.input(field<HTMLInputElement>('ds-uri'), { target: { value: DS } });
 		await fireEvent.input(field<HTMLInputElement>('ds-endpoint'), {
 			target: { value: 'https://edc.example' }
+		});
+		// Not left to the environment's PUBLIC_SINDIT_BACKEND_API
+		await fireEvent.input(field<HTMLInputElement>('ds-sindit-url'), {
+			target: { value: 'https://sindit.example' }
 		});
 		await fireEvent.change(field<HTMLSelectElement>('ds-callback-key'), {
 			target: { value: 'callback/key' }

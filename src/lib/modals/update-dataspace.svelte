@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
+	import { get } from 'svelte/store';
 	import { isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
@@ -11,6 +12,8 @@
 	import { DATASPACE_AUTH_TYPES, isSupportedDataspaceAuthType } from '$lib/dataspace-auth';
 
 	export let parent: SvelteComponent;
+
+	let saving = false;
 
 	const modalStore = getModalStore();
 	const toastState = getToastState();
@@ -77,7 +80,10 @@
 
 	async function handleUpdate() {
 		const scope = currentScope();
-		if (!isFormValid || !dataspace) return;
+		if (!isFormValid || !dataspace || saving) return;
+		const settings = $modalStore[0];
+		// One save at a time: a second click would save (and restart the connector) again
+		saving = true;
 		try {
 			await dataspaceState.create({
 				uri: dataspace.id,
@@ -93,11 +99,14 @@
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Updated', `"${form.label}" has been updated.`, 'info');
-			modalStore.close();
+			// Not another dialog opened meanwhile (this one cancelled)
+			if (get(modalStore)[0] === settings) modalStore.close();
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			toastState.add('Error', `Failed to update dataspace: ${err instanceof Error ? err.message : err}`, 'error');
+		} finally {
+			saving = false;
 		}
 	}
 
@@ -289,7 +298,7 @@
 			<button
 				type="button"
 				class="flex-1 px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
-				disabled={!isFormValid}
+				disabled={!isFormValid || saving}
 				on:click={handleUpdate}
 			>
 				Save Changes
