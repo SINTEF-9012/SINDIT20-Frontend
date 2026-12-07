@@ -39,7 +39,7 @@ Limits (constants in `src/lib/contact-form.ts` and `src/lib/server/contact.ts`):
 
 ## Developing
 
-Requires Node.js 20 or newer: `.npmrc` sets `engine-strict`, so `npm install` stops on an older version. The Docker image uses Node 22 and CI Node 23.
+Use Node.js 22, as the Docker image does (20.9 or newer works; CI uses 23): `.npmrc` sets `engine-strict`, so `npm install` stops on an older version.
 
 Install dependencies with `npm install`, and start a development server:
 
