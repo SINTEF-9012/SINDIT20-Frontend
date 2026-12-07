@@ -42,3 +42,9 @@ it('getWorkspaceDictFromUri', () => {
 		uri: workspaceUri
 	});
 });
+
+it('gets the backend settings from the test setup, without a .env (F5.3)', () => {
+	expect(env.PUBLIC_SINDIT_BACKEND_API).toBe('http://localhost:9017');
+	expect(API_BASE_URI).toBe('http://');
+	expect(process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI).toBe(API_BASE_URI);
+});
