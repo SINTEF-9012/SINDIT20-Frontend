@@ -114,11 +114,8 @@
 	}
 
 	$: nodeColor = nodeSelected ? 'node-selected' : getNodeColor(node.nodeType);
-	$: selectedNodesIds = [];
-
-	selectedNodes.subscribe((value) => {
-		selectedNodesIds = value;
-	});
+	// Auto-subscription: released when the component is destroyed (FE-25)
+	$: selectedNodesIds = $selectedNodes;
 
 	$: {
 		if (selectedNodesIds.includes(node.id)) {

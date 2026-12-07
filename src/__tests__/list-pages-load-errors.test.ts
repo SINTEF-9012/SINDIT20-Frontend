@@ -1,0 +1,152 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
+import type { ComponentType } from 'svelte';
+import { nodeClasses, selectedWorkspace } from '$lib/stores';
+
+// A list page whose load fails says so, with a Retry, instead of "create your first ...",
+// and keeps the list it loaded before (FE-26). APIs are mocked.
+
+const api = vi.hoisted(() => ({
+	getAllNodesByClass: vi.fn(),
+	getAllDataspaces: vi.fn(),
+	listWorkspaces: vi.fn(),
+	getWorkspace: vi.fn(),
+	listSecretPaths: vi.fn()
+}));
+vi.mock('$apis/sindit-backend/kg', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/kg')>()),
+	getAllNodesByClass: api.getAllNodesByClass
+}));
+vi.mock('$apis/sindit-backend/dataspace', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/dataspace')>()),
+	getAllDataspaces: api.getAllDataspaces
+}));
+vi.mock('$apis/sindit-backend/workspace', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/workspace')>()),
+	listWorkspaces: api.listWorkspaces,
+	getWorkspace: api.getWorkspace
+}));
+vi.mock('$apis/sindit-backend/vault', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$apis/sindit-backend/vault')>()),
+	listSecretPaths: api.listSecretPaths
+}));
+
+import SessionHarness from './harness/SessionHarness.svelte';
+import ConnectionsPage from '../routes/connections/+page.svelte';
+import DataspacesPage from '../routes/dataspaces/+page.svelte';
+import WorkspacesPage from '../routes/workspaces/+page.svelte';
+import VaultPage from '../routes/vault/+page.svelte';
+
+let container: HTMLElement;
+
+function open(page: ComponentType) {
+	({ container } = render(SessionHarness, { props: { page, onStates: () => {} } }));
+}
+
+const alertText = () => container.querySelector('[role="alert"]')?.textContent ?? null;
+const retryButton = () => container.querySelector('[role="alert"] button') as HTMLButtonElement;
+const showsEmptyState = () => /your first|yet|No secrets stored/.test(container.textContent ?? '');
+
+const connection = {
+	uri: 'http://sindit#ws-a/broker',
+	class_uri: nodeClasses.Connection,
+	label: 'Broker A',
+	host: 'broker.example',
+	port: 1883,
+	type: 'MQTT'
+};
+
+beforeEach(() => {
+	for (const fn of Object.values(api)) fn.mockReset();
+	api.getWorkspace.mockResolvedValue({ name: 'ws-a', uri: 'http://sindit#ws-a' });
+	selectedWorkspace.set('ws-a');
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+	selectedWorkspace.set('');
+});
+
+describe('a list page whose load fails (FE-26)', () => {
+	const pages: Array<{
+		name: string;
+		page: ComponentType;
+		fail: () => void;
+		succeed: () => void;
+		shown: string;
+	}> = [
+		{
+			name: 'Connections',
+			page: ConnectionsPage,
+			fail: () => api.getAllNodesByClass.mockRejectedValue(new Error('Bad Gateway')),
+			succeed: () => api.getAllNodesByClass.mockResolvedValue([connection]),
+			shown: 'Broker A'
+		},
+		{
+			name: 'Dataspaces',
+			page: DataspacesPage,
+			fail: () => api.getAllDataspaces.mockRejectedValue(new Error('Bad Gateway')),
+			succeed: () =>
+				api.getAllDataspaces.mockResolvedValue([
+					{ uri: 'ds-a', label: 'Dataspace A', endpoint: 'e' }
+				]),
+			shown: 'Dataspace A'
+		},
+		{
+			name: 'Workspaces',
+			page: WorkspacesPage,
+			fail: () => api.listWorkspaces.mockRejectedValue(new Error('Bad Gateway')),
+			succeed: () =>
+				api.listWorkspaces.mockResolvedValue([{ name: 'ws-a', uri: 'http://sindit#ws-a' }]),
+			shown: 'ws-a'
+		},
+		{
+			name: 'Vault',
+			page: VaultPage,
+			fail: () => api.listSecretPaths.mockRejectedValue(new Error('Bad Gateway')),
+			succeed: () => api.listSecretPaths.mockResolvedValue({ secret_paths: ['mqtt/broker'] }),
+			shown: 'mqtt/broker'
+		}
+	];
+
+	for (const { name, page, fail, succeed, shown } of pages) {
+		it(`${name}: shows an error instead of the empty state, and loads on Retry`, async () => {
+			fail();
+			open(page);
+
+			await waitFor(() => expect(alertText()).toContain('could not be loaded'));
+			expect(showsEmptyState()).toBe(false);
+
+			succeed();
+			await fireEvent.click(retryButton());
+
+			await waitFor(() => expect(container.textContent).toContain(shown));
+			expect(alertText()).toBe(null);
+		});
+	}
+
+	it('Connections: the empty state stays for a list that loaded empty', async () => {
+		api.getAllNodesByClass.mockResolvedValue([]);
+		open(ConnectionsPage);
+
+		await waitFor(() => expect(api.getAllNodesByClass).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(container.textContent).toContain('Create your first data connection')
+		);
+		expect(alertText()).toBe(null);
+	});
+
+	it('Vault: keeps the list loaded before when a reload fails', async () => {
+		api.listSecretPaths.mockResolvedValue({ secret_paths: ['mqtt/broker'] });
+		open(VaultPage);
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+
+		api.listSecretPaths.mockRejectedValue(new Error('Bad Gateway'));
+		await fireEvent.click(container.querySelector('button[title="Refresh"]')!);
+
+		await waitFor(() => expect(alertText()).toContain('could not be loaded'));
+		expect(container.textContent).toContain('mqtt/broker');
+	});
+});

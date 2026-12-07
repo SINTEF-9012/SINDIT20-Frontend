@@ -1,4 +1,5 @@
 <script lang="ts">
+import { onDestroy } from 'svelte';
 import type { VisualizableNode } from '$lib/types';
 import {
     PlusCircleIcon,
@@ -122,10 +123,11 @@ $: displayedLinks = showAllLinks ? filteredLinks : filteredLinks.slice(0, 3);
 $: hasMoreNodes = filteredNodes.length > 5;
 $: hasMoreLinks = filteredLinks.length > 3;
 
-// Subscribe to selected nodes store
-selectedNodes.subscribe((nodes) => {
+// Subscribe to selected nodes store, until the sidebar is destroyed (FE-25)
+const unsubscribeSelection = selectedNodes.subscribe((nodes) => {
     selectedNodeIds = nodes;
 });
+onDestroy(unsubscribeSelection);
 
 function toggleSection(section: keyof typeof expandedSections) {
     expandedSections[section] = !expandedSections[section];

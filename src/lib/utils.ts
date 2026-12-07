@@ -44,6 +44,8 @@ export async function addNodesToStates(
 
 	if (validNodes.length === 0) {
 		logger.warn('No valid backend nodes to process');
+		// An empty graph is data too: the inspector must not keep showing the last one (FE-27)
+		backendNodesData.set([]);
 		return;
 	}
 

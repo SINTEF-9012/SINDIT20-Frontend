@@ -36,6 +36,7 @@
         getCurrentWorkspace,
     } from '$lib/utils';
     import { getToastState } from '$lib/components/states/toast-state.svelte';
+    import LoadError from '$lib/components/load-error.svelte';
 
     const toastState = getToastState();
     const API_BASE_URI = env.PUBLIC_SINDIT_BACKEND_API_BASE_URI
@@ -200,9 +201,17 @@
         if (!get(selectedWorkspace)) await getCurrentWorkspace();
     }
 
+    // The last load of the list failed: said instead of the empty state, the list loaded
+    // before stays (FE-26)
+    let loadFailed = false;
+    let loading = false;
+    let loadRuns = 0;
+
     async function getWorkspaces(): Promise<void> {
+        const run = ++loadRuns;
         const scope = currentScope();
         listScope = scope;
+        loading = true;
         try {
             const workspaceList = await listWorkspaces();
             // Signed out or switched meanwhile: the list belongs to the earlier session
@@ -211,11 +220,14 @@
             // Backend returns array of workspace objects with name, uri, and is_default
             if (Array.isArray(workspaceList)) {
                 workspaces = workspaceList;
+                if (run === loadRuns) loadFailed = false;
             } else {
                 console.error('Unexpected workspace response format:', workspaceList);
+                if (run === loadRuns) loadFailed = true;
             }
         } catch (err) {
             if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+            if (run === loadRuns) loadFailed = true;
             if (err) console.error('Error listing workspaces:', err);
             if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
                 toastState.add('Authentication Required', 'You must sign in to view workspaces.', 'error');
@@ -223,6 +235,8 @@
                 toastState.add('Error', 'Failed to load workspaces.', 'error');
             }
             return;
+        } finally {
+            if (run === loadRuns) loading = false;
         }
     }
 
@@ -305,7 +319,12 @@
 
     <!-- Workspaces Grid -->
     <div class="max-w-6xl mx-auto">
-      {#if filteredWorkspaces.length === 0}
+      {#if loadFailed}
+        <div class="mb-6">
+          <LoadError message="The workspaces could not be loaded." retry={getWorkspaces} retrying={loading} />
+        </div>
+      {/if}
+      {#if filteredWorkspaces.length === 0 && !loadFailed}
         <div class="text-center py-16">
           <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto">
             <div class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -331,7 +350,7 @@
             {/if}
           </div>
         </div>
-      {:else}
+      {:else if filteredWorkspaces.length > 0}
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {#each filteredWorkspaces as workspace}
             <div class="group relative">
