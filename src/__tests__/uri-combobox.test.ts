@@ -119,4 +119,46 @@ describe('UriCombobox', () => {
 		expect(input().value).toBe('deg'); // nothing picked
 		expect(listed()).toEqual(['urn:unit:degF']);
 	});
+
+	it('names the list it controls and the highlighted option (F6.2)', async () => {
+		const staticItems = ['a', 'b'].map((id) => ({ uri: `urn:unit:${id}`, label: id }));
+		({ container } = render(UriCombobox, { props: { staticItems } }));
+		expect(input().getAttribute('aria-controls')).toBeNull(); // no list shown
+
+		await fireEvent.focus(input());
+		const listbox = container.querySelector('[role="listbox"]')!;
+		expect(listbox.id).not.toBe('');
+		expect(input().getAttribute('aria-controls')).toBe(listbox.id);
+		expect(input().getAttribute('aria-activedescendant')).toBeNull();
+
+		await fireEvent.keyDown(input(), { key: 'ArrowDown' });
+		await fireEvent.keyDown(input(), { key: 'ArrowDown' });
+		const active = container.querySelector('#' + input().getAttribute('aria-activedescendant'));
+		expect(active?.getAttribute('aria-selected')).toBe('true');
+		expect(active?.querySelector('.suggestion-uri')?.textContent).toBe('urn:unit:b');
+	});
+
+	it('picks the highlighted item with Enter (F6.2)', async () => {
+		const staticItems = ['a', 'b'].map((id) => ({ uri: `urn:unit:${id}`, label: id }));
+		({ container } = render(UriCombobox, { props: { staticItems } }));
+		await fireEvent.focus(input());
+		await fireEvent.keyDown(input(), { key: 'ArrowDown' });
+		await fireEvent.keyDown(input(), { key: 'ArrowDown' });
+		await fireEvent.keyDown(input(), { key: 'Enter' });
+		expect(input().value).toBe('urn:unit:b');
+		expect(input().getAttribute('aria-expanded')).toBe('false');
+		expect(input().getAttribute('aria-controls')).toBeNull();
+	});
+
+	it('gives each combobox its own list id (F6.2)', async () => {
+		const staticItems = [{ uri: 'urn:unit:a', label: 'a' }];
+		({ container } = render(UriCombobox, { props: { staticItems } }));
+		const first = container;
+		({ container } = render(UriCombobox, { props: { staticItems } }));
+		for (const c of [first, container]) {
+			await fireEvent.focus(c.querySelector('input')!);
+		}
+		const ids = [first, container].map((c) => c.querySelector('[role="listbox"]')!.id);
+		expect(new Set(ids).size).toBe(2);
+	});
 });

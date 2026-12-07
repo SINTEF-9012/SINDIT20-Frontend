@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { isStaleResponse } from '$lib/errors';
@@ -11,10 +10,6 @@
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 	import { env } from '$env/dynamic/public';
 	import { DATASPACE_AUTH_TYPES } from '$lib/dataspace-auth';
-
-	// Skeleton's modal sets `parent`; this modal doesn't use it
-	// svelte-ignore unused-export-let
-	export let parent: SvelteComponent;
 
 	let saving = false;
 

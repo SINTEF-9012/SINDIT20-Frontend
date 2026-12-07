@@ -215,6 +215,7 @@ describe('asset creation (FE-21, FE-22)', () => {
 	async function createAsset(fields: Record<string, string>, linked: string[] = []) {
 		rightPanelState.set({ type: 'node', mode: 'create' });
 		await waitFor(() => expect(field('rp-asset-label')).not.toBeNull());
+		expect(document.activeElement).toBe(field('rp-asset-label')); // as with autofocus (F6.2)
 		for (const name of linked) {
 			const item = Array.from(container.querySelectorAll('.prop-list-item')).find(
 				(el) => el.querySelector('.prop-list-name')?.textContent === name
@@ -310,6 +311,7 @@ describe('generic property creation (FE-21)', () => {
 		nodeType.value = 'AbstractAssetProperty';
 		await fireEvent.change(nodeType);
 		await waitFor(() => expect(field('rp-prop-name')).not.toBeNull());
+		expect(document.activeElement).toBe(field('rp-prop-name')); // as with autofocus (F6.2)
 		await type('rp-prop-name', 'Running');
 		const connection = field<HTMLSelectElement>('rp-prop-conn');
 		connection.value = uri('ws/mqtt');

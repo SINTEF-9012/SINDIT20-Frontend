@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Opens a modal component with the given settings and the states the root layout normally
 	// sets, and hands the states to the test. The modal is shown while the modal store has it.
-	import type { ComponentType, SvelteComponent } from 'svelte';
+	import type { ComponentType } from 'svelte';
 	import {
 		initializeStores,
 		getModalStore,
@@ -25,9 +25,6 @@
 		modalStore: ModalStore;
 	}) => void;
 
-	// The modal component Skeleton passes in; the modals don't use it
-	const parent = undefined as unknown as SvelteComponent;
-
 	initializeStores();
 	const toastState = setToastState();
 	const nodesState = setNodesState();
@@ -41,5 +38,5 @@
 </script>
 
 {#if $modalStore[0]}
-	<svelte:component this={modal} {parent} />
+	<svelte:component this={modal} />
 {/if}

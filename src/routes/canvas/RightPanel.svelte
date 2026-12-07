@@ -36,6 +36,7 @@
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
+	import { focusOnMount } from '$lib/utils/focus-on-mount';
 	import type {
 		AbstractAssetProperty,
 		AbstractRelationship,
@@ -1330,14 +1331,13 @@
 							<label for="rp-kg-label" class="field-label">
 								Label <span class="required">*</span>
 							</label>
-							<!-- svelte-ignore a11y-autofocus -->
 							<input
 								id="rp-kg-label"
 								type="text"
 								bind:value={kgLabel}
 								on:input={onNameInput}
 								placeholder="My Knowledge Graph"
-								autofocus
+								use:focusOnMount
 								class="field-input"
 							/>
 						</div>
@@ -1365,14 +1365,13 @@
 							<label for="rp-asset-label" class="field-label">
 								Label <span class="required">*</span>
 							</label>
-							<!-- svelte-ignore a11y-autofocus -->
 							<input
 								id="rp-asset-label"
 								type="text"
 								bind:value={assetLabel}
 								on:input={onNameInput}
 								placeholder="My Sensor"
-								autofocus
+								use:focusOnMount
 								class="field-input"
 							/>
 						</div>
@@ -1422,14 +1421,13 @@
 							<label for="rp-prop-name" class="field-label">
 								Property Name <span class="required">*</span>
 							</label>
-							<!-- svelte-ignore a11y-autofocus -->
 							<input
 								id="rp-prop-name"
 								type="text"
 								bind:value={propertyName}
 								on:input={onNameInput}
 								placeholder="temperature"
-								autofocus
+								use:focusOnMount
 								class="field-input"
 							/>
 						</div>

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
 	import { isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
@@ -12,10 +11,6 @@
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
-
-	// Skeleton's modal sets `parent`; this modal doesn't use it
-	// svelte-ignore unused-export-let
-	export let parent: SvelteComponent;
 
 	const modalStore = getModalStore();
 	const toastState = getToastState();
