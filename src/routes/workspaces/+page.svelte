@@ -147,6 +147,8 @@
             await getWorkspaces();
             if (!isCurrentScope(scope)) return;
             if (!activeWorkspace.name) {
+                // Which workspace is active is unknown: writes stay refused until it is known
+                setWorkspaceUnconfirmed(true);
                 toastState.add('Error', 'The workspace was created, but the active workspace could not be read. Reload the page.', 'error');
                 return;
             }
@@ -157,9 +159,12 @@
             const active = await settleFailedSwitch(previous, scope);
             if (!isCurrentLogin(login)) return;
             if (active && active === workspaceName) {
-                // Created and activated, with the answer lost
+                // The answer was lost, but the backend says the workspace asked for is active
+                // (it may have existed before): report only that
+                const listedIn = currentScope();
                 await getWorkspaces();
-                toastState.add('Workspace Created', `Workspace "${active}" has been created and activated.`, 'info');
+                if (!isCurrentScope(listedIn)) return;
+                toastState.add('Workspace Active', `Workspace "${active}" is now active.`, 'info');
                 return;
             }
             if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
@@ -184,7 +189,10 @@
     }
 
     async function reloadAfterSwitch() {
+        const scope = currentScope();
         await getWorkspaces();
+        // Signed out meanwhile (e.g. the list got a 401): send nothing more
+        if (!isCurrentScope(scope)) return;
         // None selected (the outcome of a switch was unknown): ask again which one is active
         if (!get(selectedWorkspace)) await getCurrentWorkspace();
     }

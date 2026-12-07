@@ -1,10 +1,11 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
-import { POST } from '../routes/api/proxy/+server';
-import { trackWrite, writesDone } from '$lib/server/proxy-writes';
+import { GET, POST } from '../routes/api/proxy/+server';
+import { runSwitch, runWrite } from '$lib/server/proxy-writes';
 
-// The proxy holds a user's workspace switch until the writes it is still handling for that
-// user have finished, including a retry after a token renewal, also when the page's
-// connection to the proxy broke and the page stopped waiting (FE-05). The backend is mocked.
+// The proxy orders a user's requests around a workspace switch (FE-05): the switch waits for
+// the writes it is still handling for that user (from their arrival, including a retry after
+// a token renewal, also when the page stopped waiting), and the user's other requests wait
+// for a switch in progress. The backend is mocked.
 
 vi.mock('$env/dynamic/public', () => ({
 	env: { PUBLIC_SINDIT_BACKEND_API: 'http://backend.test' }
@@ -19,14 +20,20 @@ function cookies(username: string) {
 	return { get: (name: string) => jar.get(name), set: vi.fn() };
 }
 
-function proxyRequest(endpoint: string, username: string) {
+function proxyRequest(endpoint: string, username: string, body: BodyInit = '{}') {
 	const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
 	const request = new Request(url, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: '{}'
-	});
+		body,
+		duplex: 'half'
+	} as RequestInit);
 	return POST({ request, cookies: cookies(username), url } as never);
+}
+
+function proxyGet(endpoint: string, username: string) {
+	const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
+	return GET({ request: new Request(url), cookies: cookies(username), url } as never);
 }
 
 /** A promise the test settles. */
@@ -95,22 +102,67 @@ describe('a workspace switch in the proxy (FE-05)', () => {
 	});
 });
 
-describe('write tracking', () => {
-	it('waits for writes that start while it waits', async () => {
+describe('requests around a switch in the proxy (FE-05)', () => {
+	it('holds a lookup of the active workspace until the switch has finished', async () => {
+		const switched = deferred<Response>();
+		fetchMock.mockImplementation(async (url: string) =>
+			new URL(url).pathname === '/ws/switch' ? switched.promise : json({ name: 'ws-b' })
+		);
+
+		// The page lost the switch's answer and asks which workspace is active
+		const switching = proxyRequest('ws/switch?workspace_name=ws-b', 'user-a');
+		await vi.waitFor(() => expect(backendPaths()).toContain('/ws/switch'));
+		const lookup = proxyGet('ws/get', 'user-a');
+		await new Promise((r) => setTimeout(r, 10));
+		expect(backendPaths()).not.toContain('/ws/get');
+
+		switched.resolve(json({}));
+		await switching;
+		await lookup;
+		expect(backendPaths()).toEqual(['/ws/switch', '/ws/get']);
+	});
+
+	it('counts a write from its arrival, before its body has been read', async () => {
+		fetchMock.mockImplementation(async () => json({}));
+		let sendBody!: (text: string) => void;
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				sendBody = (text) => {
+					controller.enqueue(new TextEncoder().encode(text));
+					controller.close();
+				};
+			}
+		});
+
+		const write = proxyRequest('kg/node', 'user-a', body);
+		const switching = proxyRequest('ws/switch?workspace_name=ws-b', 'user-a');
+		await new Promise((r) => setTimeout(r, 10));
+		expect(backendPaths()).toEqual([]);
+
+		sendBody('{"uri":"http://sindit#ws-a/pump"}');
+		await write;
+		await switching;
+		expect(backendPaths()).toEqual(['/kg/node', '/ws/switch']);
+	});
+});
+
+describe('the order of a user\u2019s writes and switches', () => {
+	it('waits for writes that start before the switch takes over', async () => {
 		const first = deferred<void>();
 		const second = deferred<void>();
-		const one = trackWrite('user-a', () => first.promise);
-		let done = false;
-		const waiting = writesDone('user-a').then(() => (done = true));
-		const two = trackWrite('user-a', () => second.promise);
+		const order: string[] = [];
+		const one = runWrite('user-a', () => first.promise.then(() => void order.push('write 1')));
+		const two = runWrite('user-a', () => second.promise.then(() => void order.push('write 2')));
+		const switching = runSwitch('user-a', async () => void order.push('switch'));
+		// A write that arrives during the switch waits for it
+		const three = runWrite('user-a', async () => void order.push('write 3'));
 
 		first.resolve();
 		await one;
 		await new Promise((r) => setTimeout(r, 0));
-		expect(done).toBe(false);
+		expect(order).toEqual(['write 1']);
 		second.resolve();
-		await two;
-		await waiting;
-		expect(done).toBe(true);
+		await Promise.all([two, switching, three]);
+		expect(order).toEqual(['write 1', 'write 2', 'switch', 'write 3']);
 	});
 });

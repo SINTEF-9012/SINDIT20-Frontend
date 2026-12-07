@@ -85,6 +85,8 @@ docker run --env-file .env -d -p 5173:3000 --name sindit-frontend sindit-fronten
 
 In this mode, the frontend is also available at http://localhost:5173.
 
+Run one frontend container per backend: the frontend's proxy (`/api/proxy`) holds a user's workspace switch until that user's writes it is still handling have finished, and holds the user's other requests while the switch runs, so that no request reaches a workspace the page doesn't know about. It keeps track of this in its own process, so the guarantee does not hold across several frontend replicas serving the same user.
+
 ## Run docker image from Container registry
 
 1. Create a [Private Access Token](https://docs.gitlab.com/ee/user/profile/personal_access_tokens.html) with `read_registry` scope.

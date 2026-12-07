@@ -123,16 +123,16 @@ export async function getCurrentWorkspace(): Promise<Workspace> {
 			selectedWorkspace.set(workspace.name);
 			isWorkspaceSelected.set(true);
 			// The active workspace is known again (after a switch whose outcome was unknown)
-			setWorkspaceUnconfirmed(false);
+			if (workspace.name) setWorkspaceUnconfirmed(false);
 			logger.info('Current workspace loaded', { workspaceName: workspace.name });
 			return workspace;
 		}
 
 		// Otherwise handle legacy format with workspace_uri
 		if (!response.workspace_uri) {
+			// No workspace confirmed: a refusal of writes after an unconfirmed switch stays
 			selectedWorkspace.set('');
 			isWorkspaceSelected.set(false);
-			setWorkspaceUnconfirmed(false);
 			logger.warn('No workspace selected');
 			return { name: '', uri: '' };
 		}
@@ -140,7 +140,7 @@ export async function getCurrentWorkspace(): Promise<Workspace> {
 		const workspaceDict = getWorkspaceDictFromUri(response.workspace_uri);
 		selectedWorkspace.set(workspaceDict.name);
 		isWorkspaceSelected.set(true);
-		setWorkspaceUnconfirmed(false);
+		if (workspaceDict.name) setWorkspaceUnconfirmed(false);
 		logger.info('Current workspace loaded from URI', { workspaceName: workspaceDict.name });
 		return workspaceDict;
 	} catch (error) {

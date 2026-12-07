@@ -245,6 +245,8 @@ describe('opening the page and creating a workspace (FE-04, FE-05)', () => {
 		await waitFor(() => expect(toastTitles()).toContain('Error'));
 		expect(toastTitles()).not.toContain('Workspace Created');
 		expect(get(selectedWorkspace)).toBe('');
+		// Which workspace is active is unknown: writes stay refused
+		expect(get(workspaceUnconfirmed)).toBe(true);
 	});
 });
 
@@ -360,7 +362,7 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 		expect(get(selectedWorkspace)).toBe('');
 	});
 
-	it('reports a created workspace whose answer was lost as created', async () => {
+	it('reports only that the workspace is active when a create answer was lost', async () => {
 		await openWorkspaces();
 		api.switchWorkspace.mockRejectedValueOnce(new Error('Gateway Timeout'));
 		api.getWorkspace.mockResolvedValue({ name: 'ws-new', uri: 'http://sindit#ws-new' });
@@ -370,8 +372,29 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 		await fireEvent.click(create);
 		get(states.modalStore)[0].response!({ name: 'ws-new' });
 
-		await waitFor(() => expect(toastTitles()).toContain('Workspace Created'));
+		await waitFor(() => expect(toastTitles()).toContain('Workspace Active'));
 		expect(toastTitles()).not.toContain('Error');
+		expect(toastTitles()).not.toContain('Workspace Created');
 		expect(get(selectedWorkspace)).toBe('ws-new');
+	});
+
+	it('asks nothing more when the reload after a switch signs the user out', async () => {
+		await openWorkspaces();
+		const answer = deferred<unknown>();
+		api.switchWorkspace.mockReturnValueOnce(answer.promise);
+		api.getWorkspace.mockRejectedValue(new Error('Gateway Timeout'));
+		await fireEvent.click(switchButton('ws-b'));
+		api.listWorkspaces.mockImplementation(async () => {
+			// The list call gets the 401 that signs the user out
+			states.session.reset('sign-out');
+			throw new AuthError('Authentication required. Please sign in.');
+		});
+		const lookups = api.getWorkspace.mock.calls.length;
+		answer.resolve(Promise.reject(new Error('Gateway Timeout')));
+		await waitFor(() => expect(get(workspaceSwitching)).toBe(false));
+		await new Promise((r) => setTimeout(r, 20));
+
+		// One lookup to settle the failed switch; none after the reload signed the user out
+		expect(api.getWorkspace.mock.calls.length).toBe(lookups + 1);
 	});
 });

@@ -6,7 +6,7 @@
 import { json, type Cookies } from '@sveltejs/kit';
 import { env as envPublic } from '$env/dynamic/public';
 import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint';
-import { trackWrite, writesDone } from '$lib/server/proxy-writes';
+import { afterSwitch, runSwitch, runWrite } from '$lib/server/proxy-writes';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
@@ -154,20 +154,23 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
         const password = cookies.get('session_password');
         if (!username || !password) return json({ error: 'Not authenticated' }, { status: 401 });
 
-        let body = undefined;
-        if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
-            try {
-                body = await request.json();
-            } catch {
-                body = undefined;
+        const forward = async () => {
+            let body = undefined;
+            if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+                try {
+                    body = await request.json();
+                } catch {
+                    body = undefined;
+                }
             }
-        }
-
-        // A switch of the active workspace waits for the user's writes still being handled,
-        // so none of them reaches the workspace switched to; writes are tracked for that
-        if (target.path === 'ws/switch') await writesDone(username);
-        const forward = () => forwardWithRenewal(target, method, token, body, username, password, cookies);
-        if (method !== 'GET' && target.path !== 'ws/switch') return await trackWrite(username, forward);
+            return forwardWithRenewal(target, method, token, body, username, password, cookies);
+        };
+        // The user's requests are ordered around a switch of the active workspace (FE-05,
+        // see $lib/server/proxy-writes): a switch waits for the user's writes, the user's
+        // other requests wait for a switch in progress; a write counts from its arrival
+        if (target.path === 'ws/switch') return await runSwitch(username, forward);
+        if (method !== 'GET') return await runWrite(username, forward);
+        await afterSwitch(username);
         return await forward();
     } catch (e) {
         if (e instanceof UpstreamError) return failureResponse(e.kind, method, target.path);
