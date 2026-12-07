@@ -28,6 +28,10 @@ PUBLIC_SINDIT_BACKEND_API_BASE_URI=http://
 
 Where `192.168.1.222` is the IP address of the machine running the backend. If the backend runs on the same machine as the frontend, that's fine. If the backend runs in a Docker container, you must specificy the IP address of the host. **You cannot use `0.0.0.0` or `127.0.0.1`!**
 
+### Prototype pages
+
+`/dashboards` and `/3d` are unfinished prototypes. They are off by default: the routes answer `404` and the navigation has no _3D Model_ entry. Set `PUBLIC_ENABLE_PROTOTYPES=true` to serve and link them (see `.env.example`).
+
 ### Contact form
 
 The contact form on the About page (`POST /api/contact`) sends mail through Gmail SMTP. It needs three server-side variables (see `.env.example`):

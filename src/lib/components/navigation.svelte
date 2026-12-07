@@ -13,10 +13,12 @@
 		KeyIcon
 	} from 'svelte-feather-icons';
 	import { getAuthState } from '$lib/components/states/auth.svelte';
+	import { prototypesEnabled } from '$lib/prototypes';
 
 	const drawerStore = getDrawerStore();
 	const authState = getAuthState();
 	const isAuthenticated = authState.isAuthenticated;
+	const showPrototypes = prototypesEnabled();
 
 	let width = 'w-50';
 
@@ -46,10 +48,12 @@
 		<span class="icon-text text-primary-800 dark:text-primary-100">About</span>
 	</button>
 	{#if $isAuthenticated}
-		<button class="btn app-rail-anchor variant-glass-primary" on:click={() => onclick('/3d')}>
-			<BoxIcon size="24" />
-			<span class="icon-text text-primary-800 dark:text-primary-100">3D Model</span>
-		</button>
+		{#if showPrototypes}
+			<button class="btn app-rail-anchor variant-glass-primary" on:click={() => onclick('/3d')}>
+				<BoxIcon size="24" />
+				<span class="icon-text text-primary-800 dark:text-primary-100">3D Model</span>
+			</button>
+		{/if}
 		<button class="btn app-rail-anchor variant-glass-primary" on:click={() => onclick('/canvas')}>
 			<CodesandboxIcon size="24" />
 			<span class="icon-text text-primary-800 dark:text-primary-100">Canvas</span>
