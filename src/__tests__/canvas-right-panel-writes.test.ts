@@ -94,7 +94,7 @@ beforeEach(async () => {
 		states.propertiesState,
 		states.connectionsState
 	);
-	states.connectionsState.addConnectionNode('ws/mqtt', 'Broker', '', 'h', 1883, 'MQTT', false);
+	states.connectionsState.addConnectionNode(uri('ws/mqtt'), 'Broker', '', 'h', 1883, 'MQTT', false);
 	states.linksState.setRelationships([original]);
 });
 
@@ -312,7 +312,7 @@ describe('generic property creation (FE-21)', () => {
 		await waitFor(() => expect(field('rp-prop-name')).not.toBeNull());
 		await type('rp-prop-name', 'Running');
 		const connection = field<HTMLSelectElement>('rp-prop-conn');
-		connection.value = 'ws/mqtt';
+		connection.value = uri('ws/mqtt');
 		await fireEvent.change(connection);
 		await tick();
 
@@ -323,7 +323,7 @@ describe('generic property creation (FE-21)', () => {
 		expect(backend.createAbstractPropertyNode.mock.calls[0][0]).toMatchObject({
 			nodeType: 'AbstractAssetProperty',
 			propertyName: 'Running',
-			propertyConnection: { uri: 'ws/mqtt' }
+			propertyConnection: { uri: uri('ws/mqtt') }
 		});
 		expect(backend.createStreamingPropertyNode).not.toHaveBeenCalled();
 	});

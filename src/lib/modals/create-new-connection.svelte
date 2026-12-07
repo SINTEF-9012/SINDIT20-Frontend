@@ -135,7 +135,7 @@
 		}
 		const scope = currentScope();
 		try {
-			await connectionsState.createConnectionNode(
+			const created = await connectionsState.createConnectionNode(
 				form.label.trim(),
 				form.description.trim(),
 				form.host.trim(),
@@ -153,7 +153,7 @@
 			modalStore.close();
 			// Trigger backend refresh for this specific connection so isConnected is populated
 			try {
-				await refreshConnectionByUri(form.uri.trim());
+				await refreshConnectionByUri(created.id);
 				await new Promise(resolve => setTimeout(resolve, 1500));
 				// Not for a session or workspace that ended meanwhile
 				if (!isCurrentScope(scope)) return;
