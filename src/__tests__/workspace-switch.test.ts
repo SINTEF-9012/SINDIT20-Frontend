@@ -11,7 +11,13 @@ import {
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import { AuthError } from '$lib/errors';
 import { authenticatedFetch } from '$lib/api-client';
-import { workspaceSwitching, type SessionState, type SessionStates } from '$lib/session-state';
+import {
+	workspaceSwitching,
+	workspaceUnconfirmed,
+	type SessionState,
+	type SessionStates
+} from '$lib/session-state';
+import { WorkspaceSwitchRunningError } from '$lib/errors';
 import type { AbstractAsset, DataspaceManagement } from '$lib/types';
 
 // Switching the workspace on the workspaces page (FE-04, FE-05): the previous workspace's
@@ -310,5 +316,62 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 
 		await waitFor(() => expect(switchButton('ws-a')).not.toBeNull());
 		expect(container.querySelector('#workspace-ws-b')?.textContent).toContain('Active');
+	});
+
+	it('refuses writes until the active workspace is known again, and lets the user switch', async () => {
+		await openWorkspaces();
+		api.switchWorkspace.mockRejectedValueOnce(new Error('Gateway Timeout'));
+		api.getWorkspace.mockRejectedValue(new Error('Gateway Timeout'));
+		await fireEvent.click(switchButton('ws-b'));
+		await waitFor(() => expect(get(workspaceUnconfirmed)).toBe(true));
+		const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(
+			authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' })
+		).rejects.toBeInstanceOf(WorkspaceSwitchRunningError);
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		// The list is still there to recover from; a switch that succeeds confirms the workspace
+		api.switchWorkspace.mockResolvedValue({});
+		await fireEvent.click(switchButton('ws-c'));
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-c'));
+		expect(get(workspaceUnconfirmed)).toBe(false);
+	});
+
+	it('shows the list to recover from when the page opened during a switch whose outcome is unknown', async () => {
+		await openWorkspaces();
+		const answer = deferred<unknown>();
+		api.switchWorkspace.mockReturnValueOnce(answer.promise);
+		api.getWorkspace.mockRejectedValue(new Error('Gateway Timeout'));
+		await fireEvent.click(switchButton('ws-b'));
+		cleanup();
+
+		const list = deferred<unknown>();
+		api.listWorkspaces.mockReturnValueOnce(list.promise);
+		({ container } = render(SessionHarness, {
+			props: { page: WorkspacesPage, onStates: (s: States) => (states = s) }
+		}));
+		answer.resolve(Promise.reject(new Error('Gateway Timeout')));
+		await waitFor(() => expect(get(workspaceSwitching)).toBe(false));
+		list.resolve(workspaces);
+
+		await waitFor(() => expect(switchButton('ws-a')).not.toBeNull());
+		expect(get(selectedWorkspace)).toBe('');
+	});
+
+	it('reports a created workspace whose answer was lost as created', async () => {
+		await openWorkspaces();
+		api.switchWorkspace.mockRejectedValueOnce(new Error('Gateway Timeout'));
+		api.getWorkspace.mockResolvedValue({ name: 'ws-new', uri: 'http://sindit#ws-new' });
+		const create = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Create Workspace')
+		)!;
+		await fireEvent.click(create);
+		get(states.modalStore)[0].response!({ name: 'ws-new' });
+
+		await waitFor(() => expect(toastTitles()).toContain('Workspace Created'));
+		expect(toastTitles()).not.toContain('Error');
+		expect(get(selectedWorkspace)).toBe('ws-new');
 	});
 });

@@ -15,7 +15,7 @@ import { processNode } from '$lib/utils/node-processor';
 import { getWorkspaceNameFromUri } from '$lib/utils/uri';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
-import { currentScope, isCurrentScope } from '$lib/session-state';
+import { currentScope, isCurrentScope, setWorkspaceUnconfirmed } from '$lib/session-state';
 
 // Re-export URI utilities for backward compatibility
 export { getBackendUri, getNodeIdFromBackendUri, getNodeClassTypeFromUri as getNodeClassTypeFromBackendClassUri } from '$lib/utils/uri';
@@ -122,6 +122,8 @@ export async function getCurrentWorkspace(): Promise<Workspace> {
 			const workspace = response as Workspace;
 			selectedWorkspace.set(workspace.name);
 			isWorkspaceSelected.set(true);
+			// The active workspace is known again (after a switch whose outcome was unknown)
+			setWorkspaceUnconfirmed(false);
 			logger.info('Current workspace loaded', { workspaceName: workspace.name });
 			return workspace;
 		}
@@ -130,6 +132,7 @@ export async function getCurrentWorkspace(): Promise<Workspace> {
 		if (!response.workspace_uri) {
 			selectedWorkspace.set('');
 			isWorkspaceSelected.set(false);
+			setWorkspaceUnconfirmed(false);
 			logger.warn('No workspace selected');
 			return { name: '', uri: '' };
 		}
@@ -137,6 +140,7 @@ export async function getCurrentWorkspace(): Promise<Workspace> {
 		const workspaceDict = getWorkspaceDictFromUri(response.workspace_uri);
 		selectedWorkspace.set(workspaceDict.name);
 		isWorkspaceSelected.set(true);
+		setWorkspaceUnconfirmed(false);
 		logger.info('Current workspace loaded from URI', { workspaceName: workspaceDict.name });
 		return workspaceDict;
 	} catch (error) {

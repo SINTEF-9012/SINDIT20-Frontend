@@ -3,9 +3,10 @@
 // Credentials are stored in secure HTTP-only cookies, and the proxy automatically renews tokens as needed.
 // All frontend API calls should go through this endpoint for secure, centralized authentication and backend access.
 
-import { json } from '@sveltejs/kit';
+import { json, type Cookies } from '@sveltejs/kit';
 import { env as envPublic } from '$env/dynamic/public';
 import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint';
+import { trackWrite, writesDone } from '$lib/server/proxy-writes';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
@@ -147,7 +148,7 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
             return toPageResponse(backendRes, method, target.path);
         }
 
-        let token = cookies.get('api_token');
+        const token = cookies.get('api_token');
         // Use provided env for username/password if not in cookies
         const username = cookies.get('session_username');
         const password = cookies.get('session_password');
@@ -162,35 +163,45 @@ async function handleProxy({ request, cookies, url, method }: { request: Request
             }
         }
 
-        let backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
-
-        if (backendRes.status === 401) {
-            // Token expired, renew. Only a rejection of the stored credentials ends the
-            // session; a slow or failing token endpoint gives 502/504 and the page keeps
-            // its session (FE-10).
-            try {
-                token = await getToken(username, password);
-            } catch (e) {
-                if (e instanceof CredentialsRejected) {
-                    return json({ error: 'Session expired, please log in again.' }, { status: 401 });
-                }
-                throw e;
-            }
-            // The new token is kept even if the retry below fails: it was issued for the
-            // stored credentials, and the next request can use it without renewing again.
-            cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
-            backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
-            // The token service has just accepted the credentials, so a second 401 means the
-            // backend cannot check tokens right now, not that the session ended: no retry,
-            // and the page keeps its session.
-            if (backendRes.status === 401) return failureResponse('error', method, target.path);
-        }
-
-        return toPageResponse(backendRes, method, target.path);
+        // A switch of the active workspace waits for the user's writes still being handled,
+        // so none of them reaches the workspace switched to; writes are tracked for that
+        if (target.path === 'ws/switch') await writesDone(username);
+        const forward = () => forwardWithRenewal(target, method, token, body, username, password, cookies);
+        if (method !== 'GET' && target.path !== 'ws/switch') return await trackWrite(username, forward);
+        return await forward();
     } catch (e) {
         if (e instanceof UpstreamError) return failureResponse(e.kind, method, target.path);
         throw e;
     }
+}
+
+// Sends the request; on a 401 renews the token from the stored credentials and sends it once more
+async function forwardWithRenewal(target: ProxyTarget, method: string, token: string, body: unknown, username: string, password: string, cookies: Pick<Cookies, 'set'>) {
+    let backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
+
+    if (backendRes.status === 401) {
+        // Token expired, renew. Only a rejection of the stored credentials ends the
+        // session; a slow or failing token endpoint gives 502/504 and the page keeps
+        // its session (FE-10).
+        try {
+            token = await getToken(username, password);
+        } catch (e) {
+            if (e instanceof CredentialsRejected) {
+                return json({ error: 'Session expired, please log in again.' }, { status: 401 });
+            }
+            throw e;
+        }
+        // The new token is kept even if the retry below fails: it was issued for the
+        // stored credentials, and the next request can use it without renewing again.
+        cookies.set('api_token', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
+        backendRes = await proxyToBackend({ target, method, token, body, withSession: true });
+        // The token service has just accepted the credentials, so a second 401 means the
+        // backend cannot check tokens right now, not that the session ended: no retry,
+        // and the page keeps its session.
+        if (backendRes.status === 401) return failureResponse('error', method, target.path);
+    }
+
+    return toPageResponse(backendRes, method, target.path);
 }
 
 // Add a login endpoint for storing username/password in session cookies and generating a token

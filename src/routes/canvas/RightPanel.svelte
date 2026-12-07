@@ -7,7 +7,12 @@
 	import { getNodesState } from '$lib/components/states/nodes-state.svelte';
 	import { getLinksState } from '$lib/components/states/links-state.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
-	import { currentScope, isCurrentScope, workspaceSwitching } from '$lib/session-state';
+	import {
+		currentScope,
+		isCurrentScope,
+		workspaceSwitching,
+		workspaceUnconfirmed
+	} from '$lib/session-state';
 	import {
 		createRelationship,
 		deleteRelationship,
@@ -43,13 +48,13 @@
 		rightPanelState.set({ type: null, mode: 'create' });
 	}
 
-	// While a workspace switch runs the backend may already be in the new workspace: a write
-	// from this panel, opened for the previous one, waits until the switch has finished
+	// While a workspace switch runs, or after one whose outcome is unknown, the backend may be
+	// in another workspace: a write from this panel waits until the active one is known
 	function refuseWhileSwitching(): boolean {
-		if (!get(workspaceSwitching)) return false;
+		if (!get(workspaceSwitching) && !get(workspaceUnconfirmed)) return false;
 		toastState.add(
 			'Workspace Switch Running',
-			'Wait until the workspace switch has finished, then try again.',
+			'Wait until the workspace switch has finished and the active workspace is known, then try again.',
 			'error'
 		);
 		return true;

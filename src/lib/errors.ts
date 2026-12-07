@@ -96,8 +96,12 @@ export function isStaleResponse(error: unknown): error is StaleResponseError {
  */
 export class WorkspaceSwitchRunningError extends SinditError {
 	constructor(url: string) {
-		super('A workspace switch is running: try again when it has finished', 'SWITCH_RUNNING', {
-			url
-		});
+		super(
+			'A workspace switch is running or unconfirmed: try again when the active workspace is known',
+			'SWITCH_RUNNING',
+			{
+				url
+			}
+		);
 	}
 }

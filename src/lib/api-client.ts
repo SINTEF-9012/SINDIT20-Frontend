@@ -13,6 +13,7 @@ import {
 	isCurrentLogin,
 	isCurrentScope,
 	workspaceSwitching,
+	workspaceUnconfirmed,
 	writeStarted
 } from '$lib/session-state';
 
@@ -29,7 +30,8 @@ import {
  * @throws {StaleResponseError} When the answer arrives after the session scope it was
  *   requested in ended (sign-out, workspace switch): the caller must not use it (FE-05)
  * @throws {WorkspaceSwitchRunningError} For a write (not GET or HEAD) while a workspace
- *   switch runs: the backend may already be in the new workspace (FE-05)
+ *   switch runs, or after one whose outcome is unknown until the active workspace is known
+ *   again: the backend may already be in another workspace (FE-05)
  */
 export async function authenticatedFetch(
 	url: string,
@@ -38,7 +40,7 @@ export async function authenticatedFetch(
 ): Promise<Response> {
 	const method = (options?.method ?? 'GET').toUpperCase();
 	const isWrite = method !== 'GET' && method !== 'HEAD';
-	if (isWrite && !duringSwitch && get(workspaceSwitching)) {
+	if (isWrite && !duringSwitch && (get(workspaceSwitching) || get(workspaceUnconfirmed))) {
 		throw new WorkspaceSwitchRunningError(url);
 	}
 	const scope = currentScope();

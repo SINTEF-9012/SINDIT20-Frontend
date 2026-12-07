@@ -80,6 +80,13 @@ function deferred<T>() {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Lets the page handle a scope change (a microtask, then Svelte's update), no timers. */
+async function flushScopeChange() {
+	await Promise.resolve();
+	await Promise.resolve();
+	await tick();
+}
+
 const storedIds = () =>
 	(get(states.nodesState.visualizableNodes) as Array<{ id: string }>).map((n) => n.id).sort();
 const storedRelationshipIds = () => get(states.linksState.relationships).map((r) => r.id);
@@ -306,7 +313,9 @@ describe('scope changes, closed pages and queued requests', () => {
 
 		resetSessionState(states, 'workspace');
 
-		await waitFor(() => expect(drawnNodeIds()).toEqual([]));
+		// Gone once the scope change has been handled, before the 100 ms redraw timer
+		await flushScopeChange();
+		expect(drawnNodeIds()).toEqual([]);
 	});
 
 	it('loads again when the page closed during a refresh', async () => {
@@ -389,8 +398,10 @@ describe('scope changes, closed pages and queued requests', () => {
 		selectedWorkspace.set('ws-b');
 		endWorkspaceSwitch(token);
 
+		// Gone once the scope change has been handled, before the 100 ms redraw timer
+		await flushScopeChange();
+		expect(drawnNodeIds()).toEqual([]);
 		await waitFor(() => expect(backend.getAllNodes).toHaveBeenCalledTimes(3));
-		await waitFor(() => expect(drawnNodeIds()).toEqual([]));
 	});
 
 	it('loads again on the next visit when the relationships failed to load', async () => {

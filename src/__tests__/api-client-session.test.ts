@@ -6,6 +6,7 @@ import {
 	endWorkspaceSwitch,
 	resetSessionState,
 	startLogin,
+	writesSettled,
 	type SessionStates
 } from '$lib/session-state';
 import { writable } from 'svelte/store';
@@ -140,5 +141,38 @@ describe('writes while a workspace switch runs (FE-05)', () => {
 
 		await authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' });
 		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+});
+
+describe('writes a switch waits for (FE-05)', () => {
+	it('waits for a write of the current sign-in', async () => {
+		const answer = deferred<Response>();
+		fetchMock.mockReturnValue(answer.promise);
+		const write = authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' });
+		let settled = false;
+		const waiting = writesSettled().then(() => (settled = true));
+
+		await new Promise((r) => setTimeout(r, 0));
+		expect(settled).toBe(false);
+		answer.resolve(new Response('{}', { status: 200 }));
+		await write;
+		await waiting;
+		expect(settled).toBe(true);
+	});
+
+	it('does not wait for a write of an earlier sign-in', async () => {
+		const answer = deferred<Response>();
+		fetchMock.mockReturnValue(answer.promise);
+		const write = authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' }).catch(
+			() => {}
+		);
+
+		// The user signs out with the write pending; the next one signs in
+		endScope('sign-out');
+		startLogin();
+
+		await writesSettled();
+		answer.resolve(new Response('{}', { status: 200 }));
+		await write;
 	});
 });

@@ -95,32 +95,52 @@ export function beginWorkspaceSwitch(): number {
 	return ++switchToken;
 }
 
-// Writes sent and not yet answered: a switch waits for them before it is sent, so a write
-// meant for the previous workspace (which the proxy may retry after renewing the token)
-// can't reach the new one
-let pendingWrites = 0;
-let whenWritesSettle: Array<() => void> = [];
+// Writes sent and not yet answered, by the sign-in they were sent in: a switch waits for the
+// current sign-in's writes before it is sent, so a write meant for the previous workspace
+// can't reach the new one (the proxy also holds the switch until that user's writes it is
+// still handling have finished, which covers a write whose connection to the page broke).
+// Writes of an earlier sign-in belong to another user and don't hold a switch.
+const pendingWrites = new Map<number, number>();
+let whenWritesSettle: Array<{ login: number; resolve: () => void }> = [];
 
 /** Called by `authenticatedFetch` when it sends a write; call the result once answered. */
 export function writeStarted(): () => void {
-	pendingWrites++;
+	const sentIn = login;
+	pendingWrites.set(sentIn, (pendingWrites.get(sentIn) ?? 0) + 1);
 	let finished = false;
 	return () => {
 		if (finished) return;
 		finished = true;
-		pendingWrites--;
-		if (pendingWrites === 0) {
-			const waiting = whenWritesSettle;
-			whenWritesSettle = [];
-			for (const resolve of waiting) resolve();
+		const left = (pendingWrites.get(sentIn) ?? 1) - 1;
+		if (left > 0) {
+			pendingWrites.set(sentIn, left);
+			return;
 		}
+		pendingWrites.delete(sentIn);
+		const waiting = whenWritesSettle.filter((w) => w.login === sentIn);
+		whenWritesSettle = whenWritesSettle.filter((w) => w.login !== sentIn);
+		for (const w of waiting) w.resolve();
 	};
 }
 
-/** Resolves once every write sent so far has been answered (or failed). */
+/** Resolves once every write the current sign-in has sent so far has been answered. */
 export function writesSettled(): Promise<void> {
-	if (pendingWrites === 0) return Promise.resolve();
-	return new Promise((resolve) => whenWritesSettle.push(resolve));
+	if (!pendingWrites.has(login)) return Promise.resolve();
+	const current = login;
+	return new Promise((resolve) => whenWritesSettle.push({ login: current, resolve }));
+}
+
+// After a switch whose outcome the backend couldn't confirm, which workspace is active is
+// unknown: no write is sent until it is known again (a switch, or a successful lookup of the
+// active workspace, confirms it). Reads, and the switch itself, still go.
+const unconfirmed = writable(false);
+
+/** Whether the active workspace is unknown after a failed switch. */
+export const workspaceUnconfirmed: Readable<boolean> = { subscribe: unconfirmed.subscribe };
+
+/** Marks the active workspace as unknown (true) or known again (false). */
+export function setWorkspaceUnconfirmed(value: boolean): void {
+	unconfirmed.set(value);
 }
 
 /** Ends the switch started with `token` (unless a sign-out already ended it). */
@@ -170,6 +190,7 @@ export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
 		login++;
 		switchToken++;
 		switching.set(false);
+		unconfirmed.set(false);
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
 		states.toastState.clear();
