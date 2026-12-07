@@ -564,7 +564,17 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 			connectionsState.deleteAllConnections();
 			linksState.setRelationships([]);
 			backendNodesData.set([]);
+			const dropped = storedGraphWorkspace !== null;
 			storedGraphWorkspace = workspace;
+			// Nor drawn, selected or open in the panel while this one loads (a redraw is
+			// otherwise held until the load ends)
+			if (dropped) {
+				selectedNodes.set([]);
+				rightPanelState.set({ type: null, mode: 'create' });
+				void Promise.resolve().then(() => {
+					if (!canvasDestroyed && current()) redrawForDataChange('nodes');
+				});
+			}
 		}
 		try {
 			// Not loaded until this run completes: if the page closes meanwhile, the next visit
@@ -705,7 +715,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 
 				// Finally scroll to it with a small delay to ensure DOM is updated
 				setTimeout(() => {
-					if (jsonEditor.scrollTo) {
+					// The editor is gone if the page (or the inspector) closed meanwhile
+					if (jsonEditor?.scrollTo) {
 						jsonEditor.scrollTo(path).catch(() => {});
 					}
 				}, 100);
@@ -2360,7 +2371,7 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
                                 retry={() => void getCurrentWorkspace()}
                             />
                         </div>
-                    {:else if $visualizableNodes.length === 0 && $canvasDataLoadedForWorkspace === $selectedWorkspace}
+                    {:else if $selectedWorkspace && $visualizableNodes.length === 0 && $canvasDataLoadedForWorkspace === $selectedWorkspace}
                         <div class="empty-state">
                             <div class="empty-state-content">
                                 <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">

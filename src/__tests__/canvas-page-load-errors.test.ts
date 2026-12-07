@@ -9,6 +9,7 @@ import {
 	kgRefreshTrigger,
 	nodeClasses,
 	rightPanelState,
+	selectedNodes,
 	selectedWorkspace
 } from '$lib/stores';
 import type { Relationship } from '$lib/types';
@@ -271,6 +272,23 @@ describe('a load that fails (FE-26)', () => {
 		expect(alertText()).not.toContain('last load that succeeded');
 	});
 
+	it('removes another workspace’s drawing and selection while the new graph loads', async () => {
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a'), backendAsset('ws/b')]);
+		await openCanvas();
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['ws/a', 'ws/b']));
+		selectedNodes.set(['ws/a']);
+
+		// Another tab switched to ws2; its graph doesn't arrive
+		backend.getAllNodes.mockReturnValue(new Promise(() => {}));
+		selectedWorkspace.set('ws2');
+		await Promise.resolve();
+		await tick();
+
+		expect(drawnNodeIds()).toEqual([]);
+		expect(get(selectedNodes)).toEqual([]);
+		expect(showsEmptyState()).toBe(false);
+	});
+
 	it('drops another workspace’s relationships when only the new ones fail', async () => {
 		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a'), backendAsset('ws/b')]);
 		backend.getAllRelationships.mockResolvedValue([relationship('ws/r1', 'ws/a', 'ws/b')]);
@@ -333,9 +351,15 @@ describe('a load that fails (FE-26)', () => {
 		await waitFor(() => expect(alertText()).toContain('active workspace could not be found'));
 		expect(showsEmptyState()).toBe(false);
 
-		workspaceApi.getWorkspace.mockResolvedValue({ name: 'ws', uri: 'http://sindit#ws' });
+		const lookup = deferred<{ name: string; uri: string }>();
+		workspaceApi.getWorkspace.mockReturnValue(lookup.promise);
 		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a')]);
 		await fireEvent.click(container.querySelector('[role="alert"] button')!);
+		// Not an empty workspace while the lookup runs
+		await tick();
+		expect(showsEmptyState()).toBe(false);
+
+		lookup.resolve({ name: 'ws', uri: 'http://sindit#ws' });
 
 		await waitFor(() => expect(storedIds()).toEqual(['ws/a']));
 		expect(get(selectedWorkspace)).toBe('ws');
