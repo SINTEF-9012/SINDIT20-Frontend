@@ -74,17 +74,20 @@ export type VisualizablePropertyType = (typeof VISUALIZABLE_PROPERTY_TYPES)[numb
 /**
  * Type guard to check if a node type is visualizable (can be displayed on canvas)
  */
-export function isVisualizablePropertyType(nodeType: unknown): nodeType is VisualizablePropertyType {
+export function isVisualizablePropertyType(
+	nodeType: unknown
+): nodeType is VisualizablePropertyType {
 	return (VISUALIZABLE_PROPERTY_TYPES as readonly unknown[]).includes(nodeType);
 }
 
 /**
- * Type guard for backend node with required fields
+ * Type guard for backend node with required fields. The label is optional: the backend leaves
+ * out fields that are None (FE-14).
  */
 export interface BackendNode {
 	uri: string;
 	class_uri: string;
-	label: string;
+	label?: string | null;
 	[key: string]: unknown;
 }
 
@@ -97,10 +100,9 @@ export function isBackendNode(value: unknown): value is BackendNode {
 		value !== null &&
 		'uri' in value &&
 		'class_uri' in value &&
-		'label' in value &&
 		typeof (value as BackendNode).uri === 'string' &&
 		typeof (value as BackendNode).class_uri === 'string' &&
-		typeof (value as BackendNode).label === 'string'
+		((value as BackendNode).label == null || typeof (value as BackendNode).label === 'string')
 	);
 }
 
@@ -110,9 +112,7 @@ export function isBackendNode(value: unknown): value is BackendNode {
 export function isValidUri(uri: string): boolean {
 	try {
 		// Check if it's a valid URL or URN
-		return uri.startsWith('http://') ||
-		       uri.startsWith('https://') ||
-		       uri.startsWith('urn:');
+		return uri.startsWith('http://') || uri.startsWith('https://') || uri.startsWith('urn:');
 	} catch {
 		return false;
 	}
@@ -121,7 +121,10 @@ export function isValidUri(uri: string): boolean {
 /**
  * Assert that a value is defined (not null or undefined)
  */
-export function assertDefined<T>(value: T | null | undefined, message?: string): asserts value is T {
+export function assertDefined<T>(
+	value: T | null | undefined,
+	message?: string
+): asserts value is T {
 	if (value === null || value === undefined) {
 		throw new Error(message || 'Value is null or undefined');
 	}
