@@ -1,9 +1,13 @@
 import { vi } from 'vitest';
-import dotenv from 'dotenv';
 
-// this is to get the environment variables into $env/dynamic/public
-// so that they're available during the tests
-dotenv.config();
+// The public environment the tests run with. Fixed here, so `npm test` needs no `.env` and a
+// local `.env` or shell variables don't change the results. Tests that read
+// `process.env.PUBLIC_SINDIT_BACKEND_*` get the same values as `$env/dynamic/public`.
+const TEST_PUBLIC_ENV = {
+	PUBLIC_SINDIT_BACKEND_API: 'http://localhost:9017',
+	PUBLIC_SINDIT_BACKEND_API_BASE_URI: 'http://'
+};
+Object.assign(process.env, TEST_PUBLIC_ENV);
 
 // Define SvelteKit globals that are normally set by the framework
 global.__SVELTEKIT_DEV__ = false;
@@ -42,12 +46,8 @@ vi.mock('$app/navigation', () => ({
 	replaceState: vi.fn()
 }));
 
-// console.log(import.meta.env);
 vi.mock('$env/dynamic/public', () => ({
-	env: {
-		PUBLIC_SINDIT_BACKEND_API: import.meta.env.PUBLIC_SINDIT_BACKEND_API,
-		PUBLIC_SINDIT_BACKEND_API_BASE_URI: import.meta.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI
-	}
+	env: { ...TEST_PUBLIC_ENV }
 }));
 
 global.window = global.window || {};

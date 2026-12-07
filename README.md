@@ -52,6 +52,8 @@ Run tests:
 npm run test
 ```
 
+The tests need no `.env`: `vitest-setup.js` sets the two backend variables to fixed test values (a local `.env` or shell variables don't change them).
+
 ### Run using vscode Run & Debug launcher
 
 This configuration can be applied to launch the application:
