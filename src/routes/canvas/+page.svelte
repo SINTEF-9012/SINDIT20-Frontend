@@ -42,6 +42,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		y?: number;
 		position?: { x: number; y: number };
 		isPinned?: boolean; // Track if node is deliberately pinned
+		pin?: { fx: number; fy: number } | null; // where the user pinned it (a fixed layout moves fx/fy)
 		description?: string; // For tooltips
 		nodeType: string; // Original node type (PropertyCollection, AbstractAsset, etc.)
 		originalNode: any; // Store full original node data for tooltips
@@ -164,6 +165,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 	// or workspace stays drawn and clickable while the next one loads (FE-04)
 	const unsubscribeScope = sessionScope.subscribe((scope) => {
 		if (scope === drawnScope) return;
+		savedForcePositions = new Map(); // they belong to the previous session or workspace
 		void Promise.resolve().then(() => {
 			if (!canvasDestroyed && currentScope() !== drawnScope) redrawForDataChange('nodes');
 		});
@@ -304,11 +306,10 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 				// The redraw that is due applies it; if that redraw is cancelled (the stores
 				// return to the drawn graph), apply it here once the redraw would have run
 				layoutAwaitingRedraw = true;
-				setTimeout(() => {
-					if (layoutAwaitingRedraw) {
-						layoutAwaitingRedraw = false;
-						applyLayout();
-					}
+				if (layoutFallback) clearTimeout(layoutFallback);
+				layoutFallback = setTimeout(() => {
+					layoutFallback = null;
+					if (layoutAwaitingRedraw) applyLayout();
 				}, 150);
 				return;
 			}
@@ -316,12 +317,17 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		});
 	}
 	let layoutAwaitingRedraw = false;
+	let layoutFallback: ReturnType<typeof setTimeout> | null = null;
 
 	// Function to apply different layout algorithms
 	function applyLayout() {
 		if (canvasDestroyed) return;
 		// This choice supersedes one waiting for a redraw (applyDeferredLayout's fallback)
 		layoutAwaitingRedraw = false;
+		if (layoutFallback) {
+			clearTimeout(layoutFallback);
+			layoutFallback = null;
+		}
 		if (isLoadingGraph) {
 			// The drawn nodes are what a refresh restores positions and pins from: switch the
 			// layout once the loaded data is in the stores
@@ -1028,6 +1034,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 					x: node.position.x,
 					y: node.position.y,
 					isPinned: storedPin(node) !== null, // Track if node was previously pinned
+					pin: storedPin(node),
 					description: node.nodeType === 'AbstractAsset' ? node.description :
 						node.nodeType === 'StreamingProperty' ? node.description :
 						node.nodeType === 'SINDITKG' ? `Knowledge Graph - ${node.uri}` : 'No description',
@@ -1298,6 +1305,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 						d.fx = null;
 						d.fy = null;
 						d.isPinned = false;
+						d.pin = null;
 
 						// Update appearance to show unpinned state
 						d3.select(event.target as Element)
@@ -1308,6 +1316,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 						d.fx = d.x;
 						d.fy = d.y;
 						d.isPinned = true;
+						d.pin = { fx: d.x!, fy: d.y! };
 
 						// Update appearance to show pinned state
 						d3.select(event.target as Element)
@@ -1784,6 +1793,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 						node.fx = null;
 						node.fy = null;
 						node.isPinned = false;
+						node.pin = null;
 						hasPinnedNodes = true;
 
 						// Also update in store
@@ -1883,6 +1893,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 			d.fx = d.x;
 			d.fy = d.y;
 			d.isPinned = true;
+			d.pin = { fx: d.x!, fy: d.y! };
 
 			// Update store with pinned state
 			nodesState.updateNodePosition(d.id, {
@@ -2149,6 +2160,7 @@ import { currentScope, isCurrentScope, sessionScope } from '$lib/session-state';
 		unsubscribeScope();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
+		if (layoutFallback) clearTimeout(layoutFallback);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
 		const canvas = canvasRef;
 		if (!canvas) return;

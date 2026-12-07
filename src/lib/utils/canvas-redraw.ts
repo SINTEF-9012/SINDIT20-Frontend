@@ -155,11 +155,13 @@ export interface PositionedNode {
 	fx?: number | null;
 	fy?: number | null;
 	isPinned?: boolean;
+	/** Where the user pinned the node; `fx`/`fy` can hold a fixed layout's place instead */
+	pin?: { fx: number; fy: number } | null;
 }
 
 /**
  * Give nodes that were already on screen their drawn position and pin
- * (`fx`/`fy`, `isPinned`), so a redraw for a data change doesn't move them.
+ * (`fx`/`fy`, `isPinned`, `pin`), so a redraw for a data change doesn't move them.
  * New nodes keep the positions they were given.
  */
 export function keepDrawnPositions(next: PositionedNode[], previous: readonly PositionedNode[]) {
@@ -172,6 +174,7 @@ export function keepDrawnPositions(next: PositionedNode[], previous: readonly Po
 		node.fx = old.fx;
 		node.fy = old.fy;
 		node.isPinned = old.isPinned;
+		if (old.pin !== undefined) node.pin = old.pin;
 	}
 }
 
@@ -190,7 +193,7 @@ export interface StoredNode {
 
 /**
  * The store's nodes after a reload, with the drawn position of every node that was on
- * screen and the pin (`fx`/`fy`) of every node the user pinned. Nodes that were not
+ * screen and the pin of every node the user pinned (`pin`, else `fx`/`fy`). Nodes that were not
  * drawn, and nodes without a drawn position, are returned unchanged.
  */
 export function withDrawnPositions<N extends StoredNode>(
@@ -202,9 +205,10 @@ export function withDrawnPositions<N extends StoredNode>(
 		const d = byId.get(node.id);
 		if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return node;
 		const kept: N = { ...node, position: { x: d.x as number, y: d.y as number } };
-		if (d.isPinned && d.fx != null && d.fy != null) {
-			kept.fx = d.fx;
-			kept.fy = d.fy;
+		const pin = d.pin ?? (d.fx != null && d.fy != null ? { fx: d.fx, fy: d.fy } : null);
+		if (d.isPinned && pin) {
+			kept.fx = pin.fx;
+			kept.fy = pin.fy;
 		}
 		return kept;
 	});
