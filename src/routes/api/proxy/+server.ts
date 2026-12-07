@@ -274,6 +274,9 @@ async function forwardWithRenewal(target: ProxyTarget, method: string, token: st
             token = await getToken(username, password);
         } catch (e) {
             if (e instanceof CredentialsRejected) {
+                // A rejection for a sign-in that has ended says nothing about the current one:
+                // a 401 would sign out a tab that did not see the newer sign-in (FE-11)
+                if (hasEnded(session)) return signInEndedResponse();
                 return json({ error: 'Session expired, please log in again.' }, { status: 401 });
             }
             throw e;

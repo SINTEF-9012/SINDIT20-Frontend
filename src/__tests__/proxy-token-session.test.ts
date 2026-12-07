@@ -97,6 +97,7 @@ let holdRetry: {
 	release: ReturnType<typeof deferred>;
 } | null;
 let tokensSent: string[];
+let rejectToken: Set<string>;
 
 function holdToken(user: string) {
 	const hold = { requested: deferred(), release: deferred() };
@@ -110,6 +111,7 @@ beforeEach(() => {
 	held = new Map();
 	holdRetry = null;
 	tokensSent = [];
+	rejectToken = new Set();
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async (url: string, init?: RequestInit) => {
@@ -121,6 +123,10 @@ beforeEach(() => {
 					held.delete(user);
 					hold.requested.resolve();
 					await hold.release.promise;
+				}
+				if (rejectToken.has(user)) {
+					rejectToken.delete(user);
+					return json({ detail: 'rejected' }, 401);
 				}
 				issued[user] = (issued[user] ?? 0) + 1;
 				return json({ access_token: `${user}-token-${issued[user]}`, token_type: 'bearer' });
@@ -177,6 +183,24 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 			expect(tokensSent.filter((t) => t.startsWith('alice'))).toEqual(['alice-token-1']);
 		}
 	);
+
+	it('answers a credential rejection after a newer sign-in without a 401', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add('alice-token-1');
+		const renewal = holdToken('alice');
+		rejectToken.add('alice');
+
+		const aliceRequest = b.start('GET', 'kg/nodes');
+		await renewal.requested.promise;
+		await b.signIn('bob');
+		renewal.release.resolve();
+		const res = await aliceRequest.response;
+
+		// A 401 would make a tab that did not see bob's sign-in sign the browser out
+		expect(res.status).toBe(409);
+		expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
+	});
 
 	it('neither stores the renewed token nor answers when the sign-in ends during the retry', async () => {
 		const b = browser();
