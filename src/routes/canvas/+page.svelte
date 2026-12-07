@@ -1355,13 +1355,16 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 				.on('dblclick', (event: MouseEvent, d: D3Node) => {
 					event.stopPropagation(); // Prevent canvas double-click
 
-					// Toggle pinned state; d3 leaves fx/fy undefined on a node it never fixed (FE-30).
-					// The marker goes on the node's group, not the shape under the pointer
+					// Toggle the user's pin, not fx/fy: d3 leaves them undefined on a node it never
+					// fixed, and a fixed layout sets them on every node (FE-30). The marker goes on
+					// the node's group, not the shape under the pointer
 					const nodeElement = d3.select(event.currentTarget as SVGGElement);
-					if (d.fx != null && d.fy != null) {
-						// If pinned, unpin
-						d.fx = null;
-						d.fy = null;
+					if (d.isPinned) {
+						// If pinned, unpin; a fixed layout keeps holding the node where it is
+						if ((drawnLayout ?? layoutType) === 'force') {
+							d.fx = null;
+							d.fy = null;
+						}
 						d.isPinned = false;
 						d.pin = null;
 
@@ -1392,8 +1395,8 @@ import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '
 						const nodeUpdate = {
 							x: d.x,
 							y: d.y,
-							fx: d.fx,
-							fy: d.fy
+							fx: d.isPinned ? d.x : null,
+							fy: d.isPinned ? d.y : null
 						};
 
 						// Update store position

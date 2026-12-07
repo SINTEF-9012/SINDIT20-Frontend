@@ -896,4 +896,29 @@ describe('canvas page pins by double-click (FE-30)', () => {
 		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
 		expect(drawnNode('a').querySelector('.pin-indicator')).not.toBeNull();
 	});
+
+	it('pins a node a fixed layout holds and keeps the pin under force', async () => {
+		chooseLayout('grid');
+		await sleep(50);
+		doubleClick('a');
+		const pinned = { fx: nodeDatum('a').fx, fy: nodeDatum('a').fy };
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
+		expect(storedNode('a')).toMatchObject(pinned);
+		expect(storedNode('b')?.fx ?? null).toBeNull();
+
+		chooseLayout('force');
+		await waitFor(() => expect(nodeDatum('b').fx ?? null).toBeNull());
+		expect(nodeDatum('a')).toMatchObject({ ...pinned, isPinned: true });
+	});
+
+	it('unpins a node in a fixed layout without letting the layout go', async () => {
+		chooseLayout('grid');
+		await sleep(50);
+		doubleClick('a');
+		const held = { fx: nodeDatum('a').fx, fy: nodeDatum('a').fy };
+		doubleClick('a');
+
+		expect(nodeDatum('a')).toMatchObject({ ...held, isPinned: false });
+		expect(storedNode('a')).toMatchObject({ fx: null, fy: null });
+	});
 });

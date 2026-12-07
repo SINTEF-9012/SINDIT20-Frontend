@@ -78,4 +78,45 @@ describe('UriCombobox', () => {
 		expect(listed()).toEqual(['urn:type:float']);
 		expect(container.querySelector('.suggestion-label')?.textContent).toBe('urn:type:float');
 	});
+
+	it('does not open the list for a pending search dismissed with Escape (FE-46)', async () => {
+		vi.useFakeTimers();
+		let answer!: (items: Item[]) => void;
+		const searchFn = vi.fn(() => new Promise<Item[]>((r) => (answer = r)));
+		({ container } = render(UriCombobox, { props: { searchFn } }));
+		await type('deg');
+		await vi.advanceTimersByTimeAsync(250); // the search is sent; no list yet
+		await fireEvent.keyDown(input(), { key: 'Escape' });
+
+		answer([{ uri: 'urn:unit:degF', label: 'degree Fahrenheit' }]);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(listed()).toEqual([]);
+	});
+
+	it('drops the highlight of a list a search answer replaces (FE-46)', async () => {
+		vi.useFakeTimers();
+		let answer!: (items: Item[]) => void;
+		const searchFn = vi.fn(() => new Promise<Item[]>((r) => (answer = r)));
+		const staticItems = ['a', 'b', 'c'].map((id) => ({ uri: `urn:unit:${id}`, label: id }));
+		({ container } = render(UriCombobox, { props: { searchFn, staticItems } }));
+		await type('deg');
+		await vi.advanceTimersByTimeAsync(250); // the search is sent
+		await fireEvent.focus(input()); // the full list opens
+		for (let i = 0; i < 3; i++) await fireEvent.keyDown(input(), { key: 'ArrowDown' });
+
+		answer([{ uri: 'urn:unit:degF', label: 'degree Fahrenheit' }]);
+		await vi.advanceTimersByTimeAsync(0);
+		const thrown: unknown[] = [];
+		const onError = (e: ErrorEvent) => {
+			thrown.push(e.error);
+			e.preventDefault();
+		};
+		window.addEventListener('error', onError);
+		await fireEvent.keyDown(input(), { key: 'Enter' });
+		window.removeEventListener('error', onError);
+
+		expect(thrown).toEqual([]);
+		expect(input().value).toBe('deg'); // nothing picked
+		expect(listed()).toEqual(['urn:unit:degF']);
+	});
 });

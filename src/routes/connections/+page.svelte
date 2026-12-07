@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { AuthError, isStaleResponse } from '$lib/errors';
+    import { isStaleResponse } from '$lib/errors';
     import { currentScope, isCurrentScope, sessionScope, workspaceSwitching } from '$lib/session-state';
     import { selectedWorkspace } from '$lib/stores';
     import { get } from 'svelte/store';
@@ -115,11 +115,7 @@
         } catch (err) {
             // Signed out or switched workspace meanwhile: nothing more to show (FE-05)
             if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-            if (err instanceof AuthError) {
-                toastState.add('Authentication Required', 'You must sign in to refresh connections.', 'error');
-            } else {
-                toastState.add('Error', 'Failed to refresh connections.', 'error');
-            }
+            toastState.add('Error', 'Failed to refresh connections.', 'error');
             console.error('Error refreshing connections:', err);
         }
     }

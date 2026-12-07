@@ -40,13 +40,11 @@
 			secretPaths = result.secret_paths ?? [];
 			loadFailed = false;
 		} catch (err) {
-			if (run !== loadRuns) return;
+			// A newer load runs, the sign-in ended meanwhile or this request's 401 signed the user
+			// out (the layout says so): nothing to report here (FE-47)
+			if (run !== loadRuns || isStaleResponse(err) || err instanceof AuthError) return;
 			loadFailed = true;
-			if (err instanceof AuthError) {
-				toastState.add('Authentication Required', 'You must sign in to view the vault.', 'error');
-			} else {
-				toastState.add('Error', 'Failed to load vault secrets.', 'error');
-			}
+			toastState.add('Error', 'Failed to load vault secrets.', 'error');
 		} finally {
 			if (run === loadRuns) loading = false;
 		}

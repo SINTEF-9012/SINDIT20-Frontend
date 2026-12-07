@@ -104,6 +104,7 @@
 				// Typed on, cleared, picked an item or left meanwhile: this answer is stale
 				if (run !== searchRun) return;
 				suggestions = found;
+				activeIndex = -1; // the highlight belonged to the previous list
 				open = suggestions.length > 0;
 			}, 250);
 		} else {
@@ -114,6 +115,7 @@
 
 	function toggleOpen() {
 		if (open) {
+			cancelSearch(); // closed by the user: a pending search doesn't reopen it
 			open = false;
 		} else {
 			openFullList(true);
@@ -131,6 +133,12 @@
 	}
 
 	function handleKeyDown(e: KeyboardEvent) {
+		if (e.key === 'Escape') {
+			// Dismissed, also before a pending search answered: it doesn't open the list
+			cancelSearch();
+			open = false;
+			return;
+		}
 		if (!open) return;
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
@@ -138,12 +146,9 @@
 		} else if (e.key === 'ArrowUp') {
 			e.preventDefault();
 			activeIndex = Math.max(activeIndex - 1, 0);
-		} else if (e.key === 'Enter' && activeIndex >= 0) {
+		} else if (e.key === 'Enter' && suggestions[activeIndex]) {
 			e.preventDefault();
 			selectItem(suggestions[activeIndex]);
-		} else if (e.key === 'Escape') {
-			cancelSearch();
-			open = false;
 		}
 	}
 

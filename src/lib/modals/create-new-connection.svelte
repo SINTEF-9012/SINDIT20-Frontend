@@ -97,7 +97,9 @@
 		catch { configJsonError = 'Invalid JSON'; return false; }
 	}
 
-	$: if (form.configuration !== undefined) validateConfigJson(form.configuration);
+	// Checked only while the chosen type shows it (FE-38)
+	$: if (showsConfiguration) validateConfigJson(form.configuration);
+	else configJsonError = '';
 
 	const configExamples: Record<string, { placeholder: string; hint: string; required: boolean }> = {
 		MQTT: { placeholder: '', hint: 'No extra configuration needed for MQTT.', required: false },

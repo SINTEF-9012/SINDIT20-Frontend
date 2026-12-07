@@ -3,7 +3,7 @@ import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import type { SessionState } from '$lib/session-state';
-import { AuthError } from '$lib/errors';
+import { AuthError, StaleResponseError } from '$lib/errors';
 
 // The vault page keeps spaces in a secret value (FE-32), asks before replacing a stored path
 // (FE-33), masks the next secret after a save (FE-49) and drops an older list response (FE-50).
@@ -300,13 +300,19 @@ describe('vault page', () => {
 		);
 	});
 
-	it('asks to sign in when listing the paths needs a sign-in (FE-47)', async () => {
-		api.listSecretPaths.mockRejectedValue(
-			new AuthError('Authentication required. Please sign in.')
-		);
+	it.each([
+		[
+			'a sign-in (401, the layout signs out and says so)',
+			new AuthError('Authentication required.')
+		],
+		['a sign-in that ended (409)', new StaleResponseError('/api/proxy?endpoint=vault/list')]
+	])('reports no failed load when listing the paths needs %s (FE-47)', async (_, error) => {
+		api.listSecretPaths.mockRejectedValue(error);
 		open();
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalled());
+		await new Promise((r) => setTimeout(r, 0));
 
-		await waitFor(() => expect(toastTitles()).toContain('Authentication Required'));
-		expect(toastTitles()).not.toContain('Error');
+		expect(toastTitles()).toEqual([]);
+		expect(container.textContent).not.toContain('could not be loaded');
 	});
 });
