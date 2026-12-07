@@ -25,6 +25,9 @@
 		modalStore: ModalStore;
 	}) => void;
 
+	// What Skeleton's modal passes in (its default Cancel label)
+	const parent = { buttonTextCancel: 'Cancel' };
+
 	initializeStores();
 	const toastState = setToastState();
 	const nodesState = setNodesState();
@@ -38,5 +41,5 @@
 </script>
 
 {#if $modalStore[0]}
-	<svelte:component this={modal} />
+	<svelte:component this={modal} {parent} />
 {/if}

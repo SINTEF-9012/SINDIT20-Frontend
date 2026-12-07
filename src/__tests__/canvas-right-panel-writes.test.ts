@@ -308,10 +308,12 @@ describe('generic property creation (FE-21)', () => {
 		rightPanelState.set({ type: 'node', mode: 'create' });
 		await waitFor(() => expect(field('rp-node-type')).not.toBeNull());
 		const nodeType = field<HTMLSelectElement>('rp-node-type');
+		nodeType.focus();
 		nodeType.value = 'AbstractAssetProperty';
 		await fireEvent.change(nodeType);
 		await waitFor(() => expect(field('rp-prop-name')).not.toBeNull());
-		expect(document.activeElement).toBe(field('rp-prop-name')); // as with autofocus (F6.2)
+		// The type selector keeps the focus (e.g. for the next arrow key), F6.2
+		expect(document.activeElement).toBe(nodeType);
 		await type('rp-prop-name', 'Running');
 		const connection = field<HTMLSelectElement>('rp-prop-conn');
 		connection.value = uri('ws/mqtt');

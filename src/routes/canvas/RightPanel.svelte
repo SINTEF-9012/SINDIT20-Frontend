@@ -36,7 +36,7 @@
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
-	import { focusOnMount } from '$lib/utils/focus-on-mount';
+	import { focusOnMount } from '$lib/utils/focus';
 	import type {
 		AbstractAssetProperty,
 		AbstractRelationship,
@@ -246,7 +246,12 @@
 		uriManuallyEdited = true;
 	}
 
+	// The first field of the form takes the focus when the panel opens, not when the user
+	// changes the node type (the focus stays on the type selector, e.g. for the arrow keys)
+	let focusFirstField = true;
+
 	function onNodeTypeChange() {
+		focusFirstField = false;
 		// Reset type-specific fields when switching types
 		assetType = '';
 		propertyValue = '';
@@ -1179,6 +1184,7 @@
 		prevPanelMode = $rightPanelState.mode;
 		prevPanelData = $rightPanelState.data;
 		if ($rightPanelState.type === 'node') {
+			focusFirstField = true;
 			allConnections = connectionsState.getAllConnectionNodes();
 			allAssetNodes = nodesState
 				.getAllVisualizableNodes()
@@ -1337,7 +1343,7 @@
 								bind:value={kgLabel}
 								on:input={onNameInput}
 								placeholder="My Knowledge Graph"
-								use:focusOnMount
+								use:focusOnMount={focusFirstField}
 								class="field-input"
 							/>
 						</div>
@@ -1371,7 +1377,7 @@
 								bind:value={assetLabel}
 								on:input={onNameInput}
 								placeholder="My Sensor"
-								use:focusOnMount
+								use:focusOnMount={focusFirstField}
 								class="field-input"
 							/>
 						</div>
@@ -1427,7 +1433,7 @@
 								bind:value={propertyName}
 								on:input={onNameInput}
 								placeholder="temperature"
-								use:focusOnMount
+								use:focusOnMount={focusFirstField}
 								class="field-input"
 							/>
 						</div>

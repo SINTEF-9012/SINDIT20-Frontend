@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { get } from 'svelte/store';
-	import { focusOnMount } from '$lib/utils/focus-on-mount';
+	import { focusOnMount } from '$lib/utils/focus';
+
+	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
+	export let parent: { buttonTextCancel: string };
 
 	const modalStore = getModalStore();
 
@@ -92,7 +95,7 @@
 				on:click={handleCancel}
 				class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors"
 			>
-				Cancel
+				{parent.buttonTextCancel}
 			</button>
 			<button
 				type="button"

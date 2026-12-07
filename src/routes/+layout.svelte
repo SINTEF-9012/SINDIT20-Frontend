@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.postcss';
 	import { Avatar } from '@skeletonlabs/skeleton';
-	import { LightSwitch } from '@skeletonlabs/skeleton';
+	import { LightSwitch, focusTrap } from '@skeletonlabs/skeleton';
 	import { initializeStores, getDrawerStore, getModalStore, Modal } from '@skeletonlabs/skeleton';
 	import Toaster from '$lib/components/toaster.svelte';
 	import { setToastState, getToastState } from '$lib/components/states/toast-state.svelte';
@@ -96,7 +96,7 @@
 	import CreateNewDataspace from '$lib/modals/create-new-dataspace.svelte';
 	import UpdateDataspace from '$lib/modals/update-dataspace.svelte';
 	import CreateNew from '$lib/modals/create-new.svelte';
-	import { focusOnMount } from '$lib/utils/focus-on-mount';
+	import { returnFocusOnDestroy } from '$lib/utils/focus';
 	import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
 
 	const modalRegistry: Record<string, ModalComponent> = {
@@ -385,6 +385,8 @@
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="sign-in-title"
+			use:returnFocusOnDestroy
+			use:focusTrap={true}
 		>
 			<button
 				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"
@@ -416,7 +418,7 @@
 					bind:value={signInEmail}
 					required
 					autocomplete="username"
-					use:focusOnMount
+					data-focusindex="0"
 				/>
 				<label for="sign-in-password" class="text-sm font-medium text-blue-900 dark:text-blue-100"
 					>Password</label

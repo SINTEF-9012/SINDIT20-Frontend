@@ -11,6 +11,9 @@
 	import { env } from '$env/dynamic/public';
 	import { DATASPACE_AUTH_TYPES } from '$lib/dataspace-auth';
 
+	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
+	export let parent: { buttonTextCancel: string };
+
 	let saving = false;
 
 	const modalStore = getModalStore();
@@ -346,7 +349,7 @@
 				class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-all duration-200 font-medium"
 				on:click={handleCancel}
 			>
-				Cancel
+				{parent.buttonTextCancel}
 			</button>
 			<button
 				class="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"

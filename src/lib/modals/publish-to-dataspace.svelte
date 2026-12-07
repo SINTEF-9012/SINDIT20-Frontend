@@ -7,6 +7,9 @@
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import { getAllNodes } from '$apis/sindit-backend/kg';
 
+	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
+	export let parent: { buttonTextCancel: string };
+
 	const modalStore = getModalStore();
 	const toastState = getToastState();
 	const dataspaceState = getDataspacesState();
@@ -317,7 +320,7 @@
 			class="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
 			on:click={() => modalStore.close()}
 		>
-			Cancel
+			{parent.buttonTextCancel}
 		</button>
 		<button
 			class="flex items-center gap-2 px-5 py-2 text-sm font-medium bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white rounded-lg transition-all shadow disabled:opacity-50 disabled:cursor-not-allowed"

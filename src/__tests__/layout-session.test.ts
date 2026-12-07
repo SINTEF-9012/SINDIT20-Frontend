@@ -171,6 +171,7 @@ describe('sign-in dialog (F6.2)', () => {
 			props: { onStates: (s: SessionStates) => (states = s) }
 		}));
 		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		button('Sign in')!.focus(); // as a click or Enter on it does in a browser
 		await fireEvent.click(button('Sign in')!);
 		expect(dialog()).not.toBeNull();
 	}
@@ -193,6 +194,26 @@ describe('sign-in dialog (F6.2)', () => {
 		await fireEvent.click(button('Sign in')!);
 		await fireEvent.click(dialog()!.parentElement!); // the backdrop
 		expect(dialog()).toBeNull();
+	});
+
+	it('keeps the focus inside it and gives it back to the Sign in button', async () => {
+		await openSignIn();
+		const doc = container.ownerDocument;
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		const submit = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+		close.focus();
+		await fireEvent.keyDown(close, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc.activeElement).toBe(submit);
+		await fireEvent.keyDown(submit, { key: 'Tab', code: 'Tab' });
+		expect(doc.activeElement).toBe(close);
+
+		await fireEvent.keyDown(close, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc.activeElement).toBe(button('Sign in'));
+
+		await fireEvent.click(button('Sign in')!);
+		await fireEvent.click(dialog()!.parentElement!);
+		expect(doc.activeElement).toBe(button('Sign in'));
 	});
 
 	it('stays open for clicks and other keys inside it', async () => {

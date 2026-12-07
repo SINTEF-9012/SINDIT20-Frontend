@@ -5,10 +5,13 @@
 	import { setConnectionsState } from '$lib/components/states/connections.svelte';
 	import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
 
+	// What Skeleton's modal passes in (its default Cancel label)
+	const parent = { buttonTextCancel: 'Cancel' };
+
 	initializeStores();
 	setToastState();
 	setConnectionsState();
 	getModalStore().trigger({ type: 'component', component: 'createNewConnection' });
 </script>
 
-<CreateNewConnection />
+<CreateNewConnection {parent} />

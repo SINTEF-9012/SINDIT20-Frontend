@@ -9,6 +9,9 @@
 
 	export let connection: Connection;
 
+	// What Skeleton's modal passes in (its default Cancel label)
+	const parent = { buttonTextCancel: 'Cancel' };
+
 	initializeStores();
 	setToastState();
 	setConnectionsState();
@@ -19,4 +22,4 @@
 	});
 </script>
 
-<UpdateConnection />
+<UpdateConnection {parent} />
