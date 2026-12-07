@@ -17,12 +17,21 @@ export function getApiBaseUri(): string {
 }
 
 /**
- * Convert a node ID to a full backend URI.
+ * Whether a string is an absolute URI, i.e. starts with a scheme (`http:`, `https:`, `urn:`,
+ * `tag:`, ...). Node ids that are absolute URIs are their own backend URI.
+ */
+export function isAbsoluteUri(value: string): boolean {
+	return /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value);
+}
+
+/**
+ * Convert a node ID to a full backend URI: an absolute URI is returned as is, anything else is
+ * read relative to the API base URI.
  * @param nodeId - The node ID to convert
  * @returns Full backend URI
  */
 export function getBackendUri(nodeId: string): string {
-	if (nodeId.startsWith('http://') || nodeId.startsWith('https://') || nodeId.startsWith('urn:')) {
+	if (isAbsoluteUri(nodeId)) {
 		return nodeId;
 	}
 	const apiBaseUri = getApiBaseUri();
@@ -30,25 +39,21 @@ export function getBackendUri(nodeId: string): string {
 }
 
 /**
- * Extract node ID from a backend URI.
+ * The node ID of a backend URI, such that `getBackendUri` gives the URI back: the part after the
+ * API base URI when the URI starts with it, otherwise the URI itself (https:, urn: and http URIs
+ * of other namespaces). The URI is kept whole when the part after the base would itself read as
+ * an absolute URI, or is empty. A string without a scheme is already a node ID and is returned
+ * unchanged.
  * @param uri - The backend URI
- * @returns The node ID portion of the URI
+ * @returns The node ID for the URI
  */
 export function getNodeIdFromBackendUri(uri: string): string {
 	const apiBaseUri = getApiBaseUri();
-
-	// Handle full ontology URIs (like http://sindit.sintef.no/2.0#humidity)
-	if (uri.startsWith('http://') && !uri.startsWith(apiBaseUri)) {
-		// Remove the http:// protocol for ontology URIs
-		return uri.replace('http://', '');
+	if (uri.startsWith(apiBaseUri)) {
+		const rest = uri.slice(apiBaseUri.length);
+		if (rest && !isAbsoluteUri(rest)) return rest;
 	}
-
-	// Handle backend API URIs
-	const parts = uri.split(apiBaseUri);
-	if (parts.length < 2) {
-		throw new ConfigError(`Invalid backend URI format: ${uri}`);
-	}
-	return parts[1];
+	return uri;
 }
 
 /**

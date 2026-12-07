@@ -36,7 +36,8 @@ export function processNode(
 		if (isAssetNodeType(classType)) {
 			processAssetNode(node, nodeId, nodesState);
 		} else if (isConnectionNodeType(classType)) {
-			processConnectionNode(node, nodeId, connectionsState);
+			// Connections are known by their full URI, as the connections page loads them (FE-29)
+			processConnectionNode(node, node.uri, connectionsState);
 		} else if (isPropertyNodeType(classType)) {
 			processPropertyNode(node, nodeId, classType, nodesState, propertiesState);
 		} else if (classType === 'SINDITKG') {

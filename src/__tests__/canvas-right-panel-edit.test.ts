@@ -108,8 +108,9 @@ beforeEach(async () => {
 		states.propertiesState,
 		states.connectionsState
 	);
+	// Connections are known by their full URI, as both loaders store them (FE-29)
 	states.connectionsState.addConnectionNode(
-		'ws/influx',
+		uri('ws/influx'),
 		'Influx',
 		'',
 		'h',
@@ -117,7 +118,7 @@ beforeEach(async () => {
 		'InfluxDB',
 		false
 	);
-	states.connectionsState.addConnectionNode('ws/mqtt', 'Broker', '', 'h', 1883, 'MQTT', false);
+	states.connectionsState.addConnectionNode(uri('ws/mqtt'), 'Broker', '', 'h', 1883, 'MQTT', false);
 });
 
 afterEach(() => {
@@ -219,7 +220,7 @@ describe('edit form payload (FE-18, FE-19)', () => {
 	it('sends null for a cleared connection', async () => {
 		await edit('ws/running');
 		const conn = field<HTMLSelectElement>('rp-prop-conn');
-		expect(conn.value).toBe('ws/mqtt');
+		expect(conn.value).toBe(uri('ws/mqtt'));
 		conn.value = '';
 		await fireEvent.change(conn);
 
@@ -316,14 +317,14 @@ describe('edit form type and URI (FE-24)', () => {
 	it('offers a timeseries property only connections of its kind', async () => {
 		await edit('ws/flow');
 		const options = Array.from(field<HTMLSelectElement>('rp-prop-conn').options, (o) => o.value);
-		expect(options).toEqual(['', 'ws/influx']);
+		expect(options).toEqual(['', uri('ws/influx')]);
 		expect(field<HTMLSelectElement>('rp-node-type').value).toBe('TimeseriesProperty');
 	});
 
 	it('keeps a generic property its type when a connection is chosen', async () => {
 		await edit('ws/speed');
 		const conn = field<HTMLSelectElement>('rp-prop-conn');
-		conn.value = 'ws/mqtt';
+		conn.value = uri('ws/mqtt');
 		await fireEvent.change(conn);
 		expect(field<HTMLSelectElement>('rp-node-type').value).toBe('AbstractAssetProperty');
 		expect(field('rp-stream-topic')).toBeNull();

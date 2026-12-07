@@ -143,7 +143,7 @@
 	let propertySemanticID = '';
 	let propertyDataTypeUri = '';
 	let propertyUnitUri = '';
-	let propertyConnectionId = ''; // local ID of selected connection
+	let propertyConnectionId = ''; // URI of the selected connection
 
 	// DatabaseProperty / TimeseriesProperty
 	let dbQuery = '';
@@ -359,9 +359,8 @@
 			propertySemanticID = node.propertySemanticID?.uri ?? node.propertySemanticID ?? '';
 			propertyDataTypeUri = node.propertyDataType?.uri ?? '';
 			propertyUnitUri = node.propertyUnit?.uri ?? '';
-			propertyConnectionId = node.propertyConnection?.uri
-				? getNodeIdFromBackendUri(node.propertyConnection.uri)
-				: '';
+			// Connections are known by their full URI (FE-29)
+			propertyConnectionId = node.propertyConnection?.uri ?? '';
 
 			// DatabaseProperty / TimeseriesProperty
 			dbQuery = node.query ?? '';
