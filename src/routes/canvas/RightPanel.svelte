@@ -1128,6 +1128,8 @@
 			await deleteNode(node.id);
 			if (!isCurrentScope(scope)) return;
 			nodesState.deleteNode(node.id);
+			// Nor selected; the nodes deleted with it leave the selection with the reload
+			selectedNodes.update((ids) => ids.filter((id) => id !== node.id));
 			toastState.add('Node Deleted', 'Node removed.', 'info');
 			kgRefreshTrigger.update((n) => n + 1);
 			closePanel();
