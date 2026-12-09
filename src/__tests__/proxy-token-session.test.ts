@@ -791,7 +791,7 @@ describe('review round 4 of !38 (X-03)', () => {
 		b.jar.delete(`api_token_${b.jar.get('session_id')}`);
 	};
 
-	it('only renews the tokens of a request whose user it cannot tell, which the page sends again', async () => {
+	it('only renews the tokens of a request whose user it cannot tell, which the user sends again', async () => {
 		const b = browser();
 		await b.signIn('alice');
 		restartWithoutAccess(b);
@@ -804,7 +804,7 @@ describe('review round 4 of !38 (X-03)', () => {
 		expect(b.token()).toBe(alice(2));
 		expect(b.refresh()).toBe('alice-refresh-2');
 
-		// Sent once more, with the new tokens and without another refresh (finding 13)
+		// Sent once more by the user, with the new tokens and without another refresh
 		expect(await (await b.send('POST', 'kg/node', {})).json()).toEqual({ token: alice(2) });
 		expect(refreshesSent).toEqual(['alice-refresh-1']);
 		expect(tokensSent).toEqual([alice(2)]);
@@ -848,6 +848,47 @@ describe('review round 4 of !38 (X-03)', () => {
 		expect(write.setCookies()).toEqual([]);
 		expect(b.tokenCookies()).toEqual([]);
 		expect(backendUrls.some((url) => url.includes('/kg/node'))).toBe(false);
+	});
+});
+
+describe('review round 5 of !38 (X-03, decision 24)', () => {
+	const restartWithoutAccess = (b: ReturnType<typeof browser>) => {
+		forgetSignInTokens(b.jar.get('session_id'));
+		b.jar.delete(`api_token_${b.jar.get('session_id')}`);
+	};
+
+	it('answers a 401 to the first use of a just renewed pair as a backend failure, keeping it (finding 13)', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		restartWithoutAccess(b);
+		expect((await b.send('POST', 'kg/node', {})).status).toBe(503);
+		expired.add(alice(2));
+
+		const retry = b.start('POST', 'kg/node', {});
+		const res = await retry.response;
+		retry.arrive();
+
+		expect(res.status).toBe(502);
+		expect(retry.setCookies()).toEqual([]);
+		expect(refreshesSent).toEqual(['alice-refresh-1']);
+		expect(b.token()).toBe(alice(2));
+		expect(b.refresh()).toBe('alice-refresh-2');
+	});
+
+	it('ends the recorded successor at sign-out when the browser missed the renewal after a restart (finding 15)', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		restartWithoutAccess(b);
+		await b.start('POST', 'kg/node', {}).response; // never arrives
+
+		const out = b.start('POST', 'logout');
+		expect((await out.response).status).toBe(200);
+		out.arrive();
+
+		expect(logoutsSent).toEqual(['alice-refresh-2']);
+		expect(accessTokens.get(alice(2))?.ended).toBe(true);
+		expect(out.setCookies()).toEqual([]);
+		expect(b.tokenCookies()).toEqual([]);
 	});
 });
 

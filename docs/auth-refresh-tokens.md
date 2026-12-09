@@ -48,7 +48,9 @@ Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh
 - F3.2 is kept: a refresh whose sign-in ended while it ran stores nothing and answers 409
   with `x-sindit-sign-in-ended` (as does a request sent with a newer pair whose sign-in
   ended meanwhile); its new refresh token is ended at the backend.
-- Sign-out calls `/token/logout` with the sign-in's newest refresh token (a failure there is
+- Sign-out calls `/token/logout` with the sign-in's newest refresh token, also when the
+  browser still has a spent one whose expiry the proxy never saw (it missed a renewal's answer
+  after a restart); that newest token goes only to the backend (a failure there is
   logged and the sign-out goes on), then removes the token cookies. `session_id` stays: the
   answer may reach the browser after a new sign-in there, whose id it must not remove;
   without tokens it signs nobody in. A new sign-in over an earlier one in the same browser
@@ -61,9 +63,11 @@ Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh
   backend checks it), so the access token cookie lives as long as the refresh token; without
   either (a proxy restarted and the cookie evicted) the proxy does not send the request: it
   only refreshes, sets the new token cookies once the refresh has answered and while the
-  sign-in is active, and answers 503 with `x-sindit-tokens-renewed`, and the page sends the
-  request once more (owner's decision of 2026-12-09); a token that is not a JWT groups the
-  request by its sign-in id.
+  sign-in is active, and answers 503 with `x-sindit-tokens-renewed`. The request has failed:
+  the page shows "Session renewed, please try again" and sends nothing again, as the
+  workspace or account may have changed meanwhile (decision 24). A 401 to the first use of
+  that new access token is a backend failure (502, the pair is kept), not a reason to rotate
+  again; a token that is not a JWT groups the request by its sign-in id.
 - Tokens are sent in JSON bodies only; logs name paths and failure kinds, never tokens.
 
 Known limits: a refresh that times out may have been spent by the backend; the next refresh

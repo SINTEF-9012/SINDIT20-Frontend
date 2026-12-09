@@ -10,16 +10,20 @@ import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint
 import { afterSwitch, runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
 import { endSignIn, hasEnded, requestStarted } from '$lib/server/proxy-sessions';
 import {
+	answered,
 	forgetSignInTokens,
+	isUnanswered,
+	issuedUnsent,
 	newerPair,
 	refreshOnce,
 	noteUser,
 	signedIn,
+	successorToRevoke,
 	userOfSignIn,
 	type RefreshResult,
 	type TokenPair
 } from '$lib/server/proxy-refresh';
-import { SIGN_IN_ENDED_HEADER, TOKENS_RENEWED_HEADER } from '$lib/errors';
+import { SESSION_RENEWED_MESSAGE, SIGN_IN_ENDED_HEADER, TOKENS_RENEWED_HEADER } from '$lib/errors';
 import { randomUUID } from 'node:crypto';
 
 // Workspaces - SINDIT API endpoints
@@ -447,7 +451,7 @@ async function handleProxy({
 		const user = userOfSignIn(session) ?? userOf(tokens.access);
 		// Neither (the proxy restarted and the access token cookie is gone): the request cannot
 		// be ordered around a switch of its user, so it is not sent. The proxy only renews the
-		// tokens, which name the user, and the page sends the request once more with them.
+		// tokens, which name the user; the request fails and the user retries it (decision 24).
 		if (!user && !tokens.access && tokens.refresh) {
 			return await renewOnly(session, tokens.refresh, cookies);
 		}
@@ -491,7 +495,8 @@ async function handleProxy({
 
 // Renews the tokens of a request whose user is not known, without sending the request: the
 // new cookies are set only once the refresh has answered and while the sign-in is active,
-// and the answer (503, TOKENS_RENEWED_HEADER) tells the page to send the request once more.
+// and the answer (503, TOKENS_RENEWED_HEADER) tells the page the request failed; nothing is
+// sent again (decision 24).
 async function renewOnly(session: string, refresh: string, cookies: Pick<Cookies, 'set'>) {
 	const result = await refreshFor(session, refresh, undefined);
 	if (hasEnded(session)) return signInEndedResponse();
@@ -502,10 +507,13 @@ async function renewOnly(session: string, refresh: string, cookies: Pick<Cookies
 	}
 	if (result.kind === 'failed') throw result.error;
 	storeTokens(cookies, session, result.pair);
+	// No request has used the new access token yet: a 401 to its first use is not a reason to
+	// rotate again (see forwardWithRefresh)
+	issuedUnsent(session, result.pair);
 	const user = userOf(result.pair.access);
 	if (user) noteUser(session, user);
 	return json(
-		{ error: 'Your session was renewed. Please try again.' },
+		{ error: SESSION_RENEWED_MESSAGE },
 		{ status: 503, headers: { [TOKENS_RENEWED_HEADER]: 'true' } }
 	);
 }
@@ -541,19 +549,30 @@ async function forwardWithRefresh(
 	const keep = (pair: TokenPair | undefined) => {
 		if (pair && !hasEnded(session)) storeTokens(cookies, session, pair);
 	};
+	// The access token of a pair the proxy has just issued without sending its request (a
+	// renewal only), not yet used: sent before any answer to it
+	const fresh = !!access && isUnanswered(session, access);
 	let backendRes;
 	try {
 		backendRes = access
 			? await proxyToBackend({ target, method, token: access, body, withSession: true })
 			: undefined;
 	} finally {
-		if (!backendRes || backendRes.status !== 401) keep(store);
+		if (backendRes && access) answered(session, access);
+		if (!backendRes || backendRes.status !== 401 || fresh) keep(store);
 	}
 	if (backendRes && backendRes.status !== 401) {
 		// Sent with the newer pair of a sign-in that ended meanwhile: its answer does not reach
 		// a page either, as after a refresh (FE-11)
 		if (store && hasEnded(session)) return signInEndedResponse();
 		return toPageResponse(backendRes, method, target.path);
+	}
+	if (fresh) {
+		// The token service has just issued this token, so a 401 to its first use means the
+		// backend cannot check tokens right now, as for the retry below: the pair is kept and
+		// not rotated again, and the page keeps its session
+		if (hasEnded(session)) return signInEndedResponse();
+		return failureResponse('error', method, target.path);
 	}
 
 	// Refused (expired) or no access token. A sign-in without a refresh token is over.
@@ -634,11 +653,13 @@ async function signIn(request: Request, cookies: Cookies) {
 	return json({ success: true });
 }
 
-// The refresh token of sign-in `session` that is live: the newest one if this process has
-// rotated the one in the cookie.
+// The refresh token to end sign-in `session` with at the backend: the newest one if this
+// process has rotated the one in the cookie (also when that one's expiry is not known, e.g.
+// the browser missed the renewal's answer after a restart). Only sent to the backend, never
+// to the browser.
 function newestRefreshToken(cookies: Pick<Cookies, 'get'>, session: string) {
 	const refresh = cookies.get(refreshCookie(session)) || undefined;
-	return refresh && (newerPair(session, refresh)?.refresh ?? refresh);
+	return refresh && (successorToRevoke(session, refresh) ?? refresh);
 }
 
 // Signs out: ends the sign-in at the backend (a failure there does not stop the sign-out),

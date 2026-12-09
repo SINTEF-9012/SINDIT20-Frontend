@@ -44,8 +44,12 @@ type SignInTokens = {
 	user?: string;
 	/** Digest of the refresh token this sign-in is spending now. */
 	running: string | null;
-	/** The newest pair, its refresh token's digest, and when that token expires (ms). */
-	latest: { pair: TokenPair; digest?: string; until: number } | null;
+	/**
+	 * The newest pair, its refresh token's digest, when that token expires (ms), and whether the
+	 * backend has not yet answered a request sent with its access token although the pair was
+	 * issued without sending the request it was refreshed for (see `issuedUnsent`).
+	 */
+	latest: { pair: TokenPair; digest?: string; until: number; unanswered?: boolean } | null;
 	/**
 	 * Digests of spent refresh tokens, each with the time (ms) that token itself expires, or
 	 * null if this process did not see it issued (only kept so it is never sent again).
@@ -136,6 +140,43 @@ export function newerPair(id: string, refresh: string): TokenPair | undefined {
 	const expires = tokens?.spent.get(digest(refresh));
 	if (!tokens?.latest || expires == null || expires <= Date.now()) return undefined;
 	return tokens.latest.pair;
+}
+
+/**
+ * The newest refresh token of sign-in `id` if `refresh` is a token this process has spent for
+ * it, whatever that token's expiry: only for ending the sign-in at the backend, it never goes
+ * to the browser (a spent token is never sent, and the newest one may still be live).
+ */
+export function successorToRevoke(id: string, refresh: string): string | undefined {
+	const tokens = stateOf(id);
+	if (!tokens?.latest?.pair.refresh || !tokens.spent.has(digest(refresh))) return undefined;
+	return tokens.latest.pair.refresh;
+}
+
+/**
+ * `pair`, the newest of sign-in `id`, was issued without sending the request it was refreshed
+ * for: the first answer to its access token is that token's first use at the backend.
+ */
+export function issuedUnsent(id: string, pair: TokenPair): void {
+	const latest = stateOf(id)?.latest;
+	if (latest?.pair === pair) latest.unanswered = true;
+}
+
+/**
+ * Whether `access` is the access token of sign-in `id`'s newest pair, issued without sending
+ * its request, and no request with it has been answered yet: the token service has just
+ * issued it, so a 401 to it means the backend cannot check tokens right now, not that it
+ * expired (as for the retry after an ordinary refresh).
+ */
+export function isUnanswered(id: string, access: string): boolean {
+	const latest = stateOf(id)?.latest;
+	return !!latest?.unanswered && latest.pair.access === access;
+}
+
+/** The backend has answered a request of sign-in `id` sent with `access`. */
+export function answered(id: string, access: string): void {
+	const latest = stateOf(id)?.latest;
+	if (latest?.pair.access === access) latest.unanswered = false;
 }
 
 // Sends `token` for new tokens, the only request doing so until it is answered

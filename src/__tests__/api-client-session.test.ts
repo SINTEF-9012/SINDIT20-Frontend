@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { authenticatedFetch } from '$lib/api-client';
 import {
 	AuthError,
+	SessionRenewedError,
 	SIGN_IN_ENDED_HEADER,
 	StaleResponseError,
 	TOKENS_RENEWED_HEADER,
@@ -233,33 +234,23 @@ describe('an unconfirmed workspace across a reload (FE-05)', () => {
 	});
 });
 
-describe('a request the proxy did not send, renewing the tokens only (X-03)', () => {
+describe('a request the proxy did not send, renewing the tokens only (X-03, decision 24)', () => {
 	const renewed = () =>
 		new Response(JSON.stringify({ error: 'renewed' }), {
 			status: 503,
 			headers: { [TOKENS_RENEWED_HEADER]: 'true' }
 		});
 
-	it('sends the request once more with the same body', async () => {
+	it('fails the request with "Session renewed, please try again" and sends nothing again (decision 24)', async () => {
 		fetchMock.mockResolvedValueOnce(renewed()).mockResolvedValueOnce(new Response('{}'));
 		const options = { method: 'POST', body: JSON.stringify({ label: 'a' }) };
 
-		const res = await authenticatedFetch('/api/proxy?endpoint=kg/node', options);
+		const request = authenticatedFetch('/api/proxy?endpoint=kg/node', options);
 
-		expect(res.status).toBe(200);
-		expect(fetchMock.mock.calls).toEqual([
-			['/api/proxy?endpoint=kg/node', options],
-			['/api/proxy?endpoint=kg/node', options]
-		]);
-	});
-
-	it('sends it once more only once', async () => {
-		fetchMock.mockImplementation(async () => renewed());
-
-		const res = await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
-
-		expect(res.status).toBe(503);
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		await expect(request).rejects.toBeInstanceOf(SessionRenewedError);
+		await expect(request).rejects.toThrow('Session renewed, please try again.');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
 	});
 
 	it('does not send it again after a sign-out', async () => {
