@@ -35,7 +35,9 @@ export type RefreshResult =
 	/** The backend refused the refresh token: the sign-in is over. */
 	| { kind: 'rejected' }
 	/** No answer to use (backend unavailable, slow or failing); the sign-in goes on. */
-	| { kind: 'failed'; error: unknown };
+	| { kind: 'failed'; error: unknown }
+	/** A rotated token past its own expiry: this request is refused, the sign-in goes on. */
+	| { kind: 'stale' };
 
 type SignInTokens = {
 	/** The user the sign-in's access token named when the proxy signed it in or refreshed. */
@@ -54,6 +56,9 @@ type SignInTokens = {
 const DEFAULT_LIFETIME_S = 8 * 60 * 60;
 // A refused token is remembered briefly, so its late requests do not send it again
 const REJECTED_REMEMBER_MS = 10 * 60 * 1000;
+// How long a token rotated here without a known expiry (first seen after a restart of the
+// proxy) gets the newest pair: the backend accepted it then, so it lived at least that long
+const UNVERIFIED_GRACE_MS = 2 * 60 * 1000;
 // Sign-ins whose state has expired are looked for at most this often
 const SWEEP_INTERVAL_MS = 60 * 1000;
 
@@ -108,6 +113,12 @@ export function signedIn(id: string, pair: TokenPair, user: string): void {
 		spent: new Map(),
 		rejected: null
 	});
+}
+
+/** Notes the user of sign-in `id` (read from a refreshed token) if it is not known yet. */
+export function noteUser(id: string, user: string): void {
+	const tokens = stateOf(id);
+	if (tokens && !tokens.user) tokens.user = user;
 }
 
 /** The user sign-in `id` was signed in as, if this process knows it. */
@@ -171,8 +182,11 @@ export async function refreshOnce(
 	let token = refresh;
 	let spending = presented;
 	if (tokens && spentExpires !== undefined) {
-		// A spent token is never sent again, and gets nothing after its own expiry
-		if (spentExpires <= now || !tokens.latest) return { kind: 'rejected' };
+		// A spent token is never sent again. Without a newer pair the sign-in is over; after
+		// its own expiry it gets nothing, but the sign-in (whose newer cookies the browser may
+		// hold by now) goes on
+		if (!tokens.latest) return { kind: 'rejected' };
+		if (spentExpires <= now) return { kind: 'stale' };
 		// The sign-in is refreshing its newest token: use that refresh's result
 		const running = tokens.running && refreshing.get(tokens.running);
 		if (running) return running;
@@ -190,15 +204,16 @@ export async function refreshOnce(
 		rejected: null
 	};
 	if (!tokens) signIns.set(id, state);
-	// When the spent token expires: as recorded when it was issued, or else no later than
-	// the new one (the backend's lifetimes do not grow)
-	const spentUntil = state.latest?.digest === spending ? state.latest.until : undefined;
+	// When the spent token expires, as recorded when it was issued; not seen issued here, it
+	// gets the newest pair only briefly
+	const spentUntil =
+		state.latest?.digest === spending ? state.latest.until : now + UNVERIFIED_GRACE_MS;
 	state.running = spending;
 	return spend(spending, token, send, (outcome) => {
 		state.running = null;
 		if (outcome.kind === 'pair') {
 			const latest = latestOf(outcome.pair);
-			state.spent.set(spending, spentUntil ?? latest.until);
+			state.spent.set(spending, Math.min(spentUntil, latest.until));
 			state.latest = latest;
 			state.rejected = null;
 		} else if (outcome.kind === 'rejected') {

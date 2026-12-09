@@ -1,7 +1,7 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST } from '../routes/api/proxy/+server';
 import { rememberedSignIns } from '$lib/server/proxy-sessions';
-import { rememberedRefreshes } from '$lib/server/proxy-refresh';
+import { forgetSignInTokens, rememberedRefreshes } from '$lib/server/proxy-refresh';
 import { SIGN_IN_ENDED_HEADER } from '$lib/errors';
 import { testAccessToken } from './harness/sign-in-cookies';
 
@@ -730,9 +730,76 @@ describe('review round 2 of !38 (X-03)', () => {
 
 		const res = await b.send('GET', 'kg/nodes');
 
-		expect(res.status).toBe(401);
+		// Refused without signing out (round 3, finding 11)
+		expect(res.status).toBe(409);
+		expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
 		expect(refreshesSent).toEqual(['alice-refresh-1']);
 		expect(tokensSent.slice(sentBefore)).toEqual([alice(1)]);
+	});
+});
+
+describe('review round 3 of !38 (X-03)', () => {
+	// The proxy process restarts: it knows nothing of the browser's sign-in
+	const restart = (b: ReturnType<typeof browser>) => forgetSignInTokens(b.jar.get('session_id'));
+
+	it('keeps the new cookies when a request past its old token’s expiry is answered after them', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const b = browser();
+		await b.signIn('alice');
+		vi.setSystemTime(Date.now() + 28_000_000);
+		expired.add(alice(1));
+		const sentEarlier = Object.fromEntries(b.jar);
+		// The refresh's answer installs the new cookies
+		expect((await b.send('GET', 'kg/nodes')).status).toBe(200);
+		vi.setSystemTime(Date.now() + 900_000);
+
+		// A request sent with the old cookies is answered after them
+		const late = browser(sentEarlier).start('GET', 'kg/relationships');
+		const res = await late.response;
+
+		expect(res.status).toBe(409);
+		expect(late.setCookies()).toEqual([]);
+		expect(b.token()).toBe(alice(2));
+		expect(b.refresh()).toBe('alice-refresh-2');
+		expect(await (await b.send('GET', 'kg/nodes')).json()).toEqual({ token: alice(2) });
+	});
+
+	it('gives a token first rotated after a restart the newer pair only briefly', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const b = browser();
+		await b.signIn('alice');
+		restart(b);
+		expired.add(alice(1));
+		await b.start('GET', 'kg/nodes').response; // never arrives
+		vi.setSystemTime(Date.now() + 3 * 60_000);
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(res.status).toBe(409);
+		expect(refreshesSent).toEqual(['alice-refresh-1']);
+	});
+
+	it('refuses a write whose user a refresh had to tell when that user switched meanwhile', async () => {
+		const first = browser();
+		await first.signIn('alice');
+		const second = browser();
+		await second.signIn('alice');
+		restart(first);
+		first.jar.delete(`api_token_${first.jar.get('session_id')}`);
+		const hold = holdNextRefresh();
+
+		const write = first.start('POST', 'kg/node', {});
+		await hold.requested.promise;
+		expect((await second.send('POST', 'ws/switch?workspace_name=ws-b')).status).toBe(200);
+		hold.release.resolve();
+		const res = await write.response;
+		write.arrive();
+
+		expect(res.status).toBe(409);
+		expect(backendUrls.some((url) => url.includes('/kg/node'))).toBe(false);
+		// The refreshed tokens are kept, and the next write goes through
+		expect(first.refresh()).toBe('alice-refresh-3');
+		expect((await first.send('POST', 'kg/node', {})).status).toBe(200);
 	});
 });
 
