@@ -181,6 +181,41 @@ describe('refresh status (X-05)', () => {
 		}
 	});
 
+	it('an idle answer after the limit is not done, also when the timer runs late', async () => {
+		vi.useFakeTimers();
+		try {
+			// The answer arrives past the limit before the limit's timer ran (a throttled tab)
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async () => {
+					vi.setSystemTime(Date.now() + 6000);
+					return jsonResponse({ status: 'idle', running: false });
+				})
+			);
+			expect(await waitForRefresh({ limitMs: 5000 })).toBe('still-running');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('does not poll again once the limit has passed, also when the timer runs late', async () => {
+		vi.useFakeTimers();
+		try {
+			const fetchMock = vi.fn(async () => jsonResponse({ status: 'running', running: true }));
+			vi.stubGlobal('fetch', fetchMock);
+			const wait = waitForRefresh({ intervalMs: 1000, limitMs: 5000 });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			// The pause between reads ends only after the limit has passed
+			vi.setSystemTime(Date.now() + 10_000);
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(await wait).toBe('still-running');
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('a 404 to a connection refresh names the missing connection', async () => {
 		vi.stubGlobal(
 			'fetch',

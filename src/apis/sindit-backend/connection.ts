@@ -133,6 +133,8 @@ export async function waitForRefresh(
 	const deadline = Date.now() + limitMs;
 	for (;;) {
 		if (stop()) return 'cancelled';
+		// Checked by the clock as well: a browser may run timers late (a background tab)
+		if (Date.now() >= deadline) return 'still-running';
 		let running: boolean;
 		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -158,6 +160,8 @@ export async function waitForRefresh(
 			clearTimeout(timer);
 		}
 		if (stop()) return 'cancelled';
+		// An answer arriving after the limit counts as one that didn't arrive
+		if (Date.now() > deadline) return 'still-running';
 		if (!running) return 'done';
 		if (Date.now() + intervalMs > deadline) return 'still-running';
 		await new Promise((resolve) => setTimeout(resolve, intervalMs));
