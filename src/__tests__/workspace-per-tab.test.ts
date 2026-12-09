@@ -178,6 +178,19 @@ describe('the X-Workspace header of a tab (X-06)', () => {
 		expect(get(selectedWorkspace)).toBe('ws-b');
 	});
 
+	it('clears what was shown before the tab had its workspace', async () => {
+		let states!: SessionStates;
+		render(SessionHarness, { props: { page: null, onStates: (s: SessionStates) => (states = s) } });
+		// A list loaded from the default before the lookup, which another tab changed since
+		states.dataspacesState.dataspaces.set([{ id: 'ds-a' } as never]);
+		defaultWorkspace = 'ws-b';
+
+		await getCurrentWorkspace();
+
+		expect(get(states.dataspacesState.dataspaces)).toEqual([]);
+		expect(get(selectedWorkspace)).toBe('ws-b');
+	});
+
 	it('confirms no workspace from an answer without a URI it can send', async () => {
 		setWorkspaceUnconfirmed(true);
 		fetchMock.mockImplementation(async () => jsonResponse({ name: 'ws-b', uri: '' }));

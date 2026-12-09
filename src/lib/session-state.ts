@@ -54,12 +54,17 @@ export function throwIfStale(noted: number, what: string): void {
 /**
  * Called when the tab gets its first workspace (a lookup named the default): requests it sent
  * before went without `X-Workspace`, to the default, which another tab may have changed since,
- * so their answers are dropped and pages load again (X-06).
+ * so what they loaded is cleared (as at a switch), their late answers are dropped, and pages
+ * load again (X-06).
  */
 export function beginTabWorkspaceScope(): void {
-	nextScope();
+	if (layoutSession) layoutSession.reset('workspace');
+	else nextScope();
 	tabScopes.add(scope);
 }
+
+// The root layout's session, for `beginTabWorkspaceScope`
+let layoutSession: SessionState | null = null;
 
 // The scopes begun by `beginTabWorkspaceScope`
 const tabScopes = new Set<number>();
@@ -274,6 +279,7 @@ export function setSessionState(states: SessionStates, onReset: () => void = () 
 		}
 	};
 	setContext(KEY, session);
+	layoutSession = session;
 	return session;
 }
 
