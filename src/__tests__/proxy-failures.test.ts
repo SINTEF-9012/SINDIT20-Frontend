@@ -2,6 +2,7 @@ import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST, DELETE } from '../routes/api/proxy/+server';
 import { authenticatedFetch } from '$lib/api-client';
 import { get, type Readable } from 'svelte/store';
+import { signInCookies } from './harness/sign-in-cookies';
 
 // FE-09: backend outages, timeouts and answers that are not JSON give the page a 502/504
 // with a generic message instead of an unhandled error or a request that never ends.
@@ -44,17 +45,21 @@ function htmlResponse(status: number) {
 	});
 }
 
+// A sign-in of alice whose access token is `old-token`
 function cookieJar() {
-	const jar = new Map<string, string>([
-		['session_username', 'alice'],
-		['session_password', 'pw'],
-		['api_token', 'old-token']
-	]);
+	const jar = new Map(
+		Object.entries(signInCookies('alice', { access: 'old-token', refresh: 'test-refresh' }))
+	);
+	const id = jar.get('session_id');
 	return {
 		jar,
+		access: () => jar.get(`api_token_${id}`),
+		refresh: () => jar.get(`refresh_token_${id}`),
 		get: (name: string) => jar.get(name),
-		set: vi.fn((name: string, value: string) => {
-			jar.set(name, value);
+		getAll: () => [...jar].map(([name, value]) => ({ name, value })),
+		set: vi.fn((name: string, value: string, options?: { maxAge?: number }) => {
+			if (options?.maxAge === 0) jar.delete(name);
+			else jar.set(name, value);
 		})
 	};
 }
@@ -227,7 +232,7 @@ describe('token renewal failures (FE-10)', () => {
 	// The backend rejects the old token; `token` decides how the token endpoint answers.
 	function backendWithExpiredToken(token: () => Promise<Response>) {
 		return vi.fn(async (url: string, init?: RequestInit) => {
-			if (url === `${BACKEND}/token`) return token();
+			if (url === `${BACKEND}/token/refresh`) return token();
 			const auth = new Headers(init?.headers).get('Authorization');
 			if (auth === 'Bearer old-token') return jsonResponse({ detail: 'expired' }, 401);
 			return jsonResponse([{ uri: 'n1' }]);
@@ -236,14 +241,15 @@ describe('token renewal failures (FE-10)', () => {
 
 	it.each([
 		['answers 500', () => Promise.resolve(jsonResponse({ detail: 'boom' }, 500)), 502],
-		['answers 503 with an HTML page', () => Promise.resolve(htmlResponse(503)), 502],
+		['answers 503', () => Promise.resolve(jsonResponse({ detail: 'unavailable' }, 503)), 503],
+		['answers 503 with an HTML page', () => Promise.resolve(htmlResponse(503)), 503],
 		['is unreachable', () => Promise.reject(new TypeError('fetch failed')), 502],
 		[
 			'answers 200 without a token',
 			() => Promise.resolve(jsonResponse({ token_type: 'bearer' })),
 			502
 		]
-	])('keeps the session when the token endpoint %s', async (_, token, status) => {
+	])('keeps the session when the refresh endpoint %s', async (_, token, status) => {
 		vi.stubGlobal('fetch', backendWithExpiredToken(token));
 		const cookies = cookieJar();
 
@@ -251,16 +257,16 @@ describe('token renewal failures (FE-10)', () => {
 
 		expect(res.status).toBe(status);
 		expect(cookies.set).not.toHaveBeenCalled();
-		expect(cookies.jar.get('api_token')).toBe('old-token');
+		expect(cookies.access()).toBe('old-token');
 	});
 
-	it('returns 504 and keeps the session when the token endpoint does not answer in time', async () => {
+	it('returns 504 and keeps the session when the refresh endpoint does not answer in time', async () => {
 		vi.useFakeTimers();
 		const hanging = hangingFetch();
 		vi.stubGlobal(
 			'fetch',
 			vi.fn((url: string, init?: RequestInit) =>
-				url === `${BACKEND}/token`
+				url === `${BACKEND}/token/refresh`
 					? hanging(url, init)
 					: Promise.resolve(jsonResponse({ detail: 'expired' }, 401))
 			)
@@ -275,15 +281,18 @@ describe('token renewal failures (FE-10)', () => {
 		expect(cookies.set).not.toHaveBeenCalled();
 	});
 
-	it('still ends the session when the token endpoint rejects the credentials', async () => {
+	it('ends the session when the refresh endpoint rejects the refresh token', async () => {
 		vi.stubGlobal(
 			'fetch',
 			backendWithExpiredToken(() => Promise.resolve(jsonResponse({ detail: 'no' }, 401)))
 		);
+		const cookies = cookieJar();
 
-		const res = await callProxy('GET', '/api/proxy?endpoint=kg/nodes');
+		const res = await callProxy('GET', '/api/proxy?endpoint=kg/nodes', cookies);
 
 		expect(res.status).toBe(401);
+		expect(cookies.access()).toBeUndefined();
+		expect(cookies.refresh()).toBeUndefined();
 	});
 
 	it('renews the token and retries as before', async () => {
@@ -297,7 +306,7 @@ describe('token renewal failures (FE-10)', () => {
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([{ uri: 'n1' }]);
-		expect(cookies.jar.get('api_token')).toBe('new-token');
+		expect(cookies.access()).toBe('new-token');
 		expect(backend).toHaveBeenCalledTimes(3);
 	});
 
@@ -306,7 +315,7 @@ describe('token renewal failures (FE-10)', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string) => {
-				if (url === `${BACKEND}/token`) {
+				if (url === `${BACKEND}/token/refresh`) {
 					return jsonResponse({ access_token: 'new-token', token_type: 'bearer' });
 				}
 				calls += 1;
@@ -321,12 +330,12 @@ describe('token renewal failures (FE-10)', () => {
 
 		expect(res.status).toBe(502);
 		// The renewal itself succeeded: its token is kept for the next request.
-		expect(cookies.jar.get('api_token')).toBe('new-token');
+		expect(cookies.access()).toBe('new-token');
 	});
 
 	it('returns 502 without another retry when the backend rejects the renewed token too', async () => {
 		const backend = vi.fn(async (url: string) =>
-			url === `${BACKEND}/token`
+			url === `${BACKEND}/token/refresh`
 				? jsonResponse({ access_token: 'new-token', token_type: 'bearer' })
 				: jsonResponse({ detail: 'Could not validate credentials' }, 401)
 		);
@@ -338,12 +347,12 @@ describe('token renewal failures (FE-10)', () => {
 		expect(backend).toHaveBeenCalledTimes(3);
 	});
 
-	it('ends the session on a 403 from the token endpoint even if its body never finishes', async () => {
+	it('ends the session on a 403 from the refresh endpoint even if its body never finishes', async () => {
 		vi.useFakeTimers();
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string, init?: RequestInit) =>
-				url === `${BACKEND}/token`
+				url === `${BACKEND}/token/refresh`
 					? stalledBodyResponse(403, init)
 					: jsonResponse({ detail: 'expired' }, 401)
 			)
@@ -355,7 +364,7 @@ describe('token renewal failures (FE-10)', () => {
 		const res = await pending;
 
 		expect(res.status).toBe(401);
-		expect(cookies.set).not.toHaveBeenCalled();
+		expect(cookies.access()).toBeUndefined();
 	});
 
 	it('renews the token on a backend 401 even if its body never finishes', async () => {
@@ -363,7 +372,7 @@ describe('token renewal failures (FE-10)', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string, init?: RequestInit) => {
-				if (url === `${BACKEND}/token`) {
+				if (url === `${BACKEND}/token/refresh`) {
 					return jsonResponse({ access_token: 'new-token', token_type: 'bearer' });
 				}
 				const auth = new Headers(init?.headers).get('Authorization');
@@ -423,7 +432,7 @@ describe('token renewal failures (FE-10)', () => {
 
 		it('a backend that rejects the renewed token does not sign out', async () => {
 			const { unauthorized } = wire(async (url: string) =>
-				url === `${BACKEND}/token`
+				url === `${BACKEND}/token/refresh`
 					? jsonResponse({ access_token: 'new-token', token_type: 'bearer' })
 					: jsonResponse({ detail: 'Could not validate credentials' }, 401)
 			);

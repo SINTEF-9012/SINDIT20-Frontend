@@ -1,12 +1,14 @@
 // Every sign-in through the proxy gets its own id (the `session_id` cookie) and keeps its
-// token in a cookie of its own (`api_token_<id>`). A token renewal finishes in the response to
-// the request that needed it, and the browser stores that response's cookies whenever it
-// arrives, even after the user signed out and someone signed in again (FE-11). So:
-// - a renewal of an earlier sign-in can only write that sign-in's token cookie, never the
-//   current one's (also a renewal answer still on its way, or from another proxy process);
-// - a renewal does not store its token, and its request gets no answer, if its sign-in has
+// tokens in cookies of its own (`api_token_<id>`, `refresh_token_<id>`). A token refresh
+// finishes in the response to the request that needed it, and the browser stores that
+// response's cookies whenever it arrives, even after the user signed out and someone signed in
+// again (FE-11). So:
+// - a refresh of an earlier sign-in can only write that sign-in's token cookies, never the
+//   current one's (also a refresh answer still on its way, or from another proxy process);
+// - a refresh does not store its tokens, and its request gets no answer, if its sign-in has
 //   ended in the meantime (sign-out, or another sign-in in the same browser): the proxy
 //   tracks the sign-ins that have requests in progress here and notes when one ends.
+// One refresh at a time per sign-in: see ./proxy-refresh.
 //
 // The registry lives in this server process, like the write registry in ./proxy-writes. It
 // holds only sign-ins with requests in progress.
@@ -34,7 +36,7 @@ export function requestStarted(id: string | undefined): () => void {
 	};
 }
 
-/** Sign-in `id` has ended: renewals of its requests still in progress must not set a token. */
+/** Sign-in `id` has ended: refreshes of its requests still in progress must not set tokens. */
 export function endSignIn(id: string | undefined): void {
 	// Nothing is stored for a sign-in without requests in progress (the id comes from a cookie)
 	const signIn = id ? signIns.get(id) : undefined;

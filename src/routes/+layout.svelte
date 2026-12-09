@@ -75,6 +75,7 @@
 	const authUser = authState.user;
 	const isAuthenticated = authState.isAuthenticated;
 	const authError = authState.error;
+	const credentialsRefused = authState.credentialsRefused;
 
 	// Get Drawer Store
 	const drawerStore = getDrawerStore();
@@ -192,8 +193,9 @@
 				// Auth failed - check the error from the store
 				let errorMessage = $authError || 'Sign-in failed';
 
-				// Add helpful guidance when using Keycloak for any authentication error
-				if (useKeycloak) {
+				// Add helpful guidance when Keycloak refused the username or password (not when
+				// the sign-in service is down)
+				if (useKeycloak && $credentialsRefused) {
 					errorMessage =
 						'Invalid username or password. If you forgot your password, use the "Manage account" link below.';
 				}

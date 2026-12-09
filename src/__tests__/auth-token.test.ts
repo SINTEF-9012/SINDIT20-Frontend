@@ -97,7 +97,8 @@ describe('proxy login (FE-07)', () => {
 
 		const res = await POST({ request, cookies, url } as never);
 
-		expect(res.status).toBe(401);
+		// Not a wrong password: the backend's answer is unusable (X-03)
+		expect(res.status).toBe(502);
 		expect(cookies.jar.size).toBe(0);
 	});
 

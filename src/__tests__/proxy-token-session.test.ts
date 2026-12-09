@@ -1,19 +1,29 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST } from '../routes/api/proxy/+server';
 import { rememberedSignIns } from '$lib/server/proxy-sessions';
+import { rememberedRefreshes } from '$lib/server/proxy-refresh';
 import { SIGN_IN_ENDED_HEADER } from '$lib/errors';
+import { testAccessToken } from './harness/sign-in-cookies';
 
-// FE-11: a token renewal finishes in the response to the request that needed it, and the
-// browser stores that response's cookies whenever it arrives. A renewal for an earlier
-// sign-in must not leave its account's token in place of a newer sign-in's. The backend is
-// mocked; the browser is a cookie jar that sends the cookies it holds when a request starts
-// and stores a response's cookies when it arrives.
+// Sign-in with refresh tokens (X-03, decision 13) and sign-in ids (FE-11). The proxy keeps
+// only an access token and a refresh token per sign-in, never the password; the backend
+// spends a refresh token on use and ends the whole sign-in if a spent one comes back, so the
+// proxy refreshes once at a time per sign-in. A refresh finishes in the response to the
+// request that needed it, and the browser stores that response's cookies whenever it
+// arrives, so a refresh for an earlier sign-in must not leave its tokens in place of a newer
+// sign-in's. The backend is mocked; the browser is a cookie jar that sends the cookies it
+// holds when a request starts and stores a response's cookies when it arrives.
 
 vi.mock('$env/dynamic/public', () => ({
 	env: { PUBLIC_SINDIT_BACKEND_API: 'http://backend.test' }
 }));
 
-type CookieOptions = { maxAge?: number; httpOnly?: boolean };
+type CookieOptions = {
+	maxAge?: number;
+	httpOnly?: boolean;
+	secure?: boolean;
+	sameSite?: string;
+};
 
 function deferred() {
 	let resolve!: () => void;
@@ -23,6 +33,8 @@ function deferred() {
 
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+const PASSWORD = 'not-a-real-password';
 
 function browser(initial: Record<string, string> = {}) {
 	const jar = new Map<string, string>(Object.entries(initial));
@@ -70,71 +82,136 @@ function browser(initial: Record<string, string> = {}) {
 		return res;
 	}
 
+	const id = () => jar.get('session_id');
 	return {
 		jar,
 		options,
-		// The token cookie of the current sign-in
-		token: () => jar.get(`api_token_${jar.get('session_id')}`),
-		tokenCookies: () => [...jar.keys()].filter((name) => name.startsWith('api_token')),
+		// The token cookies of the current sign-in
+		token: () => jar.get(`api_token_${id()}`),
+		refresh: () => jar.get(`refresh_token_${id()}`),
+		tokenCookies: () =>
+			[...jar.keys()].filter((name) => /^(api_token|refresh_token)/.test(name)).sort(),
+		ownTokenCookies: () => [`api_token_${id()}`, `refresh_token_${id()}`].sort(),
 		start,
 		send,
-		signIn: (username: string) =>
-			send('POST', 'login', { username, password: 'not-a-real-password' }),
+		signIn: (username: string) => send('POST', 'login', { username, password: PASSWORD }),
 		signOut: () => send('POST', 'logout')
 	};
 }
 
-// The backend: /token issues `<user>-token-<n>`; tokens in `expired` get 401; other calls
-// answer with the token they were sent with. `holdToken(user)` holds that user's next renewal.
-let issued: Record<string, number>;
+// The backend. /token issues `testAccessToken(user, n)` with the refresh token
+// `<user>-refresh-<n>`; /token/refresh spends a refresh token for the next pair of its
+// sign-in, and a spent one sent again ends the whole sign-in (backend decision 34). Access
+// tokens in `expired` or of an ended sign-in get 401; other calls answer with the token they
+// were sent with.
+type BackendSignIn = { user: string; ended: boolean };
+let issued: number;
+let refreshTokens: Map<string, { signIn: BackendSignIn; spent: boolean }>;
+let accessTokens: Map<string, BackendSignIn>;
 let expired: Set<string>;
-let held: Map<
-	string,
-	{ requested: ReturnType<typeof deferred>; release: ReturnType<typeof deferred> }
->;
+let refreshesSent: string[];
+let logoutsSent: string[];
+let reusedTokens: string[];
+let tokensSent: string[];
+let backendUrls: string[];
+// Overrides of the token endpoints' answers
+let loginAnswer: (() => Response | Promise<Response>) | null;
+let refreshAnswer: (() => Response | Promise<Response>) | null;
+let logoutAnswer: (() => Response | Promise<Response>) | null;
+let withoutRefreshToken: boolean;
+let holdRefresh: { requested: ReturnType<typeof deferred>; release: ReturnType<typeof deferred> }[];
 let holdRetry: {
 	requested: ReturnType<typeof deferred>;
 	release: ReturnType<typeof deferred>;
 } | null;
-let tokensSent: string[];
-let rejectToken: Set<string>;
 
-function holdToken(user: string) {
+function issue(signIn: BackendSignIn) {
+	issued += 1;
+	const access = testAccessToken(signIn.user, issued);
+	accessTokens.set(access, signIn);
+	const answer: Record<string, unknown> = {
+		access_token: access,
+		token_type: 'bearer',
+		expires_in: 1800
+	};
+	if (!withoutRefreshToken) {
+		const refresh = `${signIn.user}-refresh-${issued}`;
+		refreshTokens.set(refresh, { signIn, spent: false });
+		answer.refresh_token = refresh;
+		answer.refresh_expires_in = 28800;
+	}
+	return json(answer);
+}
+
+/** Holds the next refresh the backend receives until the test releases it. */
+function holdNextRefresh() {
 	const hold = { requested: deferred(), release: deferred() };
-	held.set(user, hold);
+	holdRefresh.push(hold);
 	return hold;
 }
 
 beforeEach(() => {
-	issued = {};
+	issued = 0;
+	refreshTokens = new Map();
+	accessTokens = new Map();
 	expired = new Set();
-	held = new Map();
-	holdRetry = null;
+	refreshesSent = [];
+	logoutsSent = [];
+	reusedTokens = [];
 	tokensSent = [];
-	rejectToken = new Set();
+	backendUrls = [];
+	loginAnswer = null;
+	refreshAnswer = null;
+	logoutAnswer = null;
+	withoutRefreshToken = false;
+	holdRefresh = [];
+	holdRetry = null;
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async (url: string, init?: RequestInit) => {
+			backendUrls.push(url);
 			const path = new URL(url).pathname;
 			if (path === '/token') {
+				if (loginAnswer) return loginAnswer();
 				const user = new URLSearchParams(String(init?.body)).get('username')!;
-				const hold = held.get(user);
-				if (hold) {
-					held.delete(user);
-					hold.requested.resolve();
-					await hold.release.promise;
-				}
-				if (rejectToken.has(user)) {
-					rejectToken.delete(user);
-					return json({ detail: 'rejected' }, 401);
-				}
-				issued[user] = (issued[user] ?? 0) + 1;
-				return json({ access_token: `${user}-token-${issued[user]}`, token_type: 'bearer' });
+				return issue({ user, ended: false });
+			}
+			if (path === '/token/refresh') {
+				const token = JSON.parse(String(init?.body)).refresh_token;
+				refreshesSent.push(token);
+				const hold = holdRefresh.shift();
+				if (hold) hold.requested.resolve();
+				const answer = () => {
+					if (refreshAnswer) return refreshAnswer();
+					const known = refreshTokens.get(token);
+					if (!known || known.signIn.ended) return json({ detail: 'refused' }, 401);
+					if (known.spent) {
+						reusedTokens.push(token);
+						known.signIn.ended = true;
+						return json({ detail: 'refused' }, 401);
+					}
+					known.spent = true;
+					return issue(known.signIn);
+				};
+				// A held refresh is answered when the test releases it (a refused one), or
+				// decided at once and its answer held (one that is on its way)
+				if (hold && refreshAnswer) await hold.release.promise;
+				const res = await answer();
+				if (hold && !refreshAnswer) await hold.release.promise;
+				return res;
+			}
+			if (path === '/token/logout') {
+				logoutsSent.push(JSON.parse(String(init?.body)).refresh_token);
+				if (logoutAnswer) return logoutAnswer();
+				const known = refreshTokens.get(JSON.parse(String(init?.body)).refresh_token);
+				if (known) known.signIn.ended = true;
+				return new Response(null, { status: 204 });
 			}
 			const token = new Headers(init?.headers).get('Authorization')!.replace('Bearer ', '');
 			tokensSent.push(token);
-			if (expired.has(token)) return json({ detail: 'expired' }, 401);
-			if (holdRetry && token.endsWith('-token-2')) {
+			if (expired.has(token) || accessTokens.get(token)?.ended !== false)
+				return json({ detail: 'expired' }, 401);
+			if (holdRetry && token === testAccessToken('alice', 2)) {
 				const hold = holdRetry;
 				holdRetry = null;
 				hold.requested.resolve();
@@ -147,26 +224,369 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	vi.useRealTimers();
 });
 
-describe('token renewal and a newer sign-in (FE-11)', () => {
+const alice = (n: number) => testAccessToken('alice', n);
+const bob = (n: number) => testAccessToken('bob', n);
+
+describe('sign-in with refresh tokens (X-03)', () => {
+	it('keeps only the tokens, in HTTP-only cookies of the sign-in that last as long as they do', async () => {
+		const b = browser();
+		const res = await b.signIn('alice');
+
+		expect(res.status).toBe(200);
+		expect(b.tokenCookies()).toEqual(b.ownTokenCookies());
+		expect(b.token()).toBe(alice(1));
+		expect(b.refresh()).toBe('alice-refresh-1');
+		for (const name of b.ownTokenCookies()) {
+			expect(b.options.get(name)).toMatchObject({
+				httpOnly: true,
+				secure: true,
+				sameSite: 'strict'
+			});
+		}
+		expect(b.options.get(`api_token_${b.jar.get('session_id')}`)?.maxAge).toBe(1800);
+		expect(b.options.get(`refresh_token_${b.jar.get('session_id')}`)?.maxAge).toBe(28800);
+		// No password, and no username, in any cookie
+		expect([...b.jar.keys()]).not.toContain('session_password');
+		expect([...b.jar.keys()]).not.toContain('session_username');
+		expect([...b.jar.values()].some((value) => value.includes(PASSWORD))).toBe(false);
+	});
+
+	it('refreshes once and sends the request once more after a 401', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(await res.json()).toEqual({ token: alice(2) });
+		expect(refreshesSent).toEqual(['alice-refresh-1']);
+		expect(tokensSent).toEqual([alice(1), alice(2)]);
+		expect(b.token()).toBe(alice(2));
+		expect(b.refresh()).toBe('alice-refresh-2');
+	});
+
+	it('refreshes without a request first when the access token cookie has expired', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		b.jar.delete(`api_token_${b.jar.get('session_id')}`);
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(await res.json()).toEqual({ token: alice(2) });
+		expect(tokensSent).toEqual([alice(2)]);
+	});
+
+	it('sends one refresh for parallel requests of a sign-in, which all use its result', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		const hold = holdNextRefresh();
+
+		const first = b.start('GET', 'kg/nodes');
+		await hold.requested.promise;
+		const second = b.start('GET', 'kg/relationships');
+		const third = b.start('POST', 'kg/node', {});
+		await vi.waitFor(() => expect(tokensSent.length).toBe(3));
+		hold.release.resolve();
+
+		for (const req of [first, second, third]) {
+			const res = await req.response;
+			expect(await res.json()).toEqual({ token: alice(2) });
+			req.arrive();
+		}
+		expect(refreshesSent).toEqual(['alice-refresh-1']);
+		expect(reusedTokens).toEqual([]);
+		expect(b.refresh()).toBe('alice-refresh-2');
+	});
+
+	it('never sends the refresh token again for a request that still carries it after the refresh', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		const sentEarlier = Object.fromEntries(b.jar);
+		expect((await b.send('GET', 'kg/nodes')).status).toBe(200);
+
+		// A request the page sent before the refresh's cookies arrived reaches the proxy now
+		const late = browser(sentEarlier);
+		const res = await late.send('GET', 'kg/relationships');
+
+		expect(await res.json()).toEqual({ token: alice(2) });
+		expect(refreshesSent).toEqual(['alice-refresh-1']);
+		expect(reusedTokens).toEqual([]);
+		expect(tokensSent).toEqual([alice(1), alice(2), alice(2)]);
+		expect(late.refresh()).toBe('alice-refresh-2');
+	});
+
+	it('gives a browser that never got the refresh answer the new tokens', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		// The page stopped waiting: the answer, with its cookies, never reaches the browser
+		await b.start('GET', 'kg/nodes').response;
+		expect(b.refresh()).toBe('alice-refresh-1');
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(await res.json()).toEqual({ token: alice(2) });
+		expect(tokensSent).toEqual([alice(1), alice(2), alice(2)]);
+		expect(b.token()).toBe(alice(2));
+		expect(b.refresh()).toBe('alice-refresh-2');
+		expect(refreshesSent).toEqual(['alice-refresh-1']);
+	});
+
+	it('refreshes with the newest token when the newer tokens expired too', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		await b.start('GET', 'kg/nodes').response; // never arrives
+		expired.add(alice(2));
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(await res.json()).toEqual({ token: alice(3) });
+		expect(refreshesSent).toEqual(['alice-refresh-1', 'alice-refresh-2']);
+		expect(reusedTokens).toEqual([]);
+		expect(b.refresh()).toBe('alice-refresh-3');
+	});
+
+	it('signs out when the refresh token is refused', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		refreshAnswer = () => json({ detail: 'refused' }, 401);
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(res.status).toBe(401);
+		expect(b.tokenCookies()).toEqual([]);
+		expect(tokensSent).toEqual([alice(1)]);
+	});
+
+	it.each([
+		['503', () => json({ detail: 'unavailable' }, 503), 503],
+		['500', () => json({ detail: 'boom' }, 500), 502],
+		[
+			'no answer',
+			() => {
+				throw new TypeError('fetch failed');
+			},
+			502
+		]
+	])('keeps the sign-in when the refresh gets %s', async (_, answer, status) => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		refreshAnswer = answer;
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(res.status).toBe(status);
+		expect(b.token()).toBe(alice(1));
+		expect(b.refresh()).toBe('alice-refresh-1');
+
+		// The token was not spent: the next request refreshes with it
+		refreshAnswer = null;
+		const next = await b.send('GET', 'kg/nodes');
+		expect(await next.json()).toEqual({ token: alice(2) });
+	});
+
+	it('signs out a sign-in without a refresh token when its access token is refused', async () => {
+		withoutRefreshToken = true;
+		const b = browser();
+		await b.signIn('alice');
+		expect(b.tokenCookies()).toEqual([`api_token_${b.jar.get('session_id')}`]);
+		expired.add(alice(1));
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(res.status).toBe(401);
+		expect(b.tokenCookies()).toEqual([]);
+		expect(refreshesSent).toEqual([]);
+	});
+
+	it('signs out a session from before refresh tokens and removes its cookies', async () => {
+		const id = '00000000-0000-4000-8000-000000000001';
+		const b = browser({
+			session_id: id,
+			session_username: 'alice',
+			session_password: PASSWORD,
+			[`api_token_${id}`]: alice(9),
+			api_token: alice(8)
+		});
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(res.status).toBe(401);
+		expect([...b.jar.keys()]).toEqual(['session_id']);
+		expect(backendUrls).toEqual([]);
+	});
+
+	it('ends the sign-in at the backend and removes its cookies on sign-out', async () => {
+		const b = browser();
+		await b.signIn('alice');
+
+		expect((await b.signOut()).status).toBe(200);
+
+		expect(logoutsSent).toEqual(['alice-refresh-1']);
+		expect([...b.jar.keys()]).toEqual([]);
+	});
+
+	it.each([
+		['answers 503', () => json({ detail: 'unavailable' }, 503)],
+		[
+			'is not reachable',
+			() => {
+				throw new TypeError('fetch failed');
+			}
+		]
+	])('signs out also when the backend sign-out %s', async (_, answer) => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const b = browser();
+		await b.signIn('alice');
+		logoutAnswer = answer;
+
+		expect((await b.signOut()).status).toBe(200);
+
+		expect(logoutsSent).toEqual(['alice-refresh-1']);
+		expect([...b.jar.keys()]).toEqual([]);
+	});
+
+	it('ends the newest refresh token at sign-out when the browser still has a rotated one', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		await b.start('GET', 'kg/nodes').response; // never arrives
+
+		await b.signOut();
+
+		expect(logoutsSent).toEqual(['alice-refresh-2']);
+	});
+
+	it('ends the tokens of a refresh that finishes after the sign-out', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		const hold = holdNextRefresh();
+		const request = b.start('GET', 'kg/nodes');
+		await hold.requested.promise;
+
+		await b.signOut();
+		hold.release.resolve();
+		const res = await request.response;
+		request.arrive();
+
+		expect(res.status).toBe(409);
+		expect(request.setCookies()).toEqual([]);
+		await vi.waitFor(() => expect(logoutsSent).toEqual(['alice-refresh-1', 'alice-refresh-2']));
+	});
+
+	it('ends the earlier sign-in at the backend when another one replaces it', async () => {
+		const b = browser();
+		await b.signIn('alice');
+
+		await b.signIn('bob');
+
+		await vi.waitFor(() => expect(logoutsSent).toEqual(['alice-refresh-1']));
+		expect(b.tokenCookies()).toEqual(b.ownTokenCookies());
+		expect(b.token()).toBe(bob(2));
+	});
+
+	it.each([
+		[503, 503],
+		[500, 502]
+	])('answers a sign-in the token service fails with %i as unavailable', async (status, answer) => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		loginAnswer = () => json({ detail: 'unavailable' }, status);
+		const b = browser();
+
+		const res = await b.signIn('alice');
+
+		expect(res.status).toBe(answer);
+		expect((await res.json()).error).toBe(
+			'The sign-in service is not available. Please try again later.'
+		);
+		expect([...b.jar.keys()]).toEqual([]);
+	});
+
+	it('still answers a refused password with 401', async () => {
+		loginAnswer = () => json({ detail: 'refused' }, 401);
+
+		const res = await browser().signIn('alice');
+
+		expect(res.status).toBe(401);
+		expect((await res.json()).error).toBe('Invalid username or password');
+	});
+
+	it('puts no token or password in backend URLs or logs', async () => {
+		const logged: unknown[] = [];
+		for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+			vi.spyOn(console, level).mockImplementation((...args) => logged.push(...args));
+		}
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		await b.send('GET', 'kg/nodes');
+		refreshAnswer = () => json({ detail: 'unavailable' }, 503);
+		expired.add(alice(2));
+		await b.send('GET', 'kg/nodes');
+		logoutAnswer = () => json({ detail: 'unavailable' }, 503);
+		await b.signOut();
+
+		const text = [...backendUrls, ...logged.map(String)].join('\n');
+		expect(text).not.toContain(PASSWORD);
+		expect(text).not.toMatch(/alice-refresh|test-access/);
+	});
+});
+
+describe('refresh state of the proxy process (X-03)', () => {
+	it('forgets a sign-in’s refresh state when it ends', async () => {
+		const before = rememberedRefreshes();
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		await b.send('GET', 'kg/nodes');
+		expect(rememberedRefreshes()).toBe(before + 1);
+
+		await b.signOut();
+
+		expect(rememberedRefreshes()).toBe(before);
+	});
+
+	it('forgets it once the newest refresh token has expired', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		await b.send('GET', 'kg/nodes');
+		expect(rememberedRefreshes()).toBeGreaterThan(0);
+
+		vi.setSystemTime(Date.now() + 28_800_000);
+
+		expect(rememberedRefreshes()).toBe(0);
+	});
+});
+
+describe('token refresh and a newer sign-in (FE-11)', () => {
 	it.each([
 		['alice signs out and bob signs in', true],
 		['bob signs in over alice’s sign-in', false]
 	])(
-		'a renewal for alice finishing after %s does not replace bob’s token',
+		'a refresh for alice finishing after %s does not replace bob’s tokens',
 		async (_, signOutFirst) => {
 			const b = browser();
 			await b.signIn('alice');
-			expired.add('alice-token-1');
-			const renewal = holdToken('alice');
+			expired.add(alice(1));
+			const refresh = holdNextRefresh();
 
 			const aliceRequest = b.start('GET', 'kg/nodes');
-			await renewal.requested.promise;
+			await refresh.requested.promise;
 			if (signOutFirst) await b.signOut();
 			expect((await b.signIn('bob')).status).toBe(200);
-			renewal.release.resolve();
+			refresh.release.resolve();
 			const res = await aliceRequest.response;
 			aliceRequest.arrive();
 
@@ -174,27 +594,26 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 			expect(res.status).toBe(409);
 			expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
 			expect(aliceRequest.setCookies()).toEqual([]);
-			expect(b.tokenCookies()).toEqual([`api_token_${b.jar.get('session_id')}`]);
-			expect(b.token()).toBe('bob-token-1');
+			expect(b.tokenCookies()).toEqual(b.ownTokenCookies());
+			expect(b.token()).toBe(bob(3));
 
 			const next = await b.send('GET', 'kg/nodes');
-			expect(await next.json()).toEqual({ token: 'bob-token-1' });
-			expect(issued.bob).toBe(1);
-			expect(tokensSent.filter((t) => t.startsWith('alice'))).toEqual(['alice-token-1']);
+			expect(await next.json()).toEqual({ token: bob(3) });
+			expect(tokensSent).not.toContain(alice(2));
 		}
 	);
 
-	it('answers a credential rejection after a newer sign-in without a 401', async () => {
+	it('answers a refused refresh after a newer sign-in without a 401', async () => {
 		const b = browser();
 		await b.signIn('alice');
-		expired.add('alice-token-1');
-		const renewal = holdToken('alice');
-		rejectToken.add('alice');
+		expired.add(alice(1));
+		const refresh = holdNextRefresh();
+		refreshAnswer = () => json({ detail: 'refused' }, 401);
 
 		const aliceRequest = b.start('GET', 'kg/nodes');
-		await renewal.requested.promise;
+		await refresh.requested.promise;
 		await b.signIn('bob');
-		renewal.release.resolve();
+		refresh.release.resolve();
 		const res = await aliceRequest.response;
 
 		// A 401 would make a tab that did not see bob's sign-in sign the browser out
@@ -202,10 +621,10 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 		expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
 	});
 
-	it('neither stores the renewed token nor answers when the sign-in ends during the retry', async () => {
+	it('neither stores the new tokens nor answers when the sign-in ends during the retry', async () => {
 		const b = browser();
 		await b.signIn('alice');
-		expired.add('alice-token-1');
+		expired.add(alice(1));
 		holdRetry = { requested: deferred(), release: deferred() };
 		const retry = holdRetry;
 
@@ -221,96 +640,40 @@ describe('token renewal and a newer sign-in (FE-11)', () => {
 		expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
 		expect(JSON.stringify(await res.json())).not.toContain('alice');
 		expect(aliceRequest.setCookies()).toEqual([]);
-		expect(b.token()).toBe('bob-token-1');
+		expect(b.token()).toBe(bob(3));
 	});
 
-	it('keeps bob’s token when a renewal of alice reaches the browser after bob signed in', async () => {
-		// The renewal's answer is still on its way (or another proxy process renewed) when
+	it('keeps bob’s tokens when a refresh of alice reaches the browser after bob signed in', async () => {
+		// The refresh's answer is still on its way (or another proxy process refreshed) when
 		// bob signs in, so the proxy could not refuse it
 		const b = browser();
 		await b.signIn('alice');
-		expired.add('alice-token-1');
+		expired.add(alice(1));
 		const aliceRequest = b.start('GET', 'kg/nodes');
 		expect((await aliceRequest.response).status).toBe(200);
 		await b.signIn('bob');
 		aliceRequest.arrive();
-		expect(b.token()).toBe('bob-token-1');
+		expect(b.token()).toBe(bob(3));
 
 		const next = await b.send('GET', 'kg/nodes');
 
-		expect(await next.json()).toEqual({ token: 'bob-token-1' });
-		expect(issued.bob).toBe(1);
-		// Alice's token does not stay in the browser
-		expect(b.tokenCookies()).toEqual([`api_token_${b.jar.get('session_id')}`]);
-	});
-
-	it('keeps bob’s token when a renewal by an earlier version of the proxy arrives late', async () => {
-		// An earlier version stores renewed tokens in `api_token`
-		const b = browser();
-		await b.signIn('bob');
-		b.jar.set('api_token', 'alice-token-9');
-
-		const next = await b.send('GET', 'kg/nodes');
-
-		expect(await next.json()).toEqual({ token: 'bob-token-1' });
-		expect(b.jar.has('api_token')).toBe(false);
-	});
-
-	it('keeps renewing for the same sign-in as before', async () => {
-		const b = browser();
-		await b.signIn('alice');
-		expired.add('alice-token-1');
-
-		const res = await b.send('GET', 'kg/nodes');
-
-		expect(await res.json()).toEqual({ token: 'alice-token-2' });
-		expect(b.token()).toBe('alice-token-2');
-		expect(tokensSent).toEqual(['alice-token-1', 'alice-token-2']);
-	});
-
-	it('keeps using the token of a session signed in before sign-in ids', async () => {
-		const b = browser({
-			session_username: 'alice',
-			session_password: 'not-a-real-password',
-			api_token: 'alice-token-0'
-		});
-
-		const res = await b.send('GET', 'kg/nodes');
-
-		expect(await res.json()).toEqual({ token: 'alice-token-0' });
-	});
-
-	it('keeps bob’s token when a renewal of such a session arrives after bob signed in', async () => {
-		const b = browser({
-			session_username: 'alice',
-			session_password: 'not-a-real-password',
-			api_token: 'alice-token-0'
-		});
-		expired.add('alice-token-0');
-		const aliceRequest = b.start('GET', 'kg/nodes');
-		await aliceRequest.response;
-		await b.signIn('bob');
-		aliceRequest.arrive();
-
-		const next = await b.send('GET', 'kg/nodes');
-
-		expect(await next.json()).toEqual({ token: 'bob-token-1' });
+		expect(await next.json()).toEqual({ token: bob(3) });
+		// Alice's tokens do not stay in the browser
+		expect(b.tokenCookies()).toEqual(b.ownTokenCookies());
 	});
 });
 
 describe('sign-in ids (FE-11)', () => {
-	it('each sign-in gets its own id and token cookie, and sign-out removes them', async () => {
+	it('each sign-in gets its own id and token cookies, and sign-out removes them', async () => {
 		const b = browser();
 		await b.signIn('alice');
 		const first = b.jar.get('session_id');
 		expect(first).toBeTruthy();
 		expect(b.options.get('session_id')).toMatchObject({ httpOnly: true });
-		expect(b.options.get(`api_token_${first}`)).toMatchObject({ httpOnly: true });
-		expect(b.token()).toBe('alice-token-1');
 
 		await b.signIn('alice');
 		expect(b.jar.get('session_id')).not.toBe(first);
-		expect(b.tokenCookies()).toEqual([`api_token_${b.jar.get('session_id')}`]);
+		expect(b.tokenCookies()).toEqual(b.ownTokenCookies());
 
 		await b.signOut();
 		expect(b.jar.has('session_id')).toBe(false);

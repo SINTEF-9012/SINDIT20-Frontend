@@ -1,6 +1,7 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST } from '../routes/api/proxy/+server';
 import { runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
+import { signInCookies, testAccessToken } from './harness/sign-in-cookies';
 
 // The proxy orders a user's requests around a workspace switch (FE-05): the switch waits for
 // the writes it is still handling for that user (from their arrival, including a retry after
@@ -11,13 +12,15 @@ vi.mock('$env/dynamic/public', () => ({
 	env: { PUBLIC_SINDIT_BACKEND_API: 'http://backend.test' }
 }));
 
+// Each request comes from its own sign-in of `username`; the proxy groups them by the user
+// their access token names
 function cookies(username: string) {
-	const jar = new Map<string, string>([
-		['session_username', username],
-		['session_password', 'not-a-real-password'],
-		['api_token', 'old-token']
-	]);
-	return { get: (name: string) => jar.get(name), set: vi.fn() };
+	const jar = new Map(Object.entries(signInCookies(username)));
+	return {
+		get: (name: string) => jar.get(name),
+		getAll: () => [...jar].map(([name, value]) => ({ name, value })),
+		set: vi.fn()
+	};
 }
 
 function proxyRequest(endpoint: string, username: string, body: BodyInit = '{}') {
@@ -65,7 +68,8 @@ describe('a workspace switch in the proxy (FE-05)', () => {
 			const path = new URL(url).pathname;
 			if (path === '/kg/node' && !fetchMock.mock.calls.some(([u]) => String(u).includes('/token')))
 				return firstTry.promise;
-			if (path.endsWith('/token')) return json({ access_token: 'new-token' });
+			if (path === '/token/refresh')
+				return json({ access_token: testAccessToken('user-a', 2), refresh_token: 'next' });
 			return json({});
 		});
 

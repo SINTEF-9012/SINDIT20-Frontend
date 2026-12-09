@@ -1,8 +1,56 @@
 # Replace stored passwords with refresh tokens
 
-Status: proposed, not started (noted 2026-11-24); only frontend step 5 (the token in
-`localStorage`) is done, in fix plan step F1.2
+Status: done. Chosen by the owner on 2026-12-08 (fix plan decision 13, changed from "keep
+the password cookie for now"). Backend: sindit B5.6 (`develop` 6ece5f2). Frontend: fix plan
+step F7.1; see _Built_ below. Frontend step 5 was done earlier, in fix plan step F1.2.
 Repositories: `sindit-frontend` (most of the work) and `sindit` (backend)
+
+## Built (2026-12-09)
+
+Backend (sindit B5.6, see its README, _Refresh tokens_): `/token` also answers
+`refresh_token`, `expires_in` and `refresh_expires_in`; `POST /token/refresh` and
+`POST /token/logout` take `{"refresh_token": "..."}`. A refresh spends the token sent, and
+**a spent token sent again ends the whole sign-in** (backend decision 34). Without its token
+file the backend answers `/token` without a refresh token.
+
+Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh.ts`):
+
+- Sign-in calls `/token` once and stores `api_token_<id>` and `refresh_token_<id>`
+  (`httpOnly`, `secure`, `sameSite: strict`, `maxAge` from `expires_in` and
+  `refresh_expires_in`) beside the sign-in id `session_id` of F3.2. No password or username
+  cookie. A refused password answers 401; a token service that is down answers 503 (502 or
+  504 for other failures) with "The sign-in service is not available", and the sign-in
+  dialog shows that instead of "Invalid username or password" (also with Keycloak).
+- A backend 401 (or a request whose access token cookie has expired) leads to one
+  `/token/refresh` and one retry. **One refresh at a time per sign-in:** requests that need
+  new tokens while a refresh runs wait for it and use its result; a request that still
+  carries a refresh token the proxy has spent (sent before the new cookies arrived, or the
+  answer with them never reached the browser) uses the newest pair instead, and refreshes
+  with the newest refresh token if that pair's access token is refused too. The state is in
+  the server process: per sign-in that refreshed, the newest pair and the SHA-256 hashes of
+  the spent tokens, until the newest refresh token expires (at most a day); a sign-out or a
+  new sign-in forgets it at once. So one frontend process must serve a sign-in.
+- Refresh refused (401; also 400, 403, 422): the sign-in's token cookies are removed and the
+  page gets 401 (sign-in page). Refresh answering 503: 503; other 5xx, an invalid answer or
+  no answer: 502; too slow: 504. The cookies stay (FE-10).
+- A sign-in without a refresh token is signed out (401, cookies removed) when its access
+  token is refused.
+- F3.2 is kept: a refresh whose sign-in ended while it ran stores nothing and answers 409
+  with `x-sindit-sign-in-ended`; its new refresh token is ended at the backend.
+- Sign-out calls `/token/logout` with the sign-in's newest refresh token (a failure there is
+  logged and the sign-out goes on), then removes the cookies. A new sign-in over an earlier
+  one in the same browser ends the earlier one at the backend too.
+- Sessions from before (a `session_password` or `session_username` cookie) answer 401 and
+  their cookies are removed: users sign in once again.
+- Requests are still ordered per user around a workspace switch (FE-05): the user is read
+  from the access token's claims (`preferred_username`, else `sub`) without checking it
+  (the backend checks it); without an access token cookie the request is grouped by its
+  sign-in id.
+- Tokens are sent in JSON bodies only; logs name paths and failure kinds, never tokens.
+
+Known limits: a refresh that times out may have been spent by the backend; the next refresh
+then sends a spent token and the backend ends the sign-in (the user signs in again). Several
+frontend processes serving one sign-in can do the same.
 
 ## Problem
 

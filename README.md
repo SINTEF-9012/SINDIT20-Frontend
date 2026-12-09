@@ -41,6 +41,14 @@ The contact form on the About page (`POST /api/contact`) sends mail through Gmai
 
 Limits (constants in `src/lib/contact-form.ts` and `src/lib/server/contact.ts`): name 100, email 254 and message 5000 characters (`400` above that), request body 64 KiB (`413`), and 5 messages per client address per 10 minutes (`429` with `Retry-After`). The rate limit is kept in memory: each server process counts on its own and a restart resets it. The client address is what SvelteKit's `getClientAddress()` reports. Behind a reverse proxy, set adapter-node's `ADDRESS_HEADER` (for example `X-Forwarded-For`, with `XFF_DEPTH` equal to the number of trusted proxies in front of the frontend), or every client shares the proxy's address and one limit. Only do so when the frontend is reachable through those proxies alone and the outermost one sets or cleans the forwarded-address header; otherwise a caller can choose the address it is counted under.
 
+## Sign-in
+
+The frontend's proxy (`/api/proxy`) sends the password to the backend's `/token` once, at sign-in, and keeps only the access token and the refresh token, in `httpOnly`, `secure`, `sameSite=strict` cookies of that sign-in (`api_token_<id>`, `refresh_token_<id>`, with `session_id` holding the sign-in's random id). Each token cookie lasts as long as its token (`expires_in`, `refresh_expires_in`). When the backend refuses the access token, the proxy gets a new pair from `/token/refresh` and sends the request once more; a refused refresh token signs the user out, while a sign-in service that is down, slow or failing answers 503, 502 or 504 and keeps the sign-in. Sign-out ends the sign-in at the backend (`/token/logout`) and removes the cookies, also when that call fails. Tokens go in JSON bodies and cookies only, never in URLs or logs. Design and details: [docs/auth-refresh-tokens.md](docs/auth-refresh-tokens.md).
+
+- **Backend:** needs a backend with `/token/refresh` and `/token/logout` (sindit `develop` from 6ece5f2); deploy the backend first. A backend that answers `/token` without a refresh token still works, but its users are signed out when their access token expires.
+- **Upgrading:** sessions from before (the password cookie) are signed out once, and their old cookies removed.
+- **One refresh at a time:** the backend ends the whole sign-in when a spent refresh token is sent again, so the proxy sends one refresh at a time per sign-in, and requests that still carry the token it has just spent get the new pair instead. It keeps this in its own process (for each sign-in that refreshed: the newest pair, and hashes of the tokens it spent, until the newest refresh token expires, at most a day), so run one frontend container per backend (see [Run frontend in docker](#run-frontend-in-docker)); with several, a sign-in whose requests reach two of them can be ended by the backend.
+
 ## Data kept in the browser
 
 Canvas pins (a node fixed by Shift-drag or double-click) are kept in the browser's `localStorage`, so they survive a reload; nothing is sent to the backend. One entry per user and workspace (node ids repeat across workspaces):
@@ -109,7 +117,7 @@ docker run --env-file .env -d -p 5173:3000 --name sindit-frontend sindit-fronten
 
 In this mode, the frontend is also available at http://localhost:5173.
 
-Run one frontend container per backend: the frontend's proxy (`/api/proxy`) holds a user's workspace switch until that user's writes it is still handling have finished; while the switch runs, that user's reads wait for it and new writes are refused (409). This covers only requests that overlap the switch in the proxy: a tab that still shows the previous workspace after the switch has finished is not protected by it (the page in which the switch ran clears its data, and a page loaded afterwards looks up the active workspace before it writes). It keeps track of this in its own process, so the guarantee does not hold across several frontend replicas serving the same user.
+Run one frontend container per backend (also for token refreshes, see [Sign-in](#sign-in)): the frontend's proxy (`/api/proxy`) holds a user's workspace switch until that user's writes it is still handling have finished; while the switch runs, that user's reads wait for it and new writes are refused (409). This covers only requests that overlap the switch in the proxy: a tab that still shows the previous workspace after the switch has finished is not protected by it (the page in which the switch ran clears its data, and a page loaded afterwards looks up the active workspace before it writes). It keeps track of this in its own process, so the guarantee does not hold across several frontend replicas serving the same user.
 
 ## Run docker image from Container registry
 

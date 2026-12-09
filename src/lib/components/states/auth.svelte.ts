@@ -47,6 +47,8 @@ export class AuthState {
 	isAuthenticated = writable<boolean>(false);
 	loading = writable<boolean>(false);
 	error = writable<string | null>(null);
+	/** The last sign-in failed because the username or password was refused (not an outage). */
+	credentialsRefused = writable<boolean>(false);
 	private toastState: ReturnType<typeof getToastState>;
 	// Counts successful sign-ins and sign-outs, so a session check that started before
 	// one of them does not change the state afterwards.
@@ -93,6 +95,7 @@ export class AuthState {
 	async signIn(username: string, password: string) {
 		this.loading.set(true);
 		this.error.set(null);
+		this.credentialsRefused.set(false);
 		try {
 			// Call backend API for authentication (login endpoint)
 			const res = await fetch('/api/proxy?endpoint=login', {
@@ -101,8 +104,15 @@ export class AuthState {
 				body: JSON.stringify({ username, password })
 			});
 			if (!res.ok) {
-				const data = await res.json();
-				throw new Error(data.error || 'Sign-in failed');
+				const data = await res.json().catch(() => null);
+				// Only a 401 means the password was refused; anything else is the service
+				this.credentialsRefused.set(res.status === 401);
+				throw new Error(
+					data?.error ||
+						(res.status === 401
+							? 'Sign-in failed'
+							: 'The sign-in service is not available. Please try again later.')
+				);
 			}
 			// Accept only the proxy's acknowledgement, not any 2xx page
 			const data = await res.json().catch(() => null);
