@@ -124,18 +124,23 @@ describe('the X-Workspace header in the proxy (X-06)', () => {
 		expect(sentHeaders(2).get('x-workspace')).toBe('http://sindit#ws-b');
 	});
 
-	it('marks the backend’s 403 to a request that named its workspace', async () => {
-		fetchMock.mockImplementation(async () =>
-			json({ detail: "X-Workspace does not name one of this account's workspaces" }, 403)
+	it('marks the backend’s refusal of the workspace a request named, and no other 403', async () => {
+		const refusal = "X-Workspace does not name one of this account's workspaces";
+		fetchMock.mockImplementation(async (url: string) =>
+			json({ detail: new URL(url).pathname === '/kg/nodes' ? refusal : 'Not allowed' }, 403)
 		);
 
 		const named = await proxyGet('kg/nodes', { 'X-Workspace': 'http://sindit#gone' });
 		const unnamed = await proxyGet('kg/nodes');
+		const other = await proxyGet('vault/list', { 'X-Workspace': 'http://sindit#ws-a' });
 
 		expect(named.status).toBe(403);
 		expect(named.headers.get(WORKSPACE_REFUSED_HEADER)).toBe('true');
 		expect(unnamed.status).toBe(403);
 		expect(unnamed.headers.get(WORKSPACE_REFUSED_HEADER)).toBeNull();
+		expect(other.status).toBe(403);
+		expect(other.headers.get(WORKSPACE_REFUSED_HEADER)).toBeNull();
+		expect(await other.json()).toEqual({ detail: 'Not allowed' });
 	});
 });
 

@@ -5,48 +5,25 @@ import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
 import { authenticatedFetch } from '$lib/api-client';
 import { getCurrentWorkspace } from '$lib/utils';
 import { switchWorkspace } from '$apis/sindit-backend/workspace';
-import { setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
+import { reloadPage } from '$lib/reload-page';
+import { resetTabWorkspaceForTests, setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
 import { setWorkspaceUnconfirmed, type SessionStates } from '$lib/session-state';
 import { WORKSPACE_REFUSED_HEADER } from '$lib/errors';
 
 // A workspace per browser tab (X-06, decision 12 as changed 2026-12-08): each tab keeps its
-// workspace in its own session storage and sends it with every request as `X-Workspace`; a
-// new tab starts at the default; a switch in one tab leaves the other tabs' workspace alone;
-// a workspace the backend refuses falls back to the default with a message. The proxy is
-// mocked; a tab is its session storage.
+// workspace and sends it with every request as `X-Workspace`; a new tab starts at the default;
+// a switch in one tab leaves the other tabs' workspace alone; a workspace the backend refuses
+// falls back to the default with a message. The proxy is mocked. A second tab is a second
+// copy of the page's modules.
 
 vi.mock('$app/environment', () => ({ browser: true }));
+vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn() }));
 
 import SessionHarness from './harness/SessionHarness.svelte';
 import LayoutHarness from './harness/LayoutHarness.svelte';
 import WorkspacesPage from '../routes/workspaces/+page.svelte';
 
-/** The session storage of one tab. */
-class TabStorage implements Storage {
-	private items = new Map<string, string>();
-	get length() {
-		return this.items.size;
-	}
-	clear() {
-		this.items.clear();
-	}
-	getItem(key: string) {
-		return this.items.get(key) ?? null;
-	}
-	key(index: number) {
-		return [...this.items.keys()][index] ?? null;
-	}
-	removeItem(key: string) {
-		this.items.delete(key);
-	}
-	setItem(key: string, value: string) {
-		this.items.set(key, String(value));
-	}
-}
-
-/** Makes `tab` the tab the code runs in. */
-const inTab = (tab: Storage) => vi.stubGlobal('sessionStorage', tab);
-
+const KEY = 'sindit_tab_workspace';
 const uri = (name: string) => `http://sindit#${name}`;
 const workspaces = ['ws-a', 'ws-b'].map((name) => ({ name, uri: uri(name), is_default: false }));
 
@@ -57,11 +34,27 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
 	});
 }
 
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((res) => (resolve = res));
+	return { promise, resolve };
+}
+
+/** Another open tab: its own copy of the page's modules. */
+async function otherTab() {
+	vi.resetModules();
+	const tab = await import('$lib/tab-workspace');
+	const client = await import('$lib/api-client');
+	return { ...tab, authenticatedFetch: client.authenticatedFetch };
+}
+
 let fetchMock: ReturnType<typeof vi.fn>;
 // The backend's default workspace (the last one switched to)
 let defaultWorkspace = 'ws-a';
 // Workspaces the backend refuses (deleted, or another account's)
 let refused: string[] = [];
+// Answers the test settles, by endpoint
+let held: Record<string, Promise<Response>> = {};
 
 const headerOf = (init?: RequestInit) => new Headers(init?.headers).get('x-workspace');
 /** The X-Workspace header of each request to `endpoint`. */
@@ -70,36 +63,41 @@ const headersTo = (endpoint: string) =>
 		.filter(([url]) => String(url).includes(`endpoint=${endpoint}`))
 		.map(([, init]) => headerOf(init));
 
-function proxy(url: string, init?: RequestInit): Response {
+const refusal = () =>
+	jsonResponse({ detail: 'refused' }, 403, { [WORKSPACE_REFUSED_HEADER]: 'true' });
+
+async function proxy(url: string, init?: RequestInit): Promise<Response> {
+	const endpoint = new URL(url, 'http://frontend.test').searchParams.get('endpoint') ?? '';
+	if (endpoint in held) return held[endpoint];
 	const named = headerOf(init);
-	if (named !== null && refused.includes(named)) {
-		return jsonResponse({ detail: 'refused' }, 403, { [WORKSPACE_REFUSED_HEADER]: 'true' });
-	}
-	if (url.includes('endpoint=health/live')) return new Response(null, { status: 204 });
-	if (url.includes('endpoint=ws/get')) {
+	if (named !== null && refused.includes(named)) return refusal();
+	if (endpoint === 'health/live') return new Response(null, { status: 204 });
+	if (endpoint === 'ws/get') {
 		const name = named ? named.split('#')[1] : defaultWorkspace;
 		return jsonResponse({ name, uri: uri(name) });
 	}
-	if (url.includes('endpoint=ws/list')) return jsonResponse(workspaces);
-	if (url.includes('endpoint=ws/switch')) {
+	if (endpoint === 'ws/list') return jsonResponse(workspaces);
+	if (endpoint.startsWith('ws/switch')) {
 		const name = decodeURIComponent(url.split('workspace_name=')[1]).split('#')[1];
 		defaultWorkspace = name;
 		return jsonResponse({ name, uri: uri(name) });
 	}
-	if (url.includes('endpoint=users/me')) return jsonResponse({});
 	return jsonResponse({});
 }
 
 beforeEach(() => {
 	localStorage.clear();
+	sessionStorage.clear();
+	resetTabWorkspaceForTests();
 	defaultWorkspace = 'ws-a';
 	refused = [];
+	held = {};
 	selectedWorkspace.set('');
 	isWorkspaceSelected.set(false);
 	fetchMock = vi.fn(async (url: string, init?: RequestInit) => proxy(String(url), init));
 	vi.stubGlobal('fetch', fetchMock);
-	inTab(new TabStorage());
 	setWorkspaceUnconfirmed(false);
+	vi.mocked(reloadPage).mockClear();
 });
 
 afterEach(() => {
@@ -109,27 +107,22 @@ afterEach(() => {
 
 describe('the X-Workspace header of a tab (X-06)', () => {
 	it('sends each tab’s own workspace', async () => {
-		const tabA = new TabStorage();
-		const tabB = new TabStorage();
-		inTab(tabA);
+		const tabB = await otherTab();
 		setTabWorkspace(uri('ws-a'));
-		inTab(tabB);
-		setTabWorkspace(uri('ws-b'));
+		tabB.setTabWorkspace(uri('ws-b'));
 
-		inTab(tabA);
 		await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
+		await tabB.authenticatedFetch('/api/proxy?endpoint=kg/nodes');
 		await authenticatedFetch('/api/proxy?endpoint=kg/node', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: '{}'
 		});
-		inTab(tabB);
-		await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
 
 		expect(headersTo('kg/nodes')).toEqual([uri('ws-a'), uri('ws-b')]);
-		const write = fetchMock.mock.calls.find(([url]) => String(url).endsWith('kg/node'))!;
-		expect(new Headers(write[1].headers).get('content-type')).toBe('application/json');
-		expect(headerOf(write[1])).toBe(uri('ws-a'));
+		const [, write] = fetchMock.mock.calls.find(([url]) => String(url).endsWith('kg/node'))!;
+		expect(new Headers(write.headers).get('content-type')).toBe('application/json');
+		expect(headerOf(write)).toBe(uri('ws-a'));
 	});
 
 	it('sends none before the tab has a workspace, and none with the switch itself', async () => {
@@ -138,7 +131,7 @@ describe('the X-Workspace header of a tab (X-06)', () => {
 		await switchWorkspace(uri('ws-b'));
 
 		expect(headersTo('kg/nodes')).toEqual([null]);
-		expect(headersTo('ws/switch')).toEqual([null]);
+		expect(headersTo('ws/switch?workspace_name=')).toEqual([null]);
 	});
 
 	it('percent-encodes a workspace that is not printable ASCII', async () => {
@@ -161,31 +154,134 @@ describe('the X-Workspace header of a tab (X-06)', () => {
 		expect((await getCurrentWorkspace()).name).toBe('ws-b');
 		expect(headersTo('ws/get')).toEqual([null, uri('ws-b')]);
 	});
+
+	it('drops the answer to a request sent before the tab had its workspace', async () => {
+		// e.g. a list a page loads on opening, sent to the default, which another tab changes
+		const list = deferred<Response>();
+		held['dataspace/list'] = list.promise;
+		const early = authenticatedFetch('/api/proxy?endpoint=dataspace/list');
+		defaultWorkspace = 'ws-b';
+		await getCurrentWorkspace();
+
+		list.resolve(jsonResponse([{ id: 'ds-a' }]));
+
+		await expect(early).rejects.toMatchObject({ code: 'STALE_RESPONSE' });
+		expect(get(selectedWorkspace)).toBe('ws-b');
+	});
+
+	it('confirms no workspace from an answer without a URI it can send', async () => {
+		setWorkspaceUnconfirmed(true);
+		fetchMock.mockImplementation(async () => jsonResponse({ name: 'ws-b', uri: '' }));
+
+		const workspace = await getCurrentWorkspace();
+
+		expect(workspace.name).toBe('');
+		expect(get(selectedWorkspace)).toBe('');
+		expect(tabWorkspaceUri()).toBeNull();
+		await expect(
+			authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' })
+		).rejects.toMatchObject({ code: 'SWITCH_RUNNING' });
+	});
+});
+
+describe('a reload and a copy of the tab (X-06)', () => {
+	it('keeps the workspace over a reload of the tab', async () => {
+		setTabWorkspace(uri('ws-b'));
+		window.dispatchEvent(new Event('pagehide'));
+
+		resetTabWorkspaceForTests(); // the page loads again
+		expect(tabWorkspaceUri()).toBe(uri('ws-b'));
+	});
+
+	it('gives a tab copied from an open tab no workspace: it starts at the default', async () => {
+		// Stored by the tab's previous page, taken by the page now open
+		sessionStorage.setItem(KEY, uri('ws-b'));
+		expect(tabWorkspaceUri()).toBe(uri('ws-b'));
+
+		// A duplicated tab, or a window a script opens, gets a copy of the session storage
+		const copy = sessionStorage.getItem(KEY);
+		expect(copy).toBeNull();
+	});
+
+	it('uses the workspace chosen even when the session storage refuses writes', async () => {
+		sessionStorage.setItem(KEY, uri('ws-a'));
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new Error('QuotaExceededError');
+		});
+		vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+			throw new Error('SecurityError');
+		});
+		try {
+			expect(tabWorkspaceUri()).toBe(uri('ws-a'));
+			setTabWorkspace(uri('ws-b'));
+			window.dispatchEvent(new Event('pagehide'));
+			await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
+
+			expect(headersTo('kg/nodes')).toEqual([uri('ws-b')]);
+		} finally {
+			vi.restoreAllMocks();
+		}
+	});
 });
 
 describe('switching in one tab (X-06)', () => {
-	it('changes that tab and the default, not another open tab', async () => {
-		const tabA = new TabStorage();
-		const tabB = new TabStorage();
-		inTab(tabB);
-		setTabWorkspace(uri('ws-a'));
-		inTab(tabA);
+	const button = (name: string) =>
+		document.querySelector<HTMLButtonElement>(`#workspace-${name} button`)!;
+
+	async function openWorkspaces() {
 		render(SessionHarness, { props: { page: WorkspacesPage, onStates: () => {} } });
 		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
-		const button = () => document.querySelector<HTMLButtonElement>('#workspace-ws-b button')!;
-		await waitFor(() => expect(button()).not.toBeNull());
+		await waitFor(() => expect(button('ws-b')).not.toBeNull());
+	}
 
-		await fireEvent.click(button());
+	it('changes that tab and the default, not another open tab', async () => {
+		const tabB = await otherTab();
+		tabB.setTabWorkspace(uri('ws-a'));
+		await openWorkspaces();
+
+		await fireEvent.click(button('ws-b'));
 		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
 
 		expect(defaultWorkspace).toBe('ws-b');
-		expect(tabA.getItem('sindit_tab_workspace')).toBe(uri('ws-b'));
-		expect(tabB.getItem('sindit_tab_workspace')).toBe(uri('ws-a'));
 		fetchMock.mockClear();
 		await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
-		inTab(tabB);
-		await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
+		await tabB.authenticatedFetch('/api/proxy?endpoint=kg/nodes');
 		expect(headersTo('kg/nodes')).toEqual([uri('ws-b'), uri('ws-a')]);
+	});
+
+	it('switches when a write sent before the switch is refused after it began', async () => {
+		const refusedEvents = vi.fn();
+		window.addEventListener('sindit:workspace-refused', refusedEvents);
+		await openWorkspaces();
+		const write = deferred<Response>();
+		held['kg/node'] = write.promise;
+		const pending = authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' });
+
+		await fireEvent.click(button('ws-b'));
+		// The switch waits for the write; its refusal arrives meanwhile
+		write.resolve(refusal());
+
+		await expect(pending).rejects.toMatchObject({ code: 'STALE_RESPONSE' });
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		expect(tabWorkspaceUri()).toBe(uri('ws-b'));
+		expect(refusedEvents).not.toHaveBeenCalled();
+		window.removeEventListener('sindit:workspace-refused', refusedEvents);
+	});
+
+	it('does not switch to a workspace whose URI is too long for the header', async () => {
+		const long = { name: 'ws-long', uri: `http://sindit#${'x'.repeat(2100)}`, is_default: false };
+		fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+			String(url).includes('endpoint=ws/list')
+				? jsonResponse([...workspaces, long])
+				: proxy(String(url), init)
+		);
+		await openWorkspaces();
+
+		await fireEvent.click(button('ws-long'));
+
+		expect(headersTo('ws/switch?workspace_name=')).toEqual([]);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect(tabWorkspaceUri()).toBe(uri('ws-a'));
 	});
 });
 
@@ -198,7 +294,7 @@ describe('a workspace the backend refuses (X-06)', () => {
 	}
 
 	it('falls back to the default workspace with a message', async () => {
-		// The tab's workspace was deleted in another tab, or another account signed in
+		// The tab's workspace was deleted in another tab
 		setTabWorkspace(uri('ws-gone'));
 		refused = [uri('ws-gone')];
 
@@ -212,6 +308,7 @@ describe('a workspace the backend refuses (X-06)', () => {
 		expect(lookups.lastIndexOf(null)).toBeGreaterThan(lookups.indexOf(uri('ws-gone')));
 		const toasts = get(states.toastState.toasts);
 		expect(toasts.map((t) => t.title)).toContain('Workspace not available');
+		expect(reloadPage).not.toHaveBeenCalled();
 		// Its next requests name the default
 		fetchMock.mockClear();
 		await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
@@ -234,11 +331,28 @@ describe('a workspace the backend refuses (X-06)', () => {
 		for (const answer of answers) {
 			expect(answer).toMatchObject({ status: 'rejected', reason: { code: 'STALE_RESPONSE' } });
 		}
-
 		expect(get(states.dataspacesState.dataspaces)).toEqual([]);
 		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
 		expect(tabWorkspaceUri()).toBe(uri('ws-a'));
 		const titles = get(states.toastState.toasts).map((t) => t.title);
 		expect(titles.filter((t) => t === 'Workspace not available')).toHaveLength(1);
+	});
+
+	it('loads the page again when another account signed in in the browser', async () => {
+		setTabWorkspace(uri('ws-b'));
+		await openSignedIn();
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		states.dataspacesState.dataspaces.set([{ id: 'ds-b' } as never]);
+		// Another tab signed in (as another account): the browser's sign-in id changed
+		localStorage.setItem('sindit_canvas_pins_signin', 'another-sign-in');
+		refused = [uri('ws-b')];
+
+		await expect(authenticatedFetch('/api/proxy?endpoint=kg/nodes')).rejects.toMatchObject({
+			code: 'STALE_RESPONSE'
+		});
+
+		expect(reloadPage).toHaveBeenCalledTimes(1);
+		expect(get(states.dataspacesState.dataspaces)).toEqual([]);
+		expect(tabWorkspaceUri()).toBeNull();
 	});
 });

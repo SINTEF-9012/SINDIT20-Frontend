@@ -24,7 +24,7 @@
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
 	import LoadError from '$lib/components/load-error.svelte';
-	import { clearTabWorkspace, setTabWorkspace } from '$lib/tab-workspace';
+	import { clearTabWorkspace, fitsHeader, setTabWorkspace } from '$lib/tab-workspace';
 
 	const toastState = getToastState();
 
@@ -67,6 +67,16 @@
 	// open tabs keep theirs (X-06).
 	async function selectWorkspace(workspace: Workspace) {
 		if (get(workspaceSwitching)) return;
+		// The tab names its workspace in each request's header: one that doesn't fit there
+		// can't be the tab's (the switch is not sent)
+		if (!fitsHeader(workspace.uri)) {
+			toastState.add(
+				'Error',
+				'This workspace can not be opened in a tab: its address is too long.',
+				'error'
+			);
+			return;
+		}
 		const previous = get(selectedWorkspace);
 		const login = currentLogin();
 		const token = beginWorkspaceSwitch();
@@ -79,7 +89,7 @@
 			if (!isCurrentScope(scope)) return;
 			// The tab's requests name this workspace from now on
 			setTabWorkspace(
-				typeof switched?.uri === 'string' && switched.uri ? switched.uri : workspace.uri
+				typeof switched?.uri === 'string' && fitsHeader(switched.uri) ? switched.uri : workspace.uri
 			);
 			// Clear the previous workspace's data; each page loads the new workspace's data
 			// when it needs it (FE-04)
@@ -179,7 +189,7 @@
 			session.reset('workspace');
 			const createdName = typeof created?.name === 'string' ? created.name : '';
 			const createdUri = typeof created?.uri === 'string' ? created.uri : '';
-			if (createdName && createdUri) {
+			if (createdName && fitsHeader(createdUri)) {
 				// The backend's answer names the workspace it made active. Said as active, not
 				// created: another tab may have created it since the check (the switch creates
 				// or opens)

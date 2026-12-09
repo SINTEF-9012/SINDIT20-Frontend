@@ -5,9 +5,11 @@
  * workspace (the one `POST /ws/switch` last selected) is what a request without the header
  * uses: a new tab starts there.
  *
- * Kept in the tab's `sessionStorage` (`sindit_tab_workspace`: the workspace URI as the backend
- * gives it), so it survives a reload of the tab; a sign-in and a sign-out forget it. If the
- * storage can't be used, it is kept in memory until the page is reloaded.
+ * The page holds the workspace in memory. Only to survive a reload of the tab is it put in the
+ * tab's `sessionStorage` (`sindit_tab_workspace`, the workspace URI) when the page is left
+ * (`pagehide`), and taken out again when the page loads: a tab the browser opens with a copy of
+ * this tab's session storage while this page is open (a duplicated tab, a window opened by a
+ * script) finds none and starts at the default. A sign-in and a sign-out forget it.
  */
 
 const KEY = 'sindit_tab_workspace';
@@ -15,8 +17,13 @@ const KEY = 'sindit_tab_workspace';
 /** The request header that names the request's workspace (backend B5.5). */
 export const WORKSPACE_HEADER = 'X-Workspace';
 
-// Used only when `sessionStorage` can't be read or written
-let inMemory: string | null = null;
+/** The longest `X-Workspace` value the proxy forwards. */
+export const WORKSPACE_HEADER_MAX = 2048;
+
+let current: string | null = null;
+let loaded = false;
+
+const inBrowser = () => typeof window !== 'undefined';
 
 function storage(): Storage | null {
 	try {
@@ -26,39 +33,69 @@ function storage(): Storage | null {
 	}
 }
 
-/** The URI of this tab's workspace; null until the tab has one (it uses the default). */
-export function tabWorkspaceUri(): string | null {
-	const store = storage();
-	if (!store) return inMemory;
+// Puts the workspace where the reloaded page finds it
+function save() {
 	try {
-		return store.getItem(KEY) || null;
+		if (current) storage()?.setItem(KEY, current);
+		else storage()?.removeItem(KEY);
 	} catch {
-		return inMemory;
+		// Full or disabled: the reloaded tab starts at the default
 	}
 }
 
-/** Makes `uri` this tab's workspace (an empty one forgets it). */
-export function setTabWorkspace(uri: string): void {
-	if (!uri) {
-		clearTabWorkspace();
-		return;
-	}
-	inMemory = uri;
-	try {
-		storage()?.setItem(KEY, uri);
-	} catch {
-		// Full or disabled: kept in memory
-	}
-}
-
-/** Forgets this tab's workspace: its requests use the default again. */
-export function clearTabWorkspace(): void {
-	inMemory = null;
+// Takes the workspace out of the storage, so a copy of it made while the page is open has none
+function takeStored() {
 	try {
 		storage()?.removeItem(KEY);
 	} catch {
 		// Disabled: nothing stored
 	}
+}
+
+// Back from the browser's page cache: the page goes on with what it holds in memory
+function onPageShow(event: Event) {
+	if ((event as PageTransitionEvent).persisted) takeStored();
+}
+
+// On first use in the page: the workspace the tab had before a reload
+function load() {
+	if (loaded || !inBrowser()) return;
+	loaded = true;
+	try {
+		current = storage()?.getItem(KEY) || null;
+	} catch {
+		current = null;
+	}
+	takeStored();
+	window.addEventListener('pagehide', save);
+	window.addEventListener('pageshow', onPageShow);
+}
+
+/** The URI of this tab's workspace; null until the tab has one (it uses the default). */
+export function tabWorkspaceUri(): string | null {
+	load();
+	return current;
+}
+
+/**
+ * Makes `uri` this tab's workspace. False, and the tab keeps none (it uses the default), for a
+ * URI that is empty or too long to send in the header.
+ */
+export function setTabWorkspace(uri: string): boolean {
+	load();
+	if (!inBrowser()) return false;
+	if (!fitsHeader(uri)) {
+		current = null;
+		return false;
+	}
+	current = uri;
+	return true;
+}
+
+/** Forgets this tab's workspace: its requests use the default again. */
+export function clearTabWorkspace(): void {
+	load();
+	current = null;
 }
 
 /**
@@ -68,4 +105,20 @@ export function clearTabWorkspace(): void {
  */
 export function workspaceHeaderValue(uri: string): string {
 	return /^[\x20-\x7e]*$/.test(uri) ? uri : encodeURIComponent(uri);
+}
+
+/** Whether a workspace URI can be sent in the header (not empty, not too long). */
+export function fitsHeader(uri: string): boolean {
+	const value = workspaceHeaderValue(uri).trim();
+	return value.length > 0 && value.length <= WORKSPACE_HEADER_MAX;
+}
+
+/** For tests: forgets what the page holds, as a newly loaded page. */
+export function resetTabWorkspaceForTests(): void {
+	if (loaded && inBrowser()) {
+		window.removeEventListener('pagehide', save);
+		window.removeEventListener('pageshow', onPageShow);
+	}
+	loaded = false;
+	current = null;
 }

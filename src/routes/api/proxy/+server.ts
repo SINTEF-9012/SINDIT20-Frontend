@@ -7,6 +7,7 @@
 import { json, type Cookies } from '@sveltejs/kit';
 import { env as envPublic } from '$env/dynamic/public';
 import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint';
+import { WORKSPACE_HEADER_MAX } from '$lib/tab-workspace';
 import { afterSwitch, runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
 import { endSignIn, hasEnded, requestStarted } from '$lib/server/proxy-sessions';
 import {
@@ -50,7 +51,6 @@ const SIGN_IN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 // The workspace a request names (X-06): the page's `X-Workspace` header, the one request header
 // the proxy forwards. A workspace URI or name, percent-encoded where it is not printable ASCII
 // ($lib/tab-workspace); anything else is refused (400) rather than forwarded.
-const WORKSPACE_HEADER_MAX = 2048;
 function workspaceOf(request: Request): { value?: string } | { invalid: true } {
 	const value = request.headers.get('x-workspace');
 	if (value === null) return {};
@@ -390,9 +390,20 @@ async function proxyToBackend({
 	return fetchUpstream(url, options, timeoutMs, (status) => withSession && status === 401);
 }
 
+// The backend's answer to an `X-Workspace` header that names none of the caller's workspaces
+// (backend B5.5, `UNKNOWN_WORKSPACE`): one status and text whether unknown or another account's.
+const UNKNOWN_WORKSPACE = "X-Workspace does not name one of this account's workspaces";
+
 // Passes the backend's JSON answer (or an empty 204/205/304) to the page with its status;
-// anything else is not something the pages can read, so it becomes a 502 (FE-09).
-function toPageResponse(res: { status: number; text: string }, method: string, path: string) {
+// anything else is not something the pages can read, so it becomes a 502 (FE-09). The
+// backend's refusal of the workspace a request named is marked, so the page falls back to the
+// default workspace (X-06); other 403s pass unmarked.
+function toPageResponse(
+	res: { status: number; text: string },
+	method: string,
+	path: string,
+	namedWorkspace = false
+) {
 	if (res.status === 204 || res.status === 205 || res.status === 304) {
 		return new Response(null, { status: res.status });
 	}
@@ -402,7 +413,14 @@ function toPageResponse(res: { status: number; text: string }, method: string, p
 	} catch {
 		return failureResponse('invalid', method, path);
 	}
-	return json(data, { status: res.status });
+	const refused =
+		namedWorkspace &&
+		res.status === 403 &&
+		(data as { detail?: unknown } | null)?.detail === UNKNOWN_WORKSPACE;
+	return json(data, {
+		status: res.status,
+		headers: refused ? { [WORKSPACE_REFUSED_HEADER]: 'true' } : undefined
+	});
 }
 
 async function handleProxy({
@@ -489,21 +507,7 @@ async function handleProxy({
 			if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
 				body = await readBody(request);
 			}
-			const res = await forwardWithRefresh(
-				target,
-				method,
-				body,
-				workspace,
-				session,
-				tokens,
-				cookies
-			);
-			// The backend refused the workspace the request named (deleted, or not this
-			// account's): the page falls back to the default workspace
-			if (res.status === 403 && workspace !== undefined) {
-				res.headers.set(WORKSPACE_REFUSED_HEADER, 'true');
-			}
-			return res;
+			return forwardWithRefresh(target, method, body, workspace, session, tokens, cookies);
 		};
 		// The user's requests that use the default workspace are ordered around a switch of
 		// it (FE-05, see $lib/server/proxy-writes): a switch waits for those writes, those
@@ -615,7 +619,7 @@ async function forwardWithRefresh(
 		// Sent with the newer pair of a sign-in that ended meanwhile: its answer does not reach
 		// a page either, as after a refresh (FE-11)
 		if (store && hasEnded(session)) return signInEndedResponse();
-		return toPageResponse(backendRes, method, target.path);
+		return toPageResponse(backendRes, method, target.path, workspace !== undefined);
 	}
 	if (fresh) {
 		// The token service has just issued this token, so a 401 to its first use means the
@@ -665,7 +669,7 @@ async function forwardWithRefresh(
 	// check tokens right now, not that the session ended: no retry, and the page keeps its
 	// session.
 	if (backendRes.status === 401) return failureResponse('error', method, target.path);
-	return toPageResponse(backendRes, method, target.path);
+	return toPageResponse(backendRes, method, target.path, workspace !== undefined);
 }
 
 const SIGN_IN_FAILED = 'The sign-in service is not available. Please try again later.';

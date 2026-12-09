@@ -26,6 +26,8 @@
 		setWorkspaceUnconfirmed
 	} from '$lib/session-state';
 	import { clearTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
+	import { reloadPage } from '$lib/reload-page';
+	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { get } from 'svelte/store';
 	import {
 		BriefcaseIcon,
@@ -141,6 +143,15 @@
 		const uri = (event as CustomEvent<{ uri?: string }>).detail?.uri;
 		// Only once per workspace: other requests refused with it come here too
 		if (!uri || tabWorkspaceUri() !== uri) return;
+		// The browser's sign-in is no longer the one this tab started with (another tab signed
+		// in or out): what the tab shows, also on its own pages, belongs to that earlier sign-in,
+		// so it is loaded again for the current one, starting at its default workspace
+		if (authState.pinsSignIn !== storedPinsSignIn()) {
+			clearTabWorkspace();
+			session.reset('workspace');
+			reloadPage();
+			return;
+		}
 		const name = get(selectedWorkspace);
 		clearTabWorkspace();
 		session.reset('workspace');

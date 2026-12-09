@@ -16,8 +16,9 @@ import { getWorkspaceNameFromUri } from '$lib/utils/uri';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
 import { currentScope, isCurrentScope, setWorkspaceUnconfirmed } from '$lib/session-state';
-import { setTabWorkspace } from '$lib/tab-workspace';
-import { writable, type Readable } from 'svelte/store';
+import { fitsHeader, setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
+import { isStaleResponse } from '$lib/errors';
+import { get, writable, type Readable } from 'svelte/store';
 
 // Re-export URI utilities for backward compatibility
 export {
@@ -159,39 +160,39 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 		// A later lookup speaks for the stores (it never rejects)
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
 
-		// Check if response is already a Workspace object with name/uri
-		if (response && typeof response === 'object' && 'name' in response && 'uri' in response) {
-			const workspace = response as Workspace;
-			// The tab's workspace from now on (the one it named, or the default for a tab
-			// without one)
-			if (workspace.uri) setTabWorkspace(workspace.uri);
-			selectedWorkspace.set(workspace.name);
-			isWorkspaceSelected.set(true);
-			// The active workspace is known again (after a switch whose outcome was unknown)
-			if (workspace.name) setWorkspaceUnconfirmed(false);
-			logger.info('Current workspace loaded', { workspaceName: workspace.name });
-			return workspace;
-		}
-
-		// Otherwise handle legacy format with workspace_uri
-		if (!response.workspace_uri) {
+		// A workspace object with name and uri, or the legacy format with workspace_uri
+		const named =
+			response && typeof response === 'object' && 'name' in response && 'uri' in response
+				? (response as Workspace)
+				: response?.workspace_uri
+					? getWorkspaceDictFromUri(response.workspace_uri)
+					: null;
+		const name = typeof named?.name === 'string' ? named.name : '';
+		const uri = typeof named?.uri === 'string' ? named.uri : '';
+		// The tab's workspace from now on (the one it named, or the default for a tab without
+		// one); only with a name and a URI the tab can send (X-06)
+		if (!name || !fitsHeader(uri)) {
 			// No workspace confirmed: a refusal of writes after an unconfirmed switch stays
 			selectedWorkspace.set('');
 			isWorkspaceSelected.set(false);
 			logger.warn('No workspace selected');
 			return { name: '', uri: '' };
 		}
-
-		const workspaceDict = getWorkspaceDictFromUri(response.workspace_uri);
-		setTabWorkspace(response.workspace_uri);
-		selectedWorkspace.set(workspaceDict.name);
+		setTabWorkspace(uri);
+		selectedWorkspace.set(name);
 		isWorkspaceSelected.set(true);
-		if (workspaceDict.name) setWorkspaceUnconfirmed(false);
-		logger.info('Current workspace loaded from URI', { workspaceName: workspaceDict.name });
-		return workspaceDict;
+		// The active workspace is known again (after a switch whose outcome was unknown)
+		setWorkspaceUnconfirmed(false);
+		logger.info('Current workspace loaded', { workspaceName: name });
+		return { ...named, name, uri } as Workspace;
 	} catch (error) {
 		if (!isCurrentScope(scope)) return { name: '', uri: '' };
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
+		// Sent before the tab had its workspace, which an earlier lookup has set meanwhile: the
+		// stores already show it
+		if (isStaleResponse(error)) {
+			return { name: get(selectedWorkspace), uri: tabWorkspaceUri() ?? '' };
+		}
 		logger.error('Failed to get current workspace', error);
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);

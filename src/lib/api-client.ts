@@ -54,7 +54,8 @@ function withWorkspace(options: RequestInit | undefined, uri: string): RequestIn
  * @throws {SessionRenewedError} When the proxy did not send the request but only renewed
  *   the sign-in's tokens: the request failed and is not sent again; the user retries it
  * @throws {StaleResponseError} When the answer arrives after the session scope it was
- *   requested in ended (sign-out, workspace switch): the caller must not use it (FE-05)
+ *   requested in ended (sign-out, workspace switch), or the tab got its workspace after the
+ *   request was sent without one: the caller must not use it (FE-05, X-06)
  * @throws {WorkspaceSwitchRunningError} For a write (not GET or HEAD) while a workspace
  *   switch runs, or after one whose outcome is unknown until the active workspace is known
  *   again: the backend may already be in another workspace (FE-05)
@@ -114,20 +115,27 @@ export async function authenticatedFetch(
 
 		// The backend refused the tab's workspace: the tab falls back to the default workspace,
 		// which starts a new scope (the layout handles the event at once), so the answer is
-		// dropped like any other of the earlier workspace
+		// dropped like any other of the earlier workspace. Not for an answer that arrives after
+		// the tab left that scope or workspace (e.g. while a switch waits for the writes sent
+		// before it): it says nothing about the workspace the tab has now
 		if (
 			response.status === 403 &&
 			workspace &&
 			response.headers.get(WORKSPACE_REFUSED_HEADER) === 'true' &&
-			browser
+			browser &&
+			isCurrentScope(scope) &&
+			isCurrentLogin(login) &&
+			tabWorkspaceUri() === workspace
 		) {
 			window.dispatchEvent(
 				new CustomEvent('sindit:workspace-refused', { detail: { uri: workspace } })
 			);
 		}
 
-		// Signed out or switched workspace meanwhile: the answer belongs to the earlier one
-		if (!isCurrentScope(scope)) {
+		// Signed out or switched workspace meanwhile: the answer belongs to the earlier one. So
+		// does the answer to a request sent before the tab had its workspace (it went to the
+		// default, which another tab may have changed) once the tab has one
+		if (!isCurrentScope(scope) || (!duringSwitch && tabWorkspaceUri() !== workspace)) {
 			throw new StaleResponseError(url);
 		}
 		// The proxy only renewed the sign-in's tokens (it could not tell whose request this is,
