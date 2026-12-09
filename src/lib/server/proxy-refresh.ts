@@ -164,13 +164,16 @@ export function issuedUnsent(id: string, pair: TokenPair): void {
 
 /**
  * Whether `access` is the access token of sign-in `id`'s newest pair, issued without sending
- * its request, and no request with it has been answered yet: the token service has just
- * issued it, so a 401 to it means the backend cannot check tokens right now, not that it
- * expired (as for the retry after an ordinary refresh).
+ * its request, within its known lifetime, and no request with it has been answered yet: the
+ * token service has just issued it, so a 401 to it means the backend cannot check tokens
+ * right now, not that it expired (as for the retry after an ordinary refresh).
  */
 export function isUnanswered(id: string, access: string): boolean {
 	const latest = stateOf(id)?.latest;
-	return !!latest?.unanswered && latest.pair.access === access;
+	if (!latest?.unanswered || latest.pair.access !== access) return false;
+	// Past its known lifetime a 401 just means the token expired: refresh as usual
+	const { accessLifetime, receivedAt } = latest.pair;
+	return accessLifetime === undefined || receivedAt + accessLifetime * 1000 > Date.now();
 }
 
 /** The backend has answered a request of sign-in `id` sent with `access`. */

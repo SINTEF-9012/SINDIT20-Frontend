@@ -875,6 +875,19 @@ describe('review round 5 of !38 (X-03, decision 24)', () => {
 		expect(b.refresh()).toBe('alice-refresh-2');
 	});
 
+	it('refreshes as usual when the just renewed access token is past its lifetime (round 6 follow-up)', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const b = browser();
+		await b.signIn('alice');
+		restartWithoutAccess(b);
+		expect((await b.send('POST', 'kg/node', {})).status).toBe(503);
+		vi.setSystemTime(Date.now() + 1_801_000);
+		expired.add(alice(2));
+
+		expect(await (await b.send('POST', 'kg/node', {})).json()).toEqual({ token: alice(3) });
+		expect(refreshesSent).toEqual(['alice-refresh-1', 'alice-refresh-2']);
+	});
+
 	it('ends the recorded successor at sign-out when the browser missed the renewal after a restart (finding 15)', async () => {
 		const b = browser();
 		await b.signIn('alice');
