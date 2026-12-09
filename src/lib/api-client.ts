@@ -4,8 +4,10 @@ import { get } from 'svelte/store';
 import {
 	AuthError,
 	NetworkError,
+	SessionRenewedError,
 	SIGN_IN_ENDED_HEADER,
 	StaleResponseError,
+	TOKENS_RENEWED_HEADER,
 	WorkspaceSwitchRunningError
 } from '$lib/errors';
 import {
@@ -28,6 +30,8 @@ import {
  * @returns Response object
  * @throws {AuthError} When authentication fails (401)
  * @throws {NetworkError} When network request fails
+ * @throws {SessionRenewedError} When the proxy did not send the request but only renewed
+ *   the sign-in's tokens: the request failed and is not sent again; the user retries it
  * @throws {StaleResponseError} When the answer arrives after the session scope it was
  *   requested in ended (sign-out, workspace switch): the caller must not use it (FE-05)
  * @throws {WorkspaceSwitchRunningError} For a write (not GET or HEAD) while a workspace
@@ -90,11 +94,21 @@ export async function authenticatedFetch(
 		if (!isCurrentScope(scope)) {
 			throw new StaleResponseError(url);
 		}
+		// The proxy only renewed the sign-in's tokens (it could not tell whose request this is,
+		// e.g. after it restarted): the request was not sent and is not sent again, as the
+		// workspace or account may have changed meanwhile (decision 24)
+		if (response.headers.get(TOKENS_RENEWED_HEADER) === 'true') {
+			throw new SessionRenewedError(url);
+		}
 
 		return response;
 	} catch (error) {
-		// Re-throw AuthError and StaleResponseError as-is
-		if (error instanceof AuthError || error instanceof StaleResponseError) {
+		// Re-throw AuthError, StaleResponseError and SessionRenewedError as-is
+		if (
+			error instanceof AuthError ||
+			error instanceof StaleResponseError ||
+			error instanceof SessionRenewedError
+		) {
 			throw error;
 		}
 		if (!isCurrentScope(scope)) {

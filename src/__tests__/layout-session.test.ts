@@ -226,6 +226,50 @@ describe('sign-in dialog (F6.2)', () => {
 	});
 });
 
+describe('sign-in failures (X-03)', () => {
+	const publicEnv = env as Record<string, string | undefined>;
+	afterEach(() => {
+		delete publicEnv.PUBLIC_USE_KEYCLOAK;
+	});
+
+	async function signInAnswered(status: number, error: string) {
+		fetchMock.mockImplementation(async (url: string | URL) =>
+			String(url).includes('endpoint=login') ? jsonResponse({ error }, status) : proxy(String(url))
+		);
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		await fireEvent.click(button('Sign in')!);
+		const doc = container.ownerDocument;
+		const user = doc.querySelector<HTMLInputElement>('#sign-in-username')!;
+		await fireEvent.input(user, { target: { value: 'user-a' } });
+		await fireEvent.input(doc.querySelector<HTMLInputElement>('#sign-in-password')!, {
+			target: { value: 'not-a-real-password' }
+		});
+		await fireEvent.submit(user.form!);
+	}
+	const shown = () => container.ownerDocument.body.textContent ?? '';
+
+	for (const keycloak of [false, true]) {
+		const mode = keycloak ? 'with Keycloak' : 'without Keycloak';
+		it(`shows that the sign-in service is unavailable for a 503 ${mode}`, async () => {
+			if (keycloak) publicEnv.PUBLIC_USE_KEYCLOAK = 'true';
+			await signInAnswered(503, 'The sign-in service is not available. Please try again later.');
+			await waitFor(() => expect(shown()).toContain('The sign-in service is not available'));
+			expect(shown()).not.toMatch(/Invalid username or password/);
+		});
+	}
+
+	it('still shows the Keycloak hint for a refused password', async () => {
+		publicEnv.PUBLIC_USE_KEYCLOAK = 'true';
+		await signInAnswered(401, 'Invalid username or password');
+		await waitFor(() =>
+			expect(shown()).toContain('If you forgot your password, use the "Manage account" link below.')
+		);
+	});
+});
+
 describe('forced sign-out (FE-04)', () => {
 	it('clears everything of the session when an API call gets a 401', async () => {
 		await openSignedIn();

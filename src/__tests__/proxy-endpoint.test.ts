@@ -6,6 +6,7 @@ import * as dataspace from '$apis/sindit-backend/dataspace';
 import * as metamodel from '$apis/sindit-backend/metamodel';
 import * as vault from '$apis/sindit-backend/vault';
 import * as workspace from '$apis/sindit-backend/workspace';
+import { signInCookies } from './harness/sign-in-cookies';
 
 // FE-08: the proxy forwards only known backend paths and methods, after normalising the
 // path; the public health exception is exactly health/live and health/ready.
@@ -46,16 +47,16 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 function signedInCookies() {
-	const values: Record<string, string> = {
-		session_username: 'alice',
-		session_password: 'pw',
-		api_token: 'test-token'
+	const values = signInCookies('alice', { access: 'test-token' });
+	return {
+		get: (name: string) => values[name],
+		getAll: () => Object.entries(values).map(([name, value]) => ({ name, value })),
+		set: vi.fn()
 	};
-	return { get: (name: string) => values[name], set: vi.fn() };
 }
 
 function signedOutCookies() {
-	return { get: () => undefined, set: vi.fn() };
+	return { get: () => undefined, getAll: () => [], set: vi.fn() };
 }
 
 // Sends a page request (a URL relative to the frontend) through the proxy handler and

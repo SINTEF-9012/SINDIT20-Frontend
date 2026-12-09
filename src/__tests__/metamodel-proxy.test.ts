@@ -2,6 +2,7 @@ import { describe, it, vi, expect, afterEach } from 'vitest';
 import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 import { GET } from '../routes/api/proxy/+server';
 import { AuthError } from '$lib/errors';
+import { signInCookies } from './harness/sign-in-cookies';
 
 // FE-13: the metamodel client goes through the server-side proxy like the other
 // clients (the backend URL may only be reachable from the frontend server, and the
@@ -26,12 +27,12 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 function signedInCookies() {
-	const values: Record<string, string> = {
-		session_username: 'alice',
-		session_password: 'pw',
-		api_token: 'test-token'
+	const values = signInCookies('alice', { access: 'test-token' });
+	return {
+		get: (name: string) => values[name],
+		getAll: () => Object.entries(values).map(([name, value]) => ({ name, value })),
+		set: vi.fn()
 	};
-	return { get: (name: string) => values[name], set: vi.fn() };
 }
 
 // The URL the page asked for, resolved against the frontend's origin.
