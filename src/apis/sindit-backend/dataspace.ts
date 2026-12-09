@@ -49,7 +49,10 @@ export async function createDataspaceManagement(
 	if (!response.ok) {
 		throw (
 			(await nodeExistsError(response, url)) ??
-			new Error(`Error performing POST request ${url}: ${response.statusText}`)
+			// The status too: a proxied answer may have no reason phrase
+			new Error(
+				`Error performing POST request ${url}: ${`${response.status} ${response.statusText}`.trim()}`
+			)
 		);
 	}
 	return response.json();
