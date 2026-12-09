@@ -1,0 +1,140 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { fetchAllPages, PaginationController } from '$lib/pagination';
+import {
+	getRefreshStatus,
+	refreshConnectionByUri,
+	refreshConnections,
+	waitForRefresh
+} from '$apis/sindit-backend/connection';
+import { ApiError, RefreshRunningError } from '$lib/errors';
+
+// X-04: the backend pages stored URIs and may return a short page while more follow, so paging
+// stops only on an empty page and moves on by the page size. X-05: a refresh runs in the
+// backend's background; the frontend reads GET /connections/refresh/status until it is idle
+// instead of waiting a fixed time, and a 409 means a refresh is already running.
+// The backend is mocked.
+
+/** Pages of `sizes` items (numbered across pages), then empty ones. */
+function pagedBackend(sizes: number[]) {
+	let next = 0;
+	const pages = sizes.map((n) => Array.from({ length: n }, () => next++));
+	return vi.fn(async (_depth: number, skip: number, limit: number) => {
+		return pages[skip / limit] ?? [];
+	});
+}
+
+describe('fetchAllPages (X-04)', () => {
+	it('does not stop at a short page that is not the last', async () => {
+		const fetchFn = pagedBackend([98, 100, 5]);
+		const items = await fetchAllPages(fetchFn, 1, 100);
+		expect(items).toHaveLength(203);
+		expect(fetchFn.mock.calls.map(([, skip]) => skip)).toEqual([0, 100, 200, 300]);
+	});
+
+	it('moves on by the page size, not by the items received', async () => {
+		const fetchFn = pagedBackend([7, 10]);
+		await fetchAllPages(fetchFn, 2, 10);
+		expect(fetchFn.mock.calls).toEqual([
+			[2, 0, 10],
+			[2, 10, 10],
+			[2, 20, 10]
+		]);
+	});
+
+	it('stops at the first empty page', async () => {
+		const fetchFn = pagedBackend([]);
+		expect(await fetchAllPages(fetchFn, 1, 100)).toEqual([]);
+		expect(fetchFn).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('PaginationController (X-04)', () => {
+	it('loads past a short page that is not the last', async () => {
+		const controller = new PaginationController(pagedBackend([18, 20, 3]), { pageSize: 20 });
+		expect(await controller.loadAll()).toHaveLength(41);
+		expect(controller.getState().hasMore).toBe(false);
+	});
+});
+
+function jsonResponse(body: unknown, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { 'Content-Type': 'application/json' }
+	});
+}
+
+describe('refresh status (X-05)', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	const statusFetch = (...running: boolean[]) => {
+		const fetchMock = vi.fn();
+		for (const r of running) {
+			fetchMock.mockResolvedValueOnce(jsonResponse({ status: r ? 'running' : 'idle', running: r }));
+		}
+		vi.stubGlobal('fetch', fetchMock);
+		return fetchMock;
+	};
+
+	it('reads GET connections/refresh/status through the proxy', async () => {
+		const fetchMock = statusFetch(true);
+		expect(await getRefreshStatus()).toBe(true);
+		expect(fetchMock.mock.calls[0][0]).toBe('/api/proxy?endpoint=connections/refresh/status');
+		expect((fetchMock.mock.calls[0][1] as RequestInit | undefined)?.method ?? 'GET').toBe('GET');
+	});
+
+	it('waits until the status says idle', async () => {
+		const fetchMock = statusFetch(true, true, false);
+		expect(await waitForRefresh({ intervalMs: 0 })).toBe('done');
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it('gives up after the time limit while it still runs', async () => {
+		const fetchMock = vi.fn(async () => jsonResponse({ status: 'running', running: true }));
+		vi.stubGlobal('fetch', fetchMock);
+		expect(await waitForRefresh({ intervalMs: 5, limitMs: 12 })).toBe('still-running');
+		expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+		expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(4);
+	});
+
+	it('says the outcome is unknown when the status cannot be read', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ detail: 'x' }, 502)));
+		expect(await waitForRefresh({ intervalMs: 0 })).toBe('unknown');
+	});
+
+	it('stops when told to (the session or workspace ended)', async () => {
+		let stopped = false;
+		const fetchMock = vi.fn(async () => {
+			stopped = true;
+			return jsonResponse({ status: 'running', running: true });
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		expect(await waitForRefresh({ intervalMs: 0, stop: () => stopped })).toBe('cancelled');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('a 409 to a refresh is a RefreshRunningError, not a generic failure', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => jsonResponse({ detail: 'Refresh is already running' }, 409))
+		);
+		await expect(refreshConnections()).rejects.toBeInstanceOf(RefreshRunningError);
+		await expect(refreshConnectionByUri('http://sindit#ws/broker')).rejects.toBeInstanceOf(
+			RefreshRunningError
+		);
+	});
+
+	it('a 404 to a connection refresh names the missing connection', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => jsonResponse({ detail: 'Connection not found' }, 404))
+		);
+		const err = await refreshConnectionByUri('http://sindit#ws/gone').catch((e) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect((err as ApiError).statusCode).toBe(404);
+		expect((err as Error).message).toContain('not found');
+	});
+});

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isStaleResponse } from '$lib/errors';
+	import { RefreshRunningError, isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
@@ -9,7 +9,7 @@
 	import type { ConnectionType } from '$lib/types';
 	import { getApiBaseUri } from '$lib/utils/uri';
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
-	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
+	import { refreshConnectionByUri, waitForRefresh } from '$apis/sindit-backend/connection';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 
 	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
@@ -183,12 +183,21 @@
 			// Trigger backend refresh for this specific connection so isConnected is populated
 			try {
 				await refreshConnectionByUri(created.id);
-				await new Promise((resolve) => setTimeout(resolve, 1500));
+				// It runs in the backend's background: wait until its status says it ended (X-05)
+				const outcome = await waitForRefresh({ stop: () => !isCurrentScope(scope) });
 				// Not for a session or workspace that ended meanwhile
-				if (!isCurrentScope(scope)) return;
+				if (outcome === 'cancelled' || !isCurrentScope(scope)) return;
 				await connectionsState.updateConnectionsFromBackend();
-			} catch (_) {
-				/* non-critical */
+			} catch (err) {
+				// Another refresh is running: say so, the connection is tested on the next one
+				if (err instanceof RefreshRunningError && isCurrentScope(scope)) {
+					toastState.add(
+						'Refresh Already Running',
+						'Another refresh of your connections is running in this workspace: test the connection on the Connections page when it has finished.',
+						'info'
+					);
+				}
+				/* otherwise non-critical */
 			}
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)

@@ -9,12 +9,14 @@ import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 const api = vi.hoisted(() => ({
 	createConnectionNode: vi.fn(),
 	refreshConnectionByUri: vi.fn(),
+	waitForRefresh: vi.fn(),
 	listSecretPaths: vi.fn(),
 	getWorkspace: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/kg', () => ({ createConnectionNode: api.createConnectionNode }));
 vi.mock('$apis/sindit-backend/connection', () => ({
-	refreshConnectionByUri: api.refreshConnectionByUri
+	refreshConnectionByUri: api.refreshConnectionByUri,
+	waitForRefresh: api.waitForRefresh
 }));
 vi.mock('$apis/sindit-backend/vault', () => ({ listSecretPaths: api.listSecretPaths }));
 vi.mock('$apis/sindit-backend/workspace', () => ({ getWorkspace: api.getWorkspace }));
@@ -23,6 +25,7 @@ import { get } from 'svelte/store';
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import { NodeExistsError } from '$apis/sindit-backend/create-only';
+import { RefreshRunningError } from '$lib/errors';
 import CreateConnectionHarness from './harness/CreateConnectionHarness.svelte';
 
 let container: HTMLElement;
@@ -58,6 +61,7 @@ async function create() {
 beforeEach(() => {
 	api.createConnectionNode.mockReset().mockResolvedValue({ result: true });
 	api.refreshConnectionByUri.mockReset().mockResolvedValue(true);
+	api.waitForRefresh.mockReset().mockResolvedValue('cancelled');
 	api.listSecretPaths.mockReset().mockResolvedValue({ secret_paths: [] });
 	api.getWorkspace.mockReset().mockResolvedValue({ uri: 'http://ws#' });
 });
@@ -144,5 +148,40 @@ describe('create-connection modal, URI that exists (X-01)', () => {
 		expect(get(states.modalStore)).toHaveLength(1);
 		expect(field('conn-label')!.value).toBe('Plant');
 		expect(api.refreshConnectionByUri).not.toHaveBeenCalled();
+	});
+});
+
+describe('create-connection modal, refresh after create (X-05)', () => {
+	async function createMqtt() {
+		let states!: { toastState: ToastState; modalStore: ModalStore };
+		({ container } = render(CreateConnectionHarness, {
+			props: { onStates: (s: typeof states) => (states = s) }
+		}));
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalled());
+		await set('conn-label', 'Plant');
+		await set('conn-host', 'plant.local');
+		await set('conn-port', '1883');
+		await set('conn-type', 'MQTT');
+		await fireEvent.click(createButton());
+		await waitFor(() => expect(api.refreshConnectionByUri).toHaveBeenCalledTimes(1));
+		return states;
+	}
+
+	it('waits for the refresh status instead of a fixed delay', async () => {
+		await createMqtt();
+		await waitFor(() => expect(api.waitForRefresh).toHaveBeenCalledTimes(1));
+		const [{ stop }] = api.waitForRefresh.mock.calls[0];
+		expect(stop()).toBe(false);
+	});
+
+	it('says so when another refresh is running (409)', async () => {
+		api.refreshConnectionByUri.mockRejectedValue(new RefreshRunningError('/api/proxy'));
+		const states = await createMqtt();
+		await waitFor(() =>
+			expect(get(states.toastState.toasts)).toContainEqual(
+				expect.objectContaining({ title: 'Refresh Already Running', logLevel: 'info' })
+			)
+		);
+		expect(api.waitForRefresh).not.toHaveBeenCalled();
 	});
 });

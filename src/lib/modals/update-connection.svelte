@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isStaleResponse } from '$lib/errors';
+	import { RefreshRunningError, isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
 	import type { Connection, ConnectionType } from '$lib/types';
 	import { updateNode } from '$apis/sindit-backend/kg';
-	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
+	import { refreshConnectionByUri, waitForRefresh } from '$apis/sindit-backend/connection';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 	import { putIfChanged } from '$lib/utils/edit-form';
 
@@ -152,12 +152,21 @@
 			// Re-test so isConnected reflects any host/port/credential changes
 			try {
 				await refreshConnectionByUri(connection.id, true);
-				await new Promise((resolve) => setTimeout(resolve, 1500));
+				// It runs in the backend's background: wait until its status says it ended (X-05)
+				const outcome = await waitForRefresh({ stop: () => !isCurrentScope(scope) });
 				// Not for a session or workspace that ended meanwhile
-				if (!isCurrentScope(scope)) return;
+				if (outcome === 'cancelled' || !isCurrentScope(scope)) return;
 				await connectionsState.updateConnectionsFromBackend();
-			} catch (_) {
-				/* non-critical */
+			} catch (err) {
+				// Another refresh is running: say so, the connection is tested on the next one
+				if (err instanceof RefreshRunningError && isCurrentScope(scope)) {
+					toastState.add(
+						'Refresh Already Running',
+						'Another refresh of your connections is running in this workspace: test the connection on the Connections page when it has finished.',
+						'info'
+					);
+				}
+				/* otherwise non-critical */
 			}
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)

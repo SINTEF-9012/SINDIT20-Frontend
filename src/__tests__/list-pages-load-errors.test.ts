@@ -154,7 +154,7 @@ describe('a list page whose load fails (FE-26)', () => {
 		api.getAllNodesByClass.mockRejectedValue(new Error('Bad Gateway'));
 		await fireEvent.click(container.querySelector('button[title="Refresh Connections"]')!);
 
-		// The page reads the list a second after the backend refresh
+		// The page reads the list once the refresh status says the refresh ended
 		await waitFor(() => expect(alertText()).toContain('could not be loaded'), { timeout: 3000 });
 		expect(showsEmptyState()).toBe(false);
 	});

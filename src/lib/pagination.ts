@@ -20,7 +20,13 @@ export interface PaginationState {
 
 /**
  * Fetch all items by repeatedly calling a paginated API endpoint
- * until no more items are returned.
+ * until a page comes back empty.
+ *
+ * The backend pages the stored URIs and may return fewer items than asked for while more
+ * follow (a node it can't load is left out), so a short page is not the end, and the next
+ * page starts a full page size further on, not after the items received (X-04). The list
+ * routes give no total, so the end is an empty page: one request more than the item count
+ * needs when the last page is full.
  *
  * @param fetchFn - Function that fetches a page of items
  * @param depth - Depth parameter for queries
@@ -43,12 +49,7 @@ export async function fetchAllPages<T>(
 			hasMore = false;
 		} else {
 			allItems.push(...items);
-			skip += items.length;
-
-			// If we got fewer items than the page size, we've reached the end
-			if (items.length < pageSize) {
-				hasMore = false;
-			}
+			skip += pageSize;
 		}
 	}
 
@@ -89,7 +90,8 @@ export class PaginationController<T> {
 			const skip = this.currentPage * this.pageSize;
 			const newItems = await this.fetchFn(this.depth, skip, this.pageSize);
 
-			if (newItems.length === 0 || newItems.length < this.pageSize) {
+			// Only an empty page ends the list: a short one may come before more (X-04)
+			if (newItems.length === 0) {
 				this.hasMore = false;
 			}
 
