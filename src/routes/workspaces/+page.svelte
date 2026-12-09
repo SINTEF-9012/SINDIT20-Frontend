@@ -128,7 +128,8 @@
 		// Unknown until a lookup names the active workspace (this one, or a later one)
 		setWorkspaceUnconfirmed(true);
 		const active = await getCurrentWorkspace();
-		if (!isCurrentScope(scope)) return '';
+		// Signed out meanwhile (a lookup that names one only started the tab's first scope)
+		if (!active.name && !isCurrentScope(scope)) return '';
 		if (!active.name || active.name !== previous) session.reset('workspace');
 		return active.name;
 	}
@@ -213,7 +214,9 @@
 			setWorkspaceUnconfirmed(true);
 			scope = currentScope();
 			const activeWorkspace = await getCurrentWorkspace();
-			if (!isCurrentScope(scope)) return true;
+			// Signed out meanwhile (a lookup that names one starts the tab's first scope)
+			if (!activeWorkspace.name && !isCurrentScope(scope)) return true;
+			scope = currentScope();
 			await getWorkspaces();
 			if (!isCurrentScope(scope)) return true;
 			if (!activeWorkspace.name) {

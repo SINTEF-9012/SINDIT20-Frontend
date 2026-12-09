@@ -7,7 +7,12 @@ import { getCurrentWorkspace } from '$lib/utils';
 import { switchWorkspace } from '$apis/sindit-backend/workspace';
 import { reloadPage } from '$lib/reload-page';
 import { resetTabWorkspaceForTests, setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
-import { setWorkspaceUnconfirmed, type SessionStates } from '$lib/session-state';
+import {
+	currentScope,
+	isCurrentScope,
+	setWorkspaceUnconfirmed,
+	type SessionStates
+} from '$lib/session-state';
 import { WORKSPACE_REFUSED_HEADER } from '$lib/errors';
 
 // A workspace per browser tab (X-06, decision 12 as changed 2026-12-08): each tab keeps its
@@ -68,7 +73,12 @@ const refusal = () =>
 
 async function proxy(url: string, init?: RequestInit): Promise<Response> {
 	const endpoint = new URL(url, 'http://frontend.test').searchParams.get('endpoint') ?? '';
-	if (endpoint in held) return held[endpoint];
+	if (endpoint in held) {
+		// Once: a request sent again is answered as usual
+		const answer = held[endpoint];
+		delete held[endpoint];
+		return answer;
+	}
 	const named = headerOf(init);
 	if (named !== null && refused.includes(named)) return refusal();
 	if (endpoint === 'health/live') return new Response(null, { status: 204 });
@@ -155,17 +165,16 @@ describe('the X-Workspace header of a tab (X-06)', () => {
 		expect(headersTo('ws/get')).toEqual([null, uri('ws-b')]);
 	});
 
-	it('drops the answer to a request sent before the tab had its workspace', async () => {
+	it('drops what was read before the tab had its workspace, also once its body is read', async () => {
 		// e.g. a list a page loads on opening, sent to the default, which another tab changes
-		const list = deferred<Response>();
-		held['dataspace/list'] = list.promise;
-		const early = authenticatedFetch('/api/proxy?endpoint=dataspace/list');
+		const scope = currentScope();
+		const early = await authenticatedFetch('/api/proxy?endpoint=dataspace/list');
 		defaultWorkspace = 'ws-b';
 		await getCurrentWorkspace();
+		await early.json();
 
-		list.resolve(jsonResponse([{ id: 'ds-a' }]));
-
-		await expect(early).rejects.toMatchObject({ code: 'STALE_RESPONSE' });
+		// The loaders check the scope after reading the body: this answer is dropped
+		expect(isCurrentScope(scope)).toBe(false);
 		expect(get(selectedWorkspace)).toBe('ws-b');
 	});
 
@@ -201,6 +210,14 @@ describe('a reload and a copy of the tab (X-06)', () => {
 		// A duplicated tab, or a window a script opens, gets a copy of the session storage
 		const copy = sessionStorage.getItem(KEY);
 		expect(copy).toBeNull();
+	});
+
+	it('starts at the default when the stored workspace can not be sent', async () => {
+		sessionStorage.setItem(KEY, `http://sindit#${'x'.repeat(2100)}`);
+
+		expect(tabWorkspaceUri()).toBeNull();
+		expect((await getCurrentWorkspace()).name).toBe('ws-a');
+		expect(headersTo('ws/get')).toEqual([null]);
 	});
 
 	it('uses the workspace chosen even when the session storage refuses writes', async () => {
@@ -266,6 +283,20 @@ describe('switching in one tab (X-06)', () => {
 		expect(tabWorkspaceUri()).toBe(uri('ws-b'));
 		expect(refusedEvents).not.toHaveBeenCalled();
 		window.removeEventListener('sindit:workspace-refused', refusedEvents);
+	});
+
+	it('shows the list in a new tab whose workspace was looked up before the list arrived', async () => {
+		const list = deferred<Response>();
+		held['ws/list'] = list.promise;
+		render(SessionHarness, { props: { page: WorkspacesPage, onStates: () => {} } });
+		await waitFor(() => expect(headersTo('ws/list')).toHaveLength(1));
+		// The layout's lookup answers first
+		await getCurrentWorkspace();
+
+		list.resolve(jsonResponse(workspaces));
+
+		await waitFor(() => expect(button('ws-b')).not.toBeNull());
+		expect(get(selectedWorkspace)).toBe('ws-a');
 	});
 
 	it('does not switch to a workspace whose URI is too long for the header', async () => {

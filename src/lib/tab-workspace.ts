@@ -62,7 +62,9 @@ function load() {
 	if (loaded || !inBrowser()) return;
 	loaded = true;
 	try {
-		current = storage()?.getItem(KEY) || null;
+		const stored = storage()?.getItem(KEY) || null;
+		// A value that can't be sent (e.g. stored by an earlier version): the default instead
+		current = stored && fitsHeader(stored) ? stored : null;
 	} catch {
 		current = null;
 	}

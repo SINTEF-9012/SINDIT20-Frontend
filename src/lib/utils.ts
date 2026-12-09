@@ -15,10 +15,15 @@ import { processNode } from '$lib/utils/node-processor';
 import { getWorkspaceNameFromUri } from '$lib/utils/uri';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
-import { currentScope, isCurrentScope, setWorkspaceUnconfirmed } from '$lib/session-state';
+import {
+	beginTabWorkspaceScope,
+	currentScope,
+	isCurrentOrTabScope,
+	isCurrentScope,
+	setWorkspaceUnconfirmed
+} from '$lib/session-state';
 import { fitsHeader, setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
-import { isStaleResponse } from '$lib/errors';
-import { get, writable, type Readable } from 'svelte/store';
+import { writable, type Readable } from 'svelte/store';
 
 // Re-export URI utilities for backward compatibility
 export {
@@ -153,10 +158,12 @@ export const workspaceLookupRunning: Readable<boolean> = { subscribe: lookupRunn
 
 async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 	const scope = currentScope();
+	// Without a workspace the lookup reads the default, which becomes the tab's
+	const first = tabWorkspaceUri() === null;
 	try {
 		const response = await getWorkspace();
 		// An answer for an earlier session or workspace: the stores belong to the new one
-		if (!isCurrentScope(scope)) return { name: '', uri: '' };
+		if (!isCurrentOrTabScope(scope)) return { name: '', uri: '' };
 		// A later lookup speaks for the stores (it never rejects)
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
 
@@ -178,6 +185,9 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 			logger.warn('No workspace selected');
 			return { name: '', uri: '' };
 		}
+		// The tab's first workspace: answers to what it sent without one are dropped (a new
+		// scope; pages load again). The lookup's own caller gets the workspace
+		if (first && tabWorkspaceUri() === null) beginTabWorkspaceScope();
 		setTabWorkspace(uri);
 		selectedWorkspace.set(name);
 		isWorkspaceSelected.set(true);
@@ -186,13 +196,8 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 		logger.info('Current workspace loaded', { workspaceName: name });
 		return { ...named, name, uri } as Workspace;
 	} catch (error) {
-		if (!isCurrentScope(scope)) return { name: '', uri: '' };
+		if (!isCurrentOrTabScope(scope)) return { name: '', uri: '' };
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
-		// Sent before the tab had its workspace, which an earlier lookup has set meanwhile: the
-		// stores already show it
-		if (isStaleResponse(error)) {
-			return { name: get(selectedWorkspace), uri: tabWorkspaceUri() ?? '' };
-		}
 		logger.error('Failed to get current workspace', error);
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);

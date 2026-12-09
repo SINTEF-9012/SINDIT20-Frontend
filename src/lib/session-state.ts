@@ -51,6 +51,28 @@ export function throwIfStale(noted: number, what: string): void {
 	if (!isCurrentScope(noted)) throw new StaleResponseError(what);
 }
 
+/**
+ * Called when the tab gets its first workspace (a lookup named the default): requests it sent
+ * before went without `X-Workspace`, to the default, which another tab may have changed since,
+ * so their answers are dropped and pages load again (X-06).
+ */
+export function beginTabWorkspaceScope(): void {
+	nextScope();
+	tabScopes.add(scope);
+}
+
+// The scopes begun by `beginTabWorkspaceScope`
+const tabScopes = new Set<number>();
+
+/**
+ * Whether `noted` is the current scope, or only the tab's first workspace began a scope since:
+ * for the workspace lookups, which set that workspace themselves.
+ */
+export function isCurrentOrTabScope(noted: number): boolean {
+	for (let n = noted + 1; n <= scope; n++) if (!tabScopes.has(n)) return false;
+	return noted <= scope;
+}
+
 /** The current scope as a store, for pages that reload when it changes. */
 export const sessionScope: Readable<number> = { subscribe: scopeStore.subscribe };
 

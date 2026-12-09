@@ -123,9 +123,10 @@
 	// Reactive statement: Load workspace info when backend is ready and authenticated
 	$: if ($isBackendRunning && $isAuthenticated && !hasLoadedWorkspace) {
 		const scope = currentScope();
-		getCurrentWorkspace().then(() => {
-			// Not if the session ended meanwhile: the next one loads its own workspace
-			if (isCurrentScope(scope)) hasLoadedWorkspace = true;
+		getCurrentWorkspace().then((workspace) => {
+			// Not if the session ended meanwhile: the next one loads its own workspace (a lookup
+			// that gave the tab its first workspace starts a new scope itself)
+			if (isCurrentScope(scope) || workspace.name) hasLoadedWorkspace = true;
 		});
 	}
 
