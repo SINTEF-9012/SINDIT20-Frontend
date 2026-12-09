@@ -7,11 +7,20 @@
 
 	// What Skeleton's modal passes in (its default Cancel label)
 	const parent = { buttonTextCancel: 'Cancel' };
+	/** Receives the toasts and the modal store, for tests that check messages and the dialog */
+	export let onStates:
+		| ((states: {
+				toastState: ReturnType<typeof setToastState>;
+				modalStore: ReturnType<typeof getModalStore>;
+		  }) => void)
+		| undefined = undefined;
 
 	initializeStores();
-	setToastState();
+	const toastState = setToastState();
 	setConnectionsState();
-	getModalStore().trigger({ type: 'component', component: 'createNewConnection' });
+	const modalStore = getModalStore();
+	modalStore.trigger({ type: 'component', component: 'createNewConnection' });
+	onStates?.({ toastState, modalStore });
 </script>
 
 <CreateNewConnection {parent} />

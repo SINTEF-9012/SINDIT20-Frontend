@@ -7,9 +7,11 @@ import { addNodesToStates } from '$lib/utils';
 import type { Relationship } from '$lib/types';
 import type { setLinksState } from '$lib/components/states/links-state.svelte';
 import type { setToastState } from '$lib/components/states/toast-state.svelte';
+import { NodeExistsError } from '$apis/sindit-backend/create-only';
 
-// Relationship and property writes from the canvas's right panel (FE-17, FE-21, FE-22). The
-// right panel runs with states filled by the real loader; the kg API is mocked.
+// Relationship and property writes from the canvas's right panel (FE-17, FE-21, FE-22), and a
+// create under a URI that exists (X-01). The right panel runs with states filled by the real
+// loader; the kg API is mocked.
 
 const backend = vi.hoisted(() => ({
 	createRelationship: vi.fn(),
@@ -292,6 +294,26 @@ describe('asset creation (FE-21, FE-22)', () => {
 		expect(toasts().find((t) => t.title === 'Node Created')?.message).toContain('"Motor"');
 		// The pump's panel stays open
 		expect(get(rightPanelState)).toBe(editPump);
+	});
+
+	it('a URI that exists is refused: the error names it and the form stays (X-01)', async () => {
+		const exists = `A node with this URI already exists: ${uri('ws/motor')}. Choose another name or URI.`;
+		backend.createAbstractNode.mockRejectedValue(new NodeExistsError(exists));
+		await createAsset({ 'rp-asset-label': 'Motor' }, ['Speed']);
+
+		await waitFor(() => expect(errors()).toHaveLength(1));
+		expect(errors()[0].message).toContain(exists);
+		expect(toasts().some((t) => t.title === 'Node Created')).toBe(false);
+		expect(backend.addPropertyToAssetNode).not.toHaveBeenCalled();
+		expect(
+			states.nodesState
+				.getAllVisualizableNodes()
+				.some((n) => n.nodeType === 'AbstractAsset' && n.nodeName === 'Motor')
+		).toBe(false);
+		// The form stays open with what was entered, to choose another name or URI
+		expect(get(rightPanelState)).toMatchObject({ type: 'node', mode: 'create' });
+		expect(field('rp-asset-label').value).toBe('Motor');
+		expect(button('Create Node').disabled).toBe(false);
 	});
 
 	it('links every chosen property without an error when all succeed', async () => {

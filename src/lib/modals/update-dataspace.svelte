@@ -85,17 +85,21 @@
 		// One save at a time: a second click would save (and restart the connector) again
 		saving = true;
 		try {
-			await dataspaceState.create({
-				uri: dataspace.id,
-				label: form.label.trim(),
-				endpoint: form.endpoint.trim(),
-				dataspaceDescription: form.dataspaceDescription.trim() || undefined,
-				authenticationType: form.authenticationType.trim() || undefined,
-				authenticationKeyPath: form.authenticationKeyPath.trim() || undefined,
-				sinditApiBaseUrl: form.sinditApiBaseUrl.trim() || undefined,
-				sinditWorkspaceUri: form.sinditWorkspaceUri.trim() || undefined,
-				sinditCallbackKeyPath: form.sinditCallbackKeyPath.trim() || undefined
-			});
+			await dataspaceState.create(
+				{
+					uri: dataspace.id,
+					label: form.label.trim(),
+					endpoint: form.endpoint.trim(),
+					dataspaceDescription: form.dataspaceDescription.trim() || undefined,
+					authenticationType: form.authenticationType.trim() || undefined,
+					authenticationKeyPath: form.authenticationKeyPath.trim() || undefined,
+					sinditApiBaseUrl: form.sinditApiBaseUrl.trim() || undefined,
+					sinditWorkspaceUri: form.sinditWorkspaceUri.trim() || undefined,
+					sinditCallbackKeyPath: form.sinditCallbackKeyPath.trim() || undefined
+				},
+				// It saves the stored dataspace, which a create without overwrite refuses (X-01)
+				true
+			);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Updated', `"${form.label}" has been updated.`, 'info');

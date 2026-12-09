@@ -1,0 +1,37 @@
+import { ApiError } from '$lib/errors';
+
+// Create routes only create (X-01, backend B3.6): a request for a URI the workspace already
+// holds is refused with 409 and nothing is saved, unless it sends `overwrite=true`. A new node
+// sends none; a save of an existing node through a create route (the dataspace edit) sends it.
+
+/** The backend's advice in its 409 for API clients; a form's user chooses another URI instead. */
+const OVERWRITE_ADVICE = /\s*Send overwrite=true to replace it\.?\s*$/;
+
+/** A create route's 409: a node is already stored under the URI; nothing was saved. */
+export class NodeExistsError extends ApiError {
+	constructor(message: string, endpoint?: string) {
+		super(message, 409, endpoint);
+	}
+}
+
+/**
+ * The NodeExistsError of a create route's 409 answer (its `detail` names the URIs), or
+ * undefined for any other answer, also for the proxy's own 409s (they carry `error`).
+ */
+export async function nodeExistsError(
+	response: Response,
+	endpoint: string
+): Promise<NodeExistsError | undefined> {
+	if (response.status !== 409) return undefined;
+	let detail: unknown;
+	try {
+		detail = (await response.json())?.detail;
+	} catch {
+		return undefined;
+	}
+	if (typeof detail !== 'string' || !detail.trim()) return undefined;
+	const message = OVERWRITE_ADVICE.test(detail)
+		? `${detail.replace(OVERWRITE_ADVICE, '')} Choose another name or URI.`
+		: detail;
+	return new NodeExistsError(message, endpoint);
+}

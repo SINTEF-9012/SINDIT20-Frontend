@@ -156,13 +156,15 @@ export class DataspacesState {
 	 * says only whether the node was saved (FE-52): `result` not true is a failure. The list
 	 * is then read again, so it shows the node as stored, with the values the server set
 	 * (`isActive`); if that read fails, the fields sent are shown (over the entry already
-	 * listed, whose server-kept fields stay). Returns the node shown.
+	 * listed, whose server-kept fields stay). Returns the node shown. Only an edit passes
+	 * `overwrite`: a new dataspace under a URI the workspace holds is refused (NodeExistsError).
 	 */
 	async create(
-		node: Partial<DataspaceManagement> & { uri?: string }
+		node: Partial<DataspaceManagement> & { uri?: string },
+		overwrite: boolean = false
 	): Promise<DataspaceManagement | undefined> {
 		const scope = currentScope();
-		const answer = await createDataspaceManagementQuery(node);
+		const answer = await createDataspaceManagementQuery(node, overwrite);
 		throwIfStale(scope, 'dataspace create');
 		if (answer?.result !== true) throw new Error('The backend did not save the dataspace.');
 		let reloaded = true;

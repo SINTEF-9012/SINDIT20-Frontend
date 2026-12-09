@@ -1,6 +1,7 @@
 import type { DataspaceManagement } from '$lib/types';
 import { authenticatedFetch } from '$lib/api-client';
 import { fetchAllPages } from '$lib/pagination';
+import { nodeExistsError } from '$apis/sindit-backend/create-only';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=dataspace`;
@@ -31,17 +32,28 @@ export async function getAllDataspaces(): Promise<DataspaceManagement[]> {
  */
 export type DataspaceSaveResult = { result: boolean };
 
+/**
+ * Creates a dataspace; with `overwrite`, saves one stored under the URI (the edit). Without it,
+ * a URI the workspace holds is refused: NodeExistsError, nothing saved (X-01).
+ */
 export async function createDataspaceManagement(
-	node: Partial<DataspaceManagement> & { uri?: string }
+	node: Partial<DataspaceManagement> & { uri?: string },
+	overwrite: boolean = false
 ): Promise<DataspaceSaveResult> {
-	const url = `${API_BASE_ENDPOINT}/management`;
+	const url = `${API_BASE_ENDPOINT}/management${overwrite ? '?overwrite=true' : ''}`;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(node)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${url}: ${response.statusText}`);
+		throw (
+			(await nodeExistsError(response, url)) ??
+			// The status too: a proxied answer may have no reason phrase
+			new Error(
+				`Error performing POST request ${url}: ${`${response.status} ${response.statusText}`.trim()}`
+			)
+		);
 	}
 	return response.json();
 }
