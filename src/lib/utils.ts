@@ -15,7 +15,14 @@ import { processNode } from '$lib/utils/node-processor';
 import { getWorkspaceNameFromUri } from '$lib/utils/uri';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
-import { currentScope, isCurrentScope, setWorkspaceUnconfirmed } from '$lib/session-state';
+import {
+	beginTabWorkspaceScope,
+	currentScope,
+	isCurrentOrTabScope,
+	isCurrentScope,
+	setWorkspaceUnconfirmed
+} from '$lib/session-state';
+import { fitsHeader, setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
 import { writable, type Readable } from 'svelte/store';
 
 // Re-export URI utilities for backward compatibility
@@ -127,7 +134,8 @@ let workspaceLookups = 0;
 let latestWorkspaceLookup: Promise<Workspace> = Promise.resolve({ name: '', uri: '' });
 
 /**
- * Get the current workspace from backend and update stores
+ * Get this tab's workspace from the backend (`GET /ws/get` with the tab's `X-Workspace`; a tab
+ * without one gets the default workspace, which becomes its own) and update stores
  * @returns Current workspace object; an empty one, with the stores left as they are, if the
  *   session scope changed (sign-out, workspace switch) while the request ran. A lookup that a
  *   later one superseded leaves the stores to it and returns its result.
@@ -150,41 +158,45 @@ export const workspaceLookupRunning: Readable<boolean> = { subscribe: lookupRunn
 
 async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 	const scope = currentScope();
+	// Without a workspace the lookup reads the default, which becomes the tab's
+	const first = tabWorkspaceUri() === null;
 	try {
 		const response = await getWorkspace();
 		// An answer for an earlier session or workspace: the stores belong to the new one
-		if (!isCurrentScope(scope)) return { name: '', uri: '' };
+		if (!isCurrentOrTabScope(scope)) return { name: '', uri: '' };
 		// A later lookup speaks for the stores (it never rejects)
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
 
-		// Check if response is already a Workspace object with name/uri
-		if (response && typeof response === 'object' && 'name' in response && 'uri' in response) {
-			const workspace = response as Workspace;
-			selectedWorkspace.set(workspace.name);
-			isWorkspaceSelected.set(true);
-			// The active workspace is known again (after a switch whose outcome was unknown)
-			if (workspace.name) setWorkspaceUnconfirmed(false);
-			logger.info('Current workspace loaded', { workspaceName: workspace.name });
-			return workspace;
-		}
-
-		// Otherwise handle legacy format with workspace_uri
-		if (!response.workspace_uri) {
+		// A workspace object with name and uri, or the legacy format with workspace_uri
+		const named =
+			response && typeof response === 'object' && 'name' in response && 'uri' in response
+				? (response as Workspace)
+				: response?.workspace_uri
+					? getWorkspaceDictFromUri(response.workspace_uri)
+					: null;
+		const name = typeof named?.name === 'string' ? named.name : '';
+		const uri = typeof named?.uri === 'string' ? named.uri : '';
+		// The tab's workspace from now on (the one it named, or the default for a tab without
+		// one); only with a name and a URI the tab can send (X-06)
+		if (!name || !fitsHeader(uri)) {
 			// No workspace confirmed: a refusal of writes after an unconfirmed switch stays
 			selectedWorkspace.set('');
 			isWorkspaceSelected.set(false);
 			logger.warn('No workspace selected');
 			return { name: '', uri: '' };
 		}
-
-		const workspaceDict = getWorkspaceDictFromUri(response.workspace_uri);
-		selectedWorkspace.set(workspaceDict.name);
+		// The tab's first workspace: answers to what it sent without one are dropped (a new
+		// scope; pages load again). The lookup's own caller gets the workspace
+		if (first && tabWorkspaceUri() === null) beginTabWorkspaceScope();
+		setTabWorkspace(uri);
+		selectedWorkspace.set(name);
 		isWorkspaceSelected.set(true);
-		if (workspaceDict.name) setWorkspaceUnconfirmed(false);
-		logger.info('Current workspace loaded from URI', { workspaceName: workspaceDict.name });
-		return workspaceDict;
+		// The active workspace is known again (after a switch whose outcome was unknown)
+		setWorkspaceUnconfirmed(false);
+		logger.info('Current workspace loaded', { workspaceName: name });
+		return { ...named, name, uri } as Workspace;
 	} catch (error) {
-		if (!isCurrentScope(scope)) return { name: '', uri: '' };
+		if (!isCurrentOrTabScope(scope)) return { name: '', uri: '' };
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
 		logger.error('Failed to get current workspace', error);
 		selectedWorkspace.set('');

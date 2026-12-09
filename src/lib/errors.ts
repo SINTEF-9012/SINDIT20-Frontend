@@ -99,6 +99,13 @@ export const SIGN_IN_ENDED_HEADER = 'x-sindit-sign-in-ended';
  */
 export const TOKENS_RENEWED_HEADER = 'x-sindit-tokens-renewed';
 
+/**
+ * Header the proxy adds to the backend's 403 for a request that named its workspace
+ * (`X-Workspace`): that workspace is not one of the account's (deleted, or another account
+ * signed in meanwhile), and the tab falls back to the default workspace (X-06).
+ */
+export const WORKSPACE_REFUSED_HEADER = 'x-sindit-workspace-refused';
+
 /** The message for a request the proxy did not send, renewing the tokens only. */
 export const SESSION_RENEWED_MESSAGE = 'Session renewed, please try again.';
 

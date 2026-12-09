@@ -14,12 +14,21 @@
 	import { setLinksState, getLinksState } from '$lib/components/states/links-state.svelte';
 	import { setDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import type { ModalComponent } from '@skeletonlabs/skeleton';
-	import { isBackendRunning, selectedWorkspace } from '$lib/stores';
+	import { isBackendRunning, isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
 	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte';
-	import { setSessionState, currentScope, isCurrentScope } from '$lib/session-state';
+	import {
+		setSessionState,
+		currentScope,
+		isCurrentScope,
+		setWorkspaceUnconfirmed
+	} from '$lib/session-state';
+	import { clearTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
+	import { reloadPage } from '$lib/reload-page';
+	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
+	import { get } from 'svelte/store';
 	import {
 		BriefcaseIcon,
 		LinkIcon,
@@ -114,9 +123,10 @@
 	// Reactive statement: Load workspace info when backend is ready and authenticated
 	$: if ($isBackendRunning && $isAuthenticated && !hasLoadedWorkspace) {
 		const scope = currentScope();
-		getCurrentWorkspace().then(() => {
-			// Not if the session ended meanwhile: the next one loads its own workspace
-			if (isCurrentScope(scope)) hasLoadedWorkspace = true;
+		getCurrentWorkspace().then((workspace) => {
+			// Not if the session ended meanwhile: the next one loads its own workspace (a lookup
+			// that gave the tab its first workspace starts a new scope itself)
+			if (isCurrentScope(scope) || workspace.name) hasLoadedWorkspace = true;
 		});
 	}
 
@@ -125,6 +135,36 @@
 	function handleUnauthorized() {
 		endSession();
 		authState.signOut();
+	}
+
+	// The backend refused the tab's workspace (X-Workspace): it was deleted, or another account
+	// signed in in this browser. The tab falls back to the account's default workspace: its
+	// data is cleared and writes wait until the lookup names the default (X-06).
+	function handleWorkspaceRefused(event: Event) {
+		const uri = (event as CustomEvent<{ uri?: string }>).detail?.uri;
+		// Only once per workspace: other requests refused with it come here too
+		if (!uri || tabWorkspaceUri() !== uri) return;
+		// The browser's sign-in is no longer the one this tab started with (another tab signed
+		// in or out): what the tab shows, also on its own pages, belongs to that earlier sign-in,
+		// so it is loaded again for the current one, starting at its default workspace
+		if (authState.pinsSignIn !== storedPinsSignIn()) {
+			clearTabWorkspace();
+			session.reset('workspace');
+			reloadPage();
+			return;
+		}
+		const name = get(selectedWorkspace);
+		clearTabWorkspace();
+		session.reset('workspace');
+		selectedWorkspace.set('');
+		isWorkspaceSelected.set(false);
+		setWorkspaceUnconfirmed(true);
+		toastState.add(
+			'Workspace not available',
+			`${name ? `The workspace "${name}"` : 'The workspace of this tab'} is no longer available (deleted, or another account signed in). This tab now uses your default workspace.`,
+			'error'
+		);
+		getCurrentWorkspace();
 	}
 
 	// Clears the previous session's data, so whoever signs in next starts empty; that
@@ -150,6 +190,7 @@
 		}, 10000); // Check every 10 seconds
 
 		window.addEventListener('sindit:unauthorized', handleUnauthorized);
+		window.addEventListener('sindit:workspace-refused', handleWorkspaceRefused);
 	});
 
 	onDestroy(() => {
@@ -159,6 +200,7 @@
 		}
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
+			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
 		}
 		toastState.destroy();
 		nodesState.destroy();

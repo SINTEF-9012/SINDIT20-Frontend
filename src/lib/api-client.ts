@@ -8,8 +8,10 @@ import {
 	SIGN_IN_ENDED_HEADER,
 	StaleResponseError,
 	TOKENS_RENEWED_HEADER,
+	WORKSPACE_REFUSED_HEADER,
 	WorkspaceSwitchRunningError
 } from '$lib/errors';
+import { tabWorkspaceUri, WORKSPACE_HEADER, workspaceHeaderValue } from '$lib/tab-workspace';
 import {
 	currentLogin,
 	currentScope,
@@ -20,20 +22,40 @@ import {
 	writeStarted
 } from '$lib/session-state';
 
+// The request options with the tab's workspace in the `X-Workspace` header
+function withWorkspace(options: RequestInit | undefined, uri: string): RequestInit {
+	const value = workspaceHeaderValue(uri);
+	const headers = options?.headers;
+	if (headers instanceof Headers || Array.isArray(headers)) {
+		const all = new Headers(headers);
+		all.set(WORKSPACE_HEADER, value);
+		return { ...options, headers: all };
+	}
+	return { ...options, headers: { ...headers, [WORKSPACE_HEADER]: value } };
+}
+
 /**
  * Authenticated fetch wrapper that handles 401 responses globally.
  * Automatically clears auth state and redirects to home on authentication failures.
  *
+ * Every request names the tab's workspace in the `X-Workspace` header, once the tab has one
+ * (`$lib/tab-workspace`, X-06); until then the backend uses the default workspace. A 403 the
+ * proxy marks as a refusal of that workspace (deleted, or another account signed in) makes the
+ * tab fall back to the default (`sindit:workspace-refused`, handled by the root layout).
+ *
  * @param url - The URL to fetch
  * @param options - Fetch options
- * @param duringSwitch - Send a write while a workspace switch runs (only the switch itself)
+ * @param duringSwitch - The workspace switch itself: sent while a switch runs, and without
+ *   `X-Workspace` (it names its workspace in the query and reads none, so a tab workspace that
+ *   is gone must not refuse it)
  * @returns Response object
  * @throws {AuthError} When authentication fails (401)
  * @throws {NetworkError} When network request fails
  * @throws {SessionRenewedError} When the proxy did not send the request but only renewed
  *   the sign-in's tokens: the request failed and is not sent again; the user retries it
  * @throws {StaleResponseError} When the answer arrives after the session scope it was
- *   requested in ended (sign-out, workspace switch): the caller must not use it (FE-05)
+ *   requested in ended (sign-out, workspace switch, the tab's first workspace): the caller
+ *   must not use it (FE-05, X-06)
  * @throws {WorkspaceSwitchRunningError} For a write (not GET or HEAD) while a workspace
  *   switch runs, or after one whose outcome is unknown until the active workspace is known
  *   again: the backend may already be in another workspace (FE-05)
@@ -50,12 +72,13 @@ export async function authenticatedFetch(
 	}
 	const scope = currentScope();
 	const login = currentLogin();
+	const workspace = duringSwitch ? null : tabWorkspaceUri();
 	try {
 		// A switch waits until the writes sent before it are answered
 		const finished = isWrite && !duringSwitch ? writeStarted() : () => {};
 		let response: Response;
 		try {
-			response = await fetch(url, options);
+			response = await fetch(url, workspace ? withWorkspace(options, workspace) : options);
 		} finally {
 			finished();
 		}
@@ -90,7 +113,27 @@ export async function authenticatedFetch(
 			});
 		}
 
-		// Signed out or switched workspace meanwhile: the answer belongs to the earlier one
+		// The backend refused the tab's workspace: the tab falls back to the default workspace,
+		// which starts a new scope (the layout handles the event at once), so the answer is
+		// dropped like any other of the earlier workspace. Not for an answer that arrives after
+		// the tab left that scope or workspace (e.g. while a switch waits for the writes sent
+		// before it): it says nothing about the workspace the tab has now
+		if (
+			response.status === 403 &&
+			workspace &&
+			response.headers.get(WORKSPACE_REFUSED_HEADER) === 'true' &&
+			browser &&
+			isCurrentScope(scope) &&
+			isCurrentLogin(login) &&
+			tabWorkspaceUri() === workspace
+		) {
+			window.dispatchEvent(
+				new CustomEvent('sindit:workspace-refused', { detail: { uri: workspace } })
+			);
+		}
+
+		// Signed out or switched workspace meanwhile (or the tab got its first workspace): the
+		// answer belongs to the earlier one
 		if (!isCurrentScope(scope)) {
 			throw new StaleResponseError(url);
 		}

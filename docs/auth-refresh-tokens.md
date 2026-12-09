@@ -57,7 +57,8 @@ Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh
   ends the earlier one (its newest refresh token) at the backend too.
 - Sessions from before (a `session_password` or `session_username` cookie) answer 401 and
   their cookies are removed: users sign in once again.
-- Requests are still ordered per user around a workspace switch (FE-05): by the user the
+- Requests that use the default workspace (no `X-Workspace`, see the README's _Workspace of a
+  tab_) are still ordered per user around a workspace switch (FE-05): by the user the
   proxy process noted at sign-in (the access token's `preferred_username`, else `sub`, else
   the username), else by the one the access token names (read without checking it; the
   backend checks it), so the access token cookie lives as long as the refresh token; without
