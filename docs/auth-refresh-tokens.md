@@ -31,9 +31,12 @@ Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh
   carries a refresh token the proxy has spent (sent before the new cookies arrived, or the
   answer with them never reached the browser) uses the newest pair instead, and refreshes
   with the newest refresh token if that pair's access token is refused too. The state is in
-  the server process: per sign-in that refreshed, the newest pair until its refresh token
-  expires, and the SHA-256 hash of each spent token until it would have expired (8 hours
-  without a lifetime); a sign-out or a new sign-in forgets it at once. So one frontend process must serve a sign-in.
+  the server process: per sign-in, from its sign-in, the user, the newest pair until its
+  refresh token expires, and the SHA-256 hash of each spent token with that token's own
+  expiry (a spent token is never sent again, and gets the newest pair only until it would
+  have expired); a refresh token is sent by one request at a time, also one the proxy does
+  not know as the sign-in's (it shares nothing with the sign-in's tokens). A sign-out or a
+  new sign-in forgets the sign-in at once. So one frontend process must serve a sign-in.
 - Refresh refused (401; also 400, 403, 422): the sign-in's token cookies are removed and the
   page gets 401 (sign-in page). Refresh answering 503: 503; other 5xx, an invalid answer or
   no answer: 502 (also a refresh answer without a new refresh token); too slow: 504. The
@@ -50,11 +53,12 @@ Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh
   ends the earlier one (its newest refresh token) at the backend too.
 - Sessions from before (a `session_password` or `session_username` cookie) answer 401 and
   their cookies are removed: users sign in once again.
-- Requests are still ordered per user around a workspace switch (FE-05): the user is read
-  from the access token's claims (`preferred_username`, else `sub`) without checking it
-  (the backend checks it), so the access token cookie lives as long as the refresh token;
-  without an access token cookie (or with a token that is not a JWT) the request is
-  grouped by its sign-in id.
+- Requests are still ordered per user around a workspace switch (FE-05): by the user the
+  proxy process noted at sign-in (the access token's `preferred_username`, else `sub`, else
+  the username), else by the one the access token names (read without checking it; the
+  backend checks it), so the access token cookie lives as long as the refresh token; without
+  either (a proxy restarted and the cookie evicted, or a token that is not a JWT) the
+  request is grouped by its sign-in id.
 - Tokens are sent in JSON bodies only; logs name paths and failure kinds, never tokens.
 
 Known limits: a refresh that times out may have been spent by the backend; the next refresh

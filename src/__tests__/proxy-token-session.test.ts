@@ -654,6 +654,88 @@ describe('review round 1 of !38 (X-03)', () => {
 	});
 });
 
+describe('review round 2 of !38 (X-03)', () => {
+	// A request of alice's sign-in id carrying a refresh token the proxy does not know as hers
+	const stranger = (b: ReturnType<typeof browser>) => {
+		const id = b.jar.get('session_id')!;
+		return browser({
+			session_id: id,
+			[`api_token_${id}`]: alice(1),
+			[`refresh_token_${id}`]: 'unknown-refresh'
+		});
+	};
+
+	it('keeps an unknown refresh token apart when it arrives first', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		const hold = holdNextRefresh();
+		const other = stranger(b).start('GET', 'kg/nodes');
+		await hold.requested.promise;
+
+		const own = await b.send('GET', 'kg/nodes');
+		hold.release.resolve();
+
+		expect(await own.json()).toEqual({ token: alice(2) });
+		expect((await other.response).status).toBe(401);
+		expect(refreshesSent.sort()).toEqual(['alice-refresh-1', 'unknown-refresh']);
+		expect(reusedTokens).toEqual([]);
+	});
+
+	it('sends a refresh token once also for requests the proxy does not know it from', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		const hold = holdNextRefresh();
+		const first = stranger(b).start('GET', 'kg/nodes');
+		await hold.requested.promise;
+		const second = stranger(b).start('GET', 'kg/relationships');
+		await vi.waitFor(() => expect(tokensSent.length).toBe(2));
+		hold.release.resolve();
+
+		expect((await first.response).status).toBe(401);
+		expect((await second.response).status).toBe(401);
+		expect(refreshesSent).toEqual(['unknown-refresh']);
+	});
+
+	it('holds a switch for a write of the same user whose access token cookie is gone', async () => {
+		const first = browser();
+		await first.signIn('alice');
+		const second = browser();
+		await second.signIn('alice');
+		first.jar.delete(`api_token_${first.jar.get('session_id')}`);
+		const hold = holdNextRefresh();
+
+		const write = first.start('POST', 'kg/node', {});
+		await hold.requested.promise;
+		const switching = second.start('POST', 'ws/switch?workspace_name=ws-b');
+		await new Promise((r) => setTimeout(r, 10));
+		expect(backendUrls.some((url) => url.includes('/ws/switch'))).toBe(false);
+
+		hold.release.resolve();
+		expect((await write.response).status).toBe(200);
+		expect((await switching.response).status).toBe(200);
+	});
+
+	it('gives a rotated token nothing after its own expiry, and never sends it again', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const b = browser();
+		await b.signIn('alice');
+		vi.setSystemTime(Date.now() + 28_000_000);
+		expired.add(alice(1));
+		await b.start('GET', 'kg/nodes').response; // never arrives
+		// The first refresh token expired 28800 s after the sign-in; the newer pair lives on
+		vi.setSystemTime(Date.now() + 900_000);
+		const sentBefore = tokensSent.length;
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(res.status).toBe(401);
+		expect(refreshesSent).toEqual(['alice-refresh-1']);
+		expect(tokensSent.slice(sentBefore)).toEqual([alice(1)]);
+	});
+});
+
 describe('refresh state of the proxy process (X-03)', () => {
 	it('forgets a sign-in’s refresh state when it ends', async () => {
 		const before = rememberedRefreshes();
@@ -676,7 +758,8 @@ describe('refresh state of the proxy process (X-03)', () => {
 		await b.send('GET', 'kg/nodes');
 		expect(rememberedRefreshes()).toBeGreaterThan(0);
 
-		vi.setSystemTime(Date.now() + 28_800_000);
+		// Also past what earlier tests left with a clock set ahead
+		vi.setSystemTime(Date.now() + 3 * 28_800_000);
 
 		expect(rememberedRefreshes()).toBe(0);
 	});

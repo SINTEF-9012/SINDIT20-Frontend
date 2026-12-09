@@ -13,6 +13,8 @@ import {
 	forgetSignInTokens,
 	newerPair,
 	refreshOnce,
+	signedIn,
+	userOfSignIn,
 	type RefreshResult,
 	type TokenPair
 } from '$lib/server/proxy-refresh';
@@ -437,9 +439,10 @@ async function handleProxy({
 		finished = requestStarted(session);
 		// Token cookies of other sign-ins are not used, and do not stay in the browser
 		dropOtherSignIns(cookies, session);
-		// Requests are ordered per user around a workspace switch; without an access token
-		// (its cookie expired) the request is grouped by its sign-in
-		const user = userOf(tokens.access) ?? `sign-in ${session}`;
+		// Requests are ordered per user around a workspace switch: the user this process signed
+		// in or refreshed, else the one the access token names; without either (an access token
+		// cookie evicted after a restart of the proxy) the request is grouped by its sign-in
+		const user = userOfSignIn(session) ?? userOf(tokens.access) ?? `sign-in ${session}`;
 
 		const forward = async () => {
 			let body = undefined;
@@ -588,6 +591,7 @@ async function signIn(request: Request, cookies: Cookies) {
 	dropOtherSignIns(cookies, session);
 	cookies.set('session_id', session, COOKIE_OPTIONS);
 	storeTokens(cookies, session, tokens);
+	signedIn(session, tokens, userOf(tokens.access) ?? username);
 	if (previousRefresh) void endBackendSignIn(previousRefresh);
 	// The HTTP-only cookies are the only copy of the tokens: page scripts never see them.
 	return json({ success: true });

@@ -47,7 +47,7 @@ The frontend's proxy (`/api/proxy`) sends the password to the backend's `/token`
 
 - **Backend:** needs a backend with `/token/refresh` and `/token/logout` (sindit `develop` from 6ece5f2); deploy the backend first. A backend that answers `/token` without a refresh token still works, but its users are signed out when their access token expires.
 - **Upgrading:** sessions from before (the password cookie) are signed out once, and their old cookies removed.
-- **One refresh at a time:** the backend ends the whole sign-in when a spent refresh token is sent again, so the proxy sends one refresh at a time per sign-in, and requests that still carry the token it has just spent get the new pair instead. It keeps this in its own process (for each sign-in that refreshed: the newest pair until its refresh token expires, and a hash of each token it spent until that token would have expired), so run one frontend container per backend (see [Run frontend in docker](#run-frontend-in-docker)); with several, a sign-in whose requests reach two of them can be ended by the backend.
+- **One refresh at a time:** the backend ends the whole sign-in when a spent refresh token is sent again, so the proxy sends one refresh at a time per sign-in, and requests that still carry the token it has just spent get the new pair instead. It keeps this in its own process (for each sign-in: its user, the newest pair until its refresh token expires, and a hash of each token it spent), so run one frontend container per backend (see [Run frontend in docker](#run-frontend-in-docker)); with several, a sign-in whose requests reach two of them can be ended by the backend.
 
 ## Data kept in the browser
 
