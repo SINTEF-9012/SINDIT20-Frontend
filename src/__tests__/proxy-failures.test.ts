@@ -248,6 +248,11 @@ describe('token renewal failures (FE-10)', () => {
 			'answers 200 without a token',
 			() => Promise.resolve(jsonResponse({ token_type: 'bearer' })),
 			502
+		],
+		[
+			'answers 200 without a refresh token',
+			() => Promise.resolve(jsonResponse({ access_token: 'new-token', token_type: 'bearer' })),
+			502
 		]
 	])('keeps the session when the refresh endpoint %s', async (_, token, status) => {
 		vi.stubGlobal('fetch', backendWithExpiredToken(token));
@@ -297,7 +302,13 @@ describe('token renewal failures (FE-10)', () => {
 
 	it('renews the token and retries as before', async () => {
 		const backend = backendWithExpiredToken(() =>
-			Promise.resolve(jsonResponse({ access_token: 'new-token', token_type: 'bearer' }))
+			Promise.resolve(
+				jsonResponse({
+					access_token: 'new-token',
+					refresh_token: 'next-refresh',
+					token_type: 'bearer'
+				})
+			)
 		);
 		vi.stubGlobal('fetch', backend);
 		const cookies = cookieJar();
@@ -316,7 +327,11 @@ describe('token renewal failures (FE-10)', () => {
 			'fetch',
 			vi.fn(async (url: string) => {
 				if (url === `${BACKEND}/token/refresh`) {
-					return jsonResponse({ access_token: 'new-token', token_type: 'bearer' });
+					return jsonResponse({
+						access_token: 'new-token',
+						refresh_token: 'next-refresh',
+						token_type: 'bearer'
+					});
 				}
 				calls += 1;
 				if (calls === 1) return jsonResponse({ detail: 'expired' }, 401);
@@ -336,7 +351,11 @@ describe('token renewal failures (FE-10)', () => {
 	it('returns 502 without another retry when the backend rejects the renewed token too', async () => {
 		const backend = vi.fn(async (url: string) =>
 			url === `${BACKEND}/token/refresh`
-				? jsonResponse({ access_token: 'new-token', token_type: 'bearer' })
+				? jsonResponse({
+						access_token: 'new-token',
+						refresh_token: 'next-refresh',
+						token_type: 'bearer'
+					})
 				: jsonResponse({ detail: 'Could not validate credentials' }, 401)
 		);
 		vi.stubGlobal('fetch', backend);
@@ -373,7 +392,11 @@ describe('token renewal failures (FE-10)', () => {
 			'fetch',
 			vi.fn(async (url: string, init?: RequestInit) => {
 				if (url === `${BACKEND}/token/refresh`) {
-					return jsonResponse({ access_token: 'new-token', token_type: 'bearer' });
+					return jsonResponse({
+						access_token: 'new-token',
+						refresh_token: 'next-refresh',
+						token_type: 'bearer'
+					});
 				}
 				const auth = new Headers(init?.headers).get('Authorization');
 				return auth === 'Bearer old-token'
@@ -433,7 +456,11 @@ describe('token renewal failures (FE-10)', () => {
 		it('a backend that rejects the renewed token does not sign out', async () => {
 			const { unauthorized } = wire(async (url: string) =>
 				url === `${BACKEND}/token/refresh`
-					? jsonResponse({ access_token: 'new-token', token_type: 'bearer' })
+					? jsonResponse({
+							access_token: 'new-token',
+							refresh_token: 'next-refresh',
+							token_type: 'bearer'
+						})
 					: jsonResponse({ detail: 'Could not validate credentials' }, 401)
 			);
 

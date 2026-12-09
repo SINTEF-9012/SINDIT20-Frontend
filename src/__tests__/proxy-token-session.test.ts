@@ -247,7 +247,8 @@ describe('sign-in with refresh tokens (X-03)', () => {
 				sameSite: 'strict'
 			});
 		}
-		expect(b.options.get(`api_token_${b.jar.get('session_id')}`)?.maxAge).toBe(1800);
+		// The access token cookie lasts as long as the refresh token: it names the user (FE-05)
+		expect(b.options.get(`api_token_${b.jar.get('session_id')}`)?.maxAge).toBe(28800);
 		expect(b.options.get(`refresh_token_${b.jar.get('session_id')}`)?.maxAge).toBe(28800);
 		// No password, and no username, in any cookie
 		expect([...b.jar.keys()]).not.toContain('session_password');
@@ -432,7 +433,9 @@ describe('sign-in with refresh tokens (X-03)', () => {
 		expect((await b.signOut()).status).toBe(200);
 
 		expect(logoutsSent).toEqual(['alice-refresh-1']);
-		expect([...b.jar.keys()]).toEqual([]);
+		// The id stays (FE-11): without tokens it signs nobody in
+		expect([...b.jar.keys()]).toEqual(['session_id']);
+		expect((await b.send('GET', 'kg/nodes')).status).toBe(401);
 	});
 
 	it.each([
@@ -452,7 +455,9 @@ describe('sign-in with refresh tokens (X-03)', () => {
 		expect((await b.signOut()).status).toBe(200);
 
 		expect(logoutsSent).toEqual(['alice-refresh-1']);
-		expect([...b.jar.keys()]).toEqual([]);
+		// The id stays (FE-11): without tokens it signs nobody in
+		expect([...b.jar.keys()]).toEqual(['session_id']);
+		expect((await b.send('GET', 'kg/nodes')).status).toBe(401);
 	});
 
 	it('ends the newest refresh token at sign-out when the browser still has a rotated one', async () => {
@@ -539,6 +544,113 @@ describe('sign-in with refresh tokens (X-03)', () => {
 		const text = [...backendUrls, ...logged.map(String)].join('\n');
 		expect(text).not.toContain(PASSWORD);
 		expect(text).not.toMatch(/alice-refresh|test-access/);
+	});
+});
+
+describe('review round 1 of !38 (X-03)', () => {
+	it('gives a running refresh’s result only to requests with that sign-in’s refresh token', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		const hold = holdNextRefresh();
+		const own = b.start('GET', 'kg/nodes');
+		await hold.requested.promise;
+
+		// Same sign-in id, a refresh token the proxy does not know as the sign-in's
+		const id = b.jar.get('session_id')!;
+		const other = browser({
+			session_id: id,
+			[`api_token_${id}`]: alice(1),
+			[`refresh_token_${id}`]: 'unknown-refresh'
+		});
+		const res = await other.send('GET', 'kg/nodes');
+		hold.release.resolve();
+
+		expect(res.status).toBe(401);
+		expect(tokensSent).not.toContain(alice(2));
+		expect(await (await own.response).json()).toEqual({ token: alice(2) });
+		own.arrive();
+		// The sign-in goes on
+		expect((await b.send('GET', 'kg/nodes')).status).toBe(200);
+	});
+
+	it('holds a switch for a write of the same user whose access token expired', async () => {
+		const first = browser();
+		await first.signIn('alice');
+		const second = browser();
+		await second.signIn('alice');
+		expired.add(alice(1));
+		const hold = holdNextRefresh();
+
+		const write = first.start('POST', 'kg/node', {});
+		await hold.requested.promise;
+		const switching = second.start('POST', 'ws/switch?workspace_name=ws-b');
+		await new Promise((r) => setTimeout(r, 10));
+		expect(backendUrls.some((url) => url.includes('/ws/switch'))).toBe(false);
+
+		hold.release.resolve();
+		expect((await write.response).status).toBe(200);
+		expect((await switching.response).status).toBe(200);
+		const order = backendUrls.map((url) => new URL(url).pathname);
+		expect(order.lastIndexOf('/kg/node')).toBeLessThan(order.indexOf('/ws/switch'));
+	});
+
+	it('keeps a new sign-in when the answer to an earlier sign-out arrives after it', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		const signOut = b.start('POST', 'logout');
+		await signOut.response;
+		await b.signIn('bob');
+		signOut.arrive();
+
+		const res = await b.send('GET', 'kg/nodes');
+
+		expect(await res.json()).toEqual({ token: bob(2) });
+	});
+
+	it('does not answer with a newer pair once its sign-in has ended', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		await b.start('GET', 'kg/nodes').response; // never arrives
+		holdRetry = { requested: deferred(), release: deferred() };
+		const held = holdRetry;
+
+		const late = b.start('GET', 'kg/relationships');
+		await held.requested.promise;
+		await b.signIn('bob');
+		held.release.resolve();
+		const res = await late.response;
+
+		expect(res.status).toBe(409);
+		expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
+		expect(late.setCookies()).toEqual([]);
+	});
+
+	it('ends the newest refresh token of a sign-in another sign-in replaces', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		await b.start('GET', 'kg/nodes').response; // never arrives
+
+		await b.signIn('bob');
+
+		await vi.waitFor(() => expect(logoutsSent).toEqual(['alice-refresh-2']));
+	});
+
+	it('gives a newer pair out again with what is left of its lifetimes', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const b = browser();
+		await b.signIn('alice');
+		expired.add(alice(1));
+		await b.start('GET', 'kg/nodes').response; // never arrives
+		vi.setSystemTime(Date.now() + 100_000);
+
+		await b.send('GET', 'kg/nodes');
+
+		const id = b.jar.get('session_id');
+		expect(b.options.get(`refresh_token_${id}`)?.maxAge).toBe(28700);
+		expect(b.options.get(`api_token_${id}`)?.maxAge).toBe(28700);
 	});
 });
 
@@ -664,7 +776,7 @@ describe('token refresh and a newer sign-in (FE-11)', () => {
 });
 
 describe('sign-in ids (FE-11)', () => {
-	it('each sign-in gets its own id and token cookies, and sign-out removes them', async () => {
+	it('each sign-in gets its own id and token cookies, and sign-out removes the tokens', async () => {
 		const b = browser();
 		await b.signIn('alice');
 		const first = b.jar.get('session_id');
@@ -676,7 +788,6 @@ describe('sign-in ids (FE-11)', () => {
 		expect(b.tokenCookies()).toEqual(b.ownTokenCookies());
 
 		await b.signOut();
-		expect(b.jar.has('session_id')).toBe(false);
 		expect(b.tokenCookies()).toEqual([]);
 	});
 

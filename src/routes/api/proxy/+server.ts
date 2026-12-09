@@ -67,20 +67,28 @@ function dropOtherSignIns(cookies: Pick<Cookies, 'getAll' | 'set'>, keep?: strin
 	}
 }
 
-// A lifetime in seconds as cookie maxAge; none (a browser-session cookie) without one.
-const maxAgeOf = (seconds: number | undefined) => (seconds ? { maxAge: seconds } : {});
+// What is left of a lifetime (seconds from `receivedAt`) as cookie maxAge, so a pair given
+// out again later does not outlive its tokens; none (a browser-session cookie) without one.
+function maxAgeOf(seconds: number | undefined, receivedAt: number) {
+	if (!seconds) return {};
+	return { maxAge: Math.max(1, seconds - Math.floor((Date.now() - receivedAt) / 1000)) };
+}
 
-// Stores a sign-in's tokens, each cookie for as long as its token lives (`session_id` is set
-// by the sign-in only: a late refresh answer must not replace a newer sign-in's id).
+// Stores a sign-in's tokens (`session_id` is set by the sign-in only: a late refresh answer
+// must not replace a newer sign-in's id). The access token cookie lasts as long as the refresh
+// token: an expired access token is still sent (the backend refuses it and the proxy
+// refreshes), and it names the user whose requests a workspace switch waits for (FE-05).
+// Without a refresh token it lasts as long as the access token.
 function storeTokens(cookies: Pick<Cookies, 'set'>, session: string, pair: TokenPair) {
+	const lifetime = pair.refresh ? pair.refreshLifetime : pair.accessLifetime;
 	cookies.set(accessCookie(session), pair.access, {
 		...COOKIE_OPTIONS,
-		...maxAgeOf(pair.accessLifetime)
+		...maxAgeOf(lifetime, pair.receivedAt)
 	});
 	if (pair.refresh) {
 		cookies.set(refreshCookie(session), pair.refresh, {
 			...COOKIE_OPTIONS,
-			...maxAgeOf(pair.refreshLifetime)
+			...maxAgeOf(pair.refreshLifetime, pair.receivedAt)
 		});
 	} else {
 		removeCookie(cookies, refreshCookie(session));
@@ -243,7 +251,8 @@ function tokensOf(text: string): TokenPair {
 		access,
 		refresh: typeof refresh === 'string' && refresh ? refresh : undefined,
 		accessLifetime: positiveSeconds(answer.expires_in),
-		refreshLifetime: positiveSeconds(answer.refresh_expires_in)
+		refreshLifetime: positiveSeconds(answer.refresh_expires_in),
+		receivedAt: Date.now()
 	};
 }
 
@@ -290,7 +299,11 @@ async function refreshTokens(refreshToken: string): Promise<RefreshResult> {
 		);
 		if (isRefreshRejection(res.status)) return { kind: 'rejected' };
 		checkTokenAnswer(res);
-		return { kind: 'pair', pair: tokensOf(res.text) };
+		const pair = tokensOf(res.text);
+		// A refresh answers a new pair: without a refresh token the answer is incomplete, and
+		// the cookies stay as they are
+		if (!pair.refresh) throw new UpstreamError('invalid');
+		return { kind: 'pair', pair };
 	} catch (error) {
 		return { kind: 'failed', error };
 	}
@@ -489,8 +502,12 @@ async function forwardWithRefresh(
 	} finally {
 		if (!backendRes || backendRes.status !== 401) keep(store);
 	}
-	if (backendRes && backendRes.status !== 401)
+	if (backendRes && backendRes.status !== 401) {
+		// Sent with the newer pair of a sign-in that ended meanwhile: its answer does not reach
+		// a page either, as after a refresh (FE-11)
+		if (store && hasEnded(session)) return signInEndedResponse();
 		return toPageResponse(backendRes, method, target.path);
+	}
 
 	// Refused (expired) or no access token. A sign-in without a refresh token is over.
 	if (!refresh) {
@@ -564,7 +581,7 @@ async function signIn(request: Request, cookies: Cookies) {
 	// A new sign-in replaces the browser's earlier one: refreshes still running for it must not
 	// store their tokens (FE-11), and it ends at the backend too
 	const previous = signInOf(cookies);
-	const previousRefresh = previous ? cookies.get(refreshCookie(previous)) : undefined;
+	const previousRefresh = previous ? newestRefreshToken(cookies, previous) : undefined;
 	endSignIn(previous);
 	forgetSignInTokens(previous);
 	const session = randomUUID();
@@ -576,19 +593,24 @@ async function signIn(request: Request, cookies: Cookies) {
 	return json({ success: true });
 }
 
+// The refresh token of sign-in `session` that is live: the newest one if this process has
+// rotated the one in the cookie.
+function newestRefreshToken(cookies: Pick<Cookies, 'get'>, session: string) {
+	const refresh = cookies.get(refreshCookie(session)) || undefined;
+	return refresh && (newerPair(session, refresh)?.refresh ?? refresh);
+}
+
 // Signs out: ends the sign-in at the backend (a failure there does not stop the sign-out),
-// then removes its cookies
+// then removes its token cookies. `session_id` stays: the answer may reach the browser after
+// a new sign-in there, whose id it must not remove (FE-11); without tokens it signs nobody in.
 async function signOut(cookies: Cookies) {
 	const session = signInOf(cookies);
-	let refresh = session ? cookies.get(refreshCookie(session)) || undefined : undefined;
-	// If this process has rotated it, the newest refresh token is the live one
-	if (session && refresh) refresh = newerPair(session, refresh)?.refresh ?? refresh;
+	const refresh = session ? newestRefreshToken(cookies, session) : undefined;
 	// Refreshes still running for this sign-in must not store their tokens (FE-11)
 	endSignIn(session);
 	forgetSignInTokens(session);
 	if (refresh) await endBackendSignIn(refresh);
 	dropOtherSignIns(cookies);
-	removeCookie(cookies, 'session_id');
 	return json({ success: true });
 }
 
