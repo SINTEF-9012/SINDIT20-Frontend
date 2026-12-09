@@ -29,6 +29,7 @@
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { confirmDialog } from '$lib/utils/confirm';
+	import { testNotEndedMessage, testNotStartedMessage } from '$lib/utils/connection-refresh';
 
 	const modalStore = getModalStore();
 	const connectionsState = getConnectionsState();
@@ -135,7 +136,11 @@
 					);
 					return;
 				}
-				toastState.add('Error', 'Failed to refresh connections.', 'error');
+				toastState.add(
+					'Error',
+					`Failed to refresh connections: ${err instanceof Error ? err.message : err}`,
+					'error'
+				);
 				console.error('Error refreshing connections:', err);
 				return;
 			}
@@ -209,15 +214,25 @@
 		);
 	}
 
-	let testingConnectionId: string | null = null;
+	// The connections whose test runs: each has its own busy indicator (X-05)
+	let testingIds = new Set<string>();
 
 	async function onTestConnection(connection: Connection) {
-		testingConnectionId = connection.id;
+		testingIds = new Set(testingIds).add(connection.id);
 		const scope = currentScope();
 		const stop = () => !isCurrentScope(scope);
 		const name = connection.connectionName;
 		try {
-			await refreshConnectionByUri(connection.id);
+			try {
+				await refreshConnectionByUri(connection.id);
+			} catch (err) {
+				// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+				if (isStaleResponse(err) || stop()) return;
+				toastState.add(...testNotStartedMessage(err, name));
+				// Gone from the workspace (deleted elsewhere): show the list as it is now
+				if (err instanceof ApiError && err.statusCode === 404) await loadConnections();
+				return;
+			}
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (stop()) return;
 			// The test runs in the backend's background: wait until its status says it ended (X-05)
@@ -227,18 +242,8 @@
 			if (!(await loadConnections())) return;
 			connections = connectionsState.connections;
 			const tested = get(connectionsState.connections).find((c) => c.id === connection.id);
-			if (outcome === 'still-running') {
-				toastState.add(
-					'Test Still Running',
-					`The test of "${name}" has not finished yet: its status shows what is known now.`,
-					'warning'
-				);
-			} else if (outcome === 'unknown') {
-				toastState.add(
-					'Test Status Unknown',
-					`Could not read whether the test of "${name}" has finished: its status shows what is known now.`,
-					'warning'
-				);
+			if (outcome !== 'done') {
+				toastState.add(...testNotEndedMessage(outcome, name));
 			} else if (!tested) {
 				toastState.add('Test Failed', `"${name}" is no longer in this workspace.`, 'error');
 			} else if (tested.isConnected) {
@@ -250,22 +255,9 @@
 					'error'
 				);
 			}
-		} catch (err) {
-			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
-			if (isStaleResponse(err) || stop()) return;
-			if (err instanceof RefreshRunningError) {
-				toastState.add(
-					'Refresh Already Running',
-					`Another refresh of your connections is running in this workspace. Test "${name}" again when it has finished.`,
-					'info'
-				);
-			} else if (err instanceof ApiError && err.statusCode === 404) {
-				toastState.add('Test Failed', `"${name}" is no longer in this workspace.`, 'error');
-			} else {
-				toastState.add('Test Failed', 'Could not test connection.', 'error');
-			}
 		} finally {
-			testingConnectionId = null;
+			testingIds.delete(connection.id);
+			testingIds = testingIds;
 		}
 	}
 </script>
@@ -497,10 +489,10 @@
 								<button
 									class="flex-1 px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-900/50 font-medium rounded-lg transition-all duration-200 text-sm flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
 									on:click={() => onTestConnection(connection)}
-									disabled={testingConnectionId === connection.id}
+									disabled={testingIds.has(connection.id)}
 									title="Test connection"
 								>
-									{#if testingConnectionId === connection.id}
+									{#if testingIds.has(connection.id)}
 										<svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
 											<circle
 												class="opacity-25"

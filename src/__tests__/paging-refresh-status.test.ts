@@ -127,6 +127,60 @@ describe('refresh status (X-05)', () => {
 		);
 	});
 
+	it("the proxy's own 409 (a workspace switch) is not a running refresh", async () => {
+		const message = 'A workspace switch is in progress. Reload the page and try again.';
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => jsonResponse({ error: message }, 409))
+		);
+		const err = await refreshConnections().catch((e) => e);
+		expect(err).not.toBeInstanceOf(RefreshRunningError);
+		expect((err as Error).message).toBe(message);
+		const one = await refreshConnectionByUri('http://sindit#ws/broker').catch((e) => e);
+		expect(one).not.toBeInstanceOf(RefreshRunningError);
+		expect((one as Error).message).toBe(message);
+	});
+
+	it('the time limit also ends a status read that does not answer', async () => {
+		vi.useFakeTimers();
+		try {
+			let signal: AbortSignal | undefined;
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((_url: string, init?: RequestInit) => {
+					signal = init?.signal ?? undefined;
+					return new Promise<Response>(() => {});
+				})
+			);
+			const wait = waitForRefresh({ intervalMs: 1000, limitMs: 5000 });
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(await wait).toBe('still-running');
+			expect(signal?.aborted).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('an idle answer arriving after the time limit is not reported as done', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					() =>
+						new Promise<Response>((resolve) =>
+							setTimeout(() => resolve(jsonResponse({ status: 'idle', running: false })), 8000)
+						)
+				)
+			);
+			const wait = waitForRefresh({ limitMs: 5000 });
+			await vi.advanceTimersByTimeAsync(9000);
+			expect(await wait).toBe('still-running');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('a 404 to a connection refresh names the missing connection', async () => {
 		vi.stubGlobal(
 			'fetch',

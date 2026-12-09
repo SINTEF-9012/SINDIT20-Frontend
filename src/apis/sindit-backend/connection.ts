@@ -40,21 +40,34 @@ export async function refreshConnections(): Promise<boolean> {
 		}
 	});
 	if (!response.ok) {
-		throw refreshFailed(response, url);
+		throw await refreshFailed(response, url);
 	}
 	return true;
 }
 
 /**
- * The error for a refresh the backend did not start: 409 while one of the user's refreshes runs
- * in this workspace, 404 for a connection the workspace doesn't hold (X-05).
+ * The error for a refresh that was not started (X-05). The backend's answers carry `detail`: its
+ * 409 says one of the user's refreshes runs in this workspace, its 404 that the workspace holds
+ * no such connection. The proxy's own answers carry `error` (e.g. its 409 while a workspace
+ * switch runs) and keep that message.
  */
-function refreshFailed(response: Response, url: string): Error {
-	if (response.status === 409) return new RefreshRunningError(url);
-	if (response.status === 404) {
+async function refreshFailed(response: Response, url: string): Promise<Error> {
+	let body: { detail?: unknown; error?: unknown } | undefined;
+	try {
+		body = await response.json();
+	} catch {
+		body = undefined;
+	}
+	const fromBackend = typeof body?.detail === 'string';
+	if (response.status === 409 && fromBackend) return new RefreshRunningError(url);
+	if (response.status === 404 && fromBackend) {
 		return new ApiError('Connection not found in this workspace', 404, url);
 	}
-	return new Error(`Error performing POST request ${url}`);
+	if (typeof body?.error === 'string' && body.error.trim()) {
+		return new ApiError(body.error, response.status, url);
+	}
+	const status = `${response.status} ${response.statusText}`.trim();
+	return new ApiError(`The refresh was not started (${status})`, response.status, url);
 }
 
 export async function refreshConnectionByUri(
@@ -69,7 +82,7 @@ export async function refreshConnectionByUri(
 		}
 	});
 	if (!response.ok) {
-		throw refreshFailed(response, url);
+		throw await refreshFailed(response, url);
 	}
 	return true;
 }
@@ -83,9 +96,9 @@ export const REFRESH_WAIT_LIMIT_MS = 60_000;
  * running: `GET /connections/refresh/status`. It runs from the refresh's answer until the
  * connection starts and property updates it queued have ended.
  */
-export async function getRefreshStatus(): Promise<boolean> {
+export async function getRefreshStatus(signal?: AbortSignal): Promise<boolean> {
 	const url = `${API_BASE_URL}?endpoint=connections/refresh/status`;
-	const response = await authenticatedFetch(url);
+	const response = await authenticatedFetch(url, signal ? { signal } : undefined);
 	if (!response.ok) {
 		throw new Error(`Error performing GET request ${url}`);
 	}
@@ -106,7 +119,8 @@ export type RefreshOutcome = 'done' | 'still-running' | 'unknown' | 'cancelled';
 
 /**
  * Waits for the refresh started before (by `refreshConnections` or `refreshConnectionByUri`) by
- * polling its status until it is idle, instead of waiting a fixed time (X-05).
+ * polling its status until it is idle, instead of waiting a fixed time (X-05). The time limit
+ * also bounds a status read under way: one that hasn't answered by then is aborted.
  */
 export async function waitForRefresh(
 	options: { stop?: () => boolean; intervalMs?: number; limitMs?: number } = {}
@@ -120,12 +134,28 @@ export async function waitForRefresh(
 	for (;;) {
 		if (stop()) return 'cancelled';
 		let running: boolean;
+		const controller = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timedOut = new Promise<'timed-out'>((resolve) => {
+			timer = setTimeout(
+				() => {
+					controller.abort();
+					resolve('timed-out');
+				},
+				Math.max(0, deadline - Date.now())
+			);
+		});
 		try {
-			running = await getRefreshStatus();
+			const read = await Promise.race([getRefreshStatus(controller.signal), timedOut]);
+			if (read === 'timed-out') return stop() ? 'cancelled' : 'still-running';
+			running = read;
 		} catch (err) {
 			if (isStaleResponse(err) || stop()) return 'cancelled';
+			if (controller.signal.aborted) return 'still-running';
 			console.error('Error reading the refresh status:', err);
 			return 'unknown';
+		} finally {
+			clearTimeout(timer);
 		}
 		if (stop()) return 'cancelled';
 		if (!running) return 'done';

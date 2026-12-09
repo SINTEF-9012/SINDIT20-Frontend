@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { nodeClasses, selectedWorkspace } from '$lib/stores';
-import { RefreshRunningError } from '$lib/errors';
+import { ApiError, RefreshRunningError } from '$lib/errors';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import type { RefreshOutcome } from '$apis/sindit-backend/connection';
 
@@ -30,6 +30,7 @@ vi.mock('$apis/sindit-backend/kg', async (importOriginal) => ({
 
 import SessionHarness from './harness/SessionHarness.svelte';
 import ConnectionsPage from '../routes/connections/+page.svelte';
+import { testAfterSave } from '$lib/utils/connection-refresh';
 
 let container: HTMLElement;
 let toastState: ToastState;
@@ -173,5 +174,120 @@ describe('connections page test (X-05)', () => {
 			])
 		);
 		expect(toasts().some(([, level]) => level === 'error')).toBe(false);
+	});
+});
+
+describe('connections page test, more than one (X-05)', () => {
+	const other = { ...broker(false), uri: 'http://sindit#ws-a/historian', label: 'Historian' };
+	const testButtons = () =>
+		[...container.querySelectorAll<HTMLButtonElement>('button[title="Test connection"]')].map(
+			(b) => ({ disabled: b.disabled, text: b.textContent?.trim() })
+		);
+
+	it("one test's 409 does not clear another's busy indicator", async () => {
+		api.getAllNodesByClass.mockResolvedValue([broker(false), other]);
+		await open();
+		await waitFor(() => expect(container.textContent).toContain('Historian'));
+		heldRefresh();
+		const [first, second] = container.querySelectorAll<HTMLButtonElement>(
+			'button[title="Test connection"]'
+		);
+		await fireEvent.click(first);
+		await waitFor(() => expect(api.waitForRefresh).toHaveBeenCalledTimes(1));
+
+		api.refreshConnectionByUri.mockRejectedValue(new RefreshRunningError('/api/proxy'));
+		await fireEvent.click(second);
+		await waitFor(() => expect(toasts().map(([t]) => t)).toContain('Refresh Already Running'));
+
+		expect(testButtons()[0]).toMatchObject({ disabled: true, text: 'Testing...' });
+		expect(testButtons()[1].disabled).toBe(false);
+	});
+
+	it('a 404 (deleted elsewhere) says so and reads the list again', async () => {
+		await open();
+		api.refreshConnectionByUri.mockRejectedValue(
+			new ApiError('Connection not found in this workspace', 404, '/api/proxy')
+		);
+		api.getAllNodesByClass.mockClear().mockResolvedValue([]);
+		await fireEvent.click(testButton());
+		await waitFor(() =>
+			expect(toasts()).toContainEqual([
+				'Test Failed',
+				'error',
+				'"Broker A" is no longer in this workspace.'
+			])
+		);
+		await waitFor(() => expect(api.getAllNodesByClass).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(container.textContent).not.toContain('Broker A'));
+	});
+});
+
+describe('test after a save in the create and update dialogs (X-05)', () => {
+	const run = () => {
+		const reload = vi.fn().mockResolvedValue(undefined);
+		const notify = vi.fn();
+		const done = testAfterSave('http://sindit#ws-a/broker', 'Broker A', true, {
+			stop: () => false,
+			reload,
+			notify
+		});
+		return { reload, notify, done };
+	};
+
+	it('reads the list again after the refresh status says it ended', async () => {
+		const finish = heldRefresh();
+		const { reload, notify, done } = run();
+		await waitFor(() => expect(api.waitForRefresh).toHaveBeenCalledTimes(1));
+		expect(api.refreshConnectionByUri).toHaveBeenCalledWith('http://sindit#ws-a/broker', true);
+		expect(reload).not.toHaveBeenCalled();
+		finish('done');
+		await done;
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(notify).not.toHaveBeenCalled();
+	});
+
+	it('reads the list again also when the refresh was refused (409), and says so', async () => {
+		api.refreshConnectionByUri.mockRejectedValue(new RefreshRunningError('/api/proxy'));
+		const { reload, notify, done } = run();
+		await done;
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(notify).toHaveBeenCalledWith([
+			'Refresh Already Running',
+			expect.stringContaining('Broker A'),
+			'info'
+		]);
+	});
+
+	it('reads the list again for a connection deleted elsewhere (404), and says so', async () => {
+		api.refreshConnectionByUri.mockRejectedValue(
+			new ApiError('Connection not found in this workspace', 404, '/api/proxy')
+		);
+		const { reload, notify, done } = run();
+		await done;
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(notify).toHaveBeenCalledWith([
+			'Test Failed',
+			'"Broker A" is no longer in this workspace.',
+			'error'
+		]);
+	});
+
+	it.each([
+		['still-running', 'Test Still Running'],
+		['unknown', 'Test Status Unknown']
+	] as const)('warns when the test has not ended (%s)', async (outcome, title) => {
+		api.waitForRefresh.mockResolvedValue(outcome);
+		const { reload, notify, done } = run();
+		await done;
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(notify).toHaveBeenCalledWith([title, expect.stringContaining('Broker A'), 'warning']);
+	});
+
+	it('does nothing more once the session or workspace ended', async () => {
+		api.waitForRefresh.mockResolvedValue('cancelled');
+		const { reload, notify, done } = run();
+		await done;
+		expect(reload).not.toHaveBeenCalled();
+		expect(notify).not.toHaveBeenCalled();
 	});
 });

@@ -10,10 +10,14 @@ const api = vi.hoisted(() => ({
 	createConnectionNode: vi.fn(),
 	refreshConnectionByUri: vi.fn(),
 	waitForRefresh: vi.fn(),
+	getAllNodesByClass: vi.fn(),
 	listSecretPaths: vi.fn(),
 	getWorkspace: vi.fn()
 }));
-vi.mock('$apis/sindit-backend/kg', () => ({ createConnectionNode: api.createConnectionNode }));
+vi.mock('$apis/sindit-backend/kg', () => ({
+	createConnectionNode: api.createConnectionNode,
+	getAllNodesByClass: api.getAllNodesByClass
+}));
 vi.mock('$apis/sindit-backend/connection', () => ({
 	refreshConnectionByUri: api.refreshConnectionByUri,
 	waitForRefresh: api.waitForRefresh
@@ -62,6 +66,7 @@ beforeEach(() => {
 	api.createConnectionNode.mockReset().mockResolvedValue({ result: true });
 	api.refreshConnectionByUri.mockReset().mockResolvedValue(true);
 	api.waitForRefresh.mockReset().mockResolvedValue('cancelled');
+	api.getAllNodesByClass.mockReset().mockResolvedValue([]);
 	api.listSecretPaths.mockReset().mockResolvedValue({ secret_paths: [] });
 	api.getWorkspace.mockReset().mockResolvedValue({ uri: 'http://ws#' });
 });
@@ -183,5 +188,7 @@ describe('create-connection modal, refresh after create (X-05)', () => {
 			)
 		);
 		expect(api.waitForRefresh).not.toHaveBeenCalled();
+		// The list is read again all the same, so the saved connection shows
+		await waitFor(() => expect(api.getAllNodesByClass).toHaveBeenCalledTimes(1));
 	});
 });
