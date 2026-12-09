@@ -9,7 +9,7 @@
 	import type { ConnectionType } from '$lib/types';
 	import { getApiBaseUri } from '$lib/utils/uri';
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
-	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
+	import { testAfterSave } from '$lib/utils/connection-refresh';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 
 	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
@@ -181,15 +181,12 @@
 			toastState.add('Connection Created', `Connection "${form.label}" has been created.`, 'info');
 			modalStore.close();
 			// Trigger backend refresh for this specific connection so isConnected is populated
-			try {
-				await refreshConnectionByUri(created.id);
-				await new Promise((resolve) => setTimeout(resolve, 1500));
-				// Not for a session or workspace that ended meanwhile
-				if (!isCurrentScope(scope)) return;
-				await connectionsState.updateConnectionsFromBackend();
-			} catch (_) {
-				/* non-critical */
-			}
+			// The save is done and the dialog closed: the test's outcome comes as a message
+			await testAfterSave(created.id, form.label.trim(), false, {
+				stop: () => !isCurrentScope(scope),
+				reload: () => connectionsState.updateConnectionsFromBackend(),
+				notify: (message) => toastState.add(...message)
+			});
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;

@@ -11,7 +11,7 @@ const PUBLIC_PATHS = new Set(['health/live', 'health/ready', 'openapi.json']);
 
 /** Reached with a session: a path is allowed if it equals an entry or starts with `<entry>/`. */
 const ALLOWED: Record<string, readonly string[]> = {
-	GET: ['kg', 'dataspace', 'vault', 'ws', 'metamodel', 'users/me'],
+	GET: ['kg', 'dataspace', 'vault', 'ws', 'metamodel', 'users/me', 'connections/refresh/status'],
 	POST: ['kg', 'dataspace', 'vault', 'ws', 'connection', 'connections'],
 	DELETE: ['kg', 'dataspace']
 };

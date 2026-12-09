@@ -112,3 +112,14 @@ export class WorkspaceSwitchRunningError extends SinditError {
 		);
 	}
 }
+
+/**
+ * A refresh of the user's connections and properties in this workspace is running already: the
+ * backend answers another one with 409 (X-05). Not a failure: the page says so and the user can
+ * start it again when the running one has ended.
+ */
+export class RefreshRunningError extends SinditError {
+	constructor(url: string) {
+		super('A refresh is already running', 'REFRESH_RUNNING', { url });
+	}
+}

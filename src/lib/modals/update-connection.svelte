@@ -7,7 +7,7 @@
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
 	import type { Connection, ConnectionType } from '$lib/types';
 	import { updateNode } from '$apis/sindit-backend/kg';
-	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
+	import { testAfterSave } from '$lib/utils/connection-refresh';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 	import { putIfChanged } from '$lib/utils/edit-form';
 
@@ -150,15 +150,12 @@
 			toastState.add('Connection Updated', `"${form.label}" has been updated.`, 'info');
 			modalStore.close();
 			// Re-test so isConnected reflects any host/port/credential changes
-			try {
-				await refreshConnectionByUri(connection.id, true);
-				await new Promise((resolve) => setTimeout(resolve, 1500));
-				// Not for a session or workspace that ended meanwhile
-				if (!isCurrentScope(scope)) return;
-				await connectionsState.updateConnectionsFromBackend();
-			} catch (_) {
-				/* non-critical */
-			}
+			// The save is done and the dialog closed: the test's outcome comes as a message
+			await testAfterSave(connection.id, form.label.trim(), true, {
+				stop: () => !isCurrentScope(scope),
+				reload: () => connectionsState.updateConnectionsFromBackend(),
+				notify: (message) => toastState.add(...message)
+			});
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;

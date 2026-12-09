@@ -12,11 +12,13 @@ const api = vi.hoisted(() => ({
 	listWorkspaces: vi.fn(),
 	getWorkspace: vi.fn(),
 	listSecretPaths: vi.fn(),
-	refreshConnections: vi.fn()
+	refreshConnections: vi.fn(),
+	waitForRefresh: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/connection', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$apis/sindit-backend/connection')>()),
-	refreshConnections: api.refreshConnections
+	refreshConnections: api.refreshConnections,
+	waitForRefresh: api.waitForRefresh
 }));
 vi.mock('$apis/sindit-backend/kg', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$apis/sindit-backend/kg')>()),
@@ -146,6 +148,7 @@ describe('a list page whose load fails (FE-26)', () => {
 	it('Connections: a list read that fails after Refresh is shown as a load error', async () => {
 		api.getAllNodesByClass.mockResolvedValue([]);
 		api.refreshConnections.mockResolvedValue({});
+		api.waitForRefresh.mockResolvedValue('done');
 		open(ConnectionsPage);
 		await waitFor(() =>
 			expect(container.textContent).toContain('Create your first data connection')
@@ -154,8 +157,9 @@ describe('a list page whose load fails (FE-26)', () => {
 		api.getAllNodesByClass.mockRejectedValue(new Error('Bad Gateway'));
 		await fireEvent.click(container.querySelector('button[title="Refresh Connections"]')!);
 
-		// The page reads the list a second after the backend refresh
-		await waitFor(() => expect(alertText()).toContain('could not be loaded'), { timeout: 3000 });
+		// The page reads the list once the refresh status says the refresh ended
+		await waitFor(() => expect(alertText()).toContain('could not be loaded'));
+		expect(api.waitForRefresh).toHaveBeenCalledTimes(1);
 		expect(showsEmptyState()).toBe(false);
 	});
 

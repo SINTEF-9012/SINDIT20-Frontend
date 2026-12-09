@@ -8,11 +8,13 @@ import type { Connection } from '$lib/types';
 const api = vi.hoisted(() => ({
 	updateNode: vi.fn(),
 	refreshConnectionByUri: vi.fn(),
+	waitForRefresh: vi.fn(),
 	listSecretPaths: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/kg', () => ({ updateNode: api.updateNode }));
 vi.mock('$apis/sindit-backend/connection', () => ({
-	refreshConnectionByUri: api.refreshConnectionByUri
+	refreshConnectionByUri: api.refreshConnectionByUri,
+	waitForRefresh: api.waitForRefresh
 }));
 vi.mock('$apis/sindit-backend/vault', () => ({ listSecretPaths: api.listSecretPaths }));
 
@@ -53,6 +55,7 @@ async function open(conn: Connection) {
 beforeEach(async () => {
 	api.updateNode.mockReset().mockResolvedValue({ result: true });
 	api.refreshConnectionByUri.mockReset().mockResolvedValue(true);
+	api.waitForRefresh.mockReset().mockResolvedValue('cancelled');
 	api.listSecretPaths.mockReset().mockResolvedValue({ secret_paths: [] });
 });
 
