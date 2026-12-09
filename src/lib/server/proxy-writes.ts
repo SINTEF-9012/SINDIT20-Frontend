@@ -22,19 +22,6 @@ type Gate = {
 
 const gates = new Map<string, Gate>();
 
-// Switches started so far, and the number of the last one of each user (one entry per user
-// who has switched in this process): a write whose user is only known after it waited can
-// tell whether a switch of that user started meanwhile
-let switchCount = 0;
-const lastSwitch = new Map<string, number>();
-
-/** A mark of now, to pass to `switchedSince` later. */
-export const switchMark = (): number => switchCount;
-
-/** Whether a switch of `user` started after `mark` (from `switchMark`). */
-export const switchedSince = (user: string, mark: number): boolean =>
-	(lastSwitch.get(user) ?? 0) > mark;
-
 function gateOf(user: string): Gate {
 	let gate = gates.get(user);
 	if (!gate) {
@@ -113,7 +100,6 @@ export async function runSwitch<T>(user: string, doSwitch: () => Promise<T>): Pr
 	}
 	let finished!: () => void;
 	gate.switching = new Promise((resolve) => (finished = resolve));
-	lastSwitch.set(user, ++switchCount);
 	try {
 		if (gate.writes > 0) {
 			await new Promise<void>((resolve) => gate.whenNoWrites.push(resolve));

@@ -6,6 +6,7 @@ import {
 	NetworkError,
 	SIGN_IN_ENDED_HEADER,
 	StaleResponseError,
+	TOKENS_RENEWED_HEADER,
 	WorkspaceSwitchRunningError
 } from '$lib/errors';
 import {
@@ -52,6 +53,11 @@ export async function authenticatedFetch(
 		let response: Response;
 		try {
 			response = await fetch(url, options);
+			// The proxy only renewed the sign-in's tokens (it could not tell whose request this
+			// is, e.g. after it restarted): send the request once more, with the new cookies
+			if (response.headers.get(TOKENS_RENEWED_HEADER) === 'true' && isCurrentScope(scope)) {
+				response = await fetch(url, options);
+			}
 		} finally {
 			finished();
 		}

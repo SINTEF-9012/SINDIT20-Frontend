@@ -34,8 +34,8 @@ Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh
   the server process: per sign-in, from its sign-in, the user, the newest pair until its
   refresh token expires, and the SHA-256 hash of each spent token with that token's own
   expiry (a spent token is never sent again, and gets the newest pair only until it would
-  have expired, or for two minutes if it was issued before a restart of the proxy; a
-  request with it after that answers 409 with `x-sindit-sign-in-ended`, which the page drops,
+  have expired; one issued before a restart of the proxy, whose expiry the proxy never saw,
+  gets none; a request with it then answers 409 with `x-sindit-sign-in-ended`, which the page drops,
   and the sign-in's cookies stay); a refresh token is sent by one request at a time, also one the proxy does
   not know as the sign-in's (it shares nothing with the sign-in's tokens). A sign-out or a
   new sign-in forgets the sign-in at once. So one frontend process must serve a sign-in.
@@ -59,9 +59,11 @@ Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh
   proxy process noted at sign-in (the access token's `preferred_username`, else `sub`, else
   the username), else by the one the access token names (read without checking it; the
   backend checks it), so the access token cookie lives as long as the refresh token; without
-  either (a proxy restarted and the cookie evicted) the proxy refreshes first to learn the
-  user, and refuses a write (409) if a switch of that user started meanwhile; a token that
-  is not a JWT groups the request by its sign-in id.
+  either (a proxy restarted and the cookie evicted) the proxy does not send the request: it
+  only refreshes, sets the new token cookies once the refresh has answered and while the
+  sign-in is active, and answers 503 with `x-sindit-tokens-renewed`, and the page sends the
+  request once more (owner's decision of 2026-12-09); a token that is not a JWT groups the
+  request by its sign-in id.
 - Tokens are sent in JSON bodies only; logs name paths and failure kinds, never tokens.
 
 Known limits: a refresh that times out may have been spent by the backend; the next refresh

@@ -4,6 +4,7 @@ import {
 	AuthError,
 	SIGN_IN_ENDED_HEADER,
 	StaleResponseError,
+	TOKENS_RENEWED_HEADER,
 	WorkspaceSwitchRunningError
 } from '$lib/errors';
 import {
@@ -229,5 +230,47 @@ describe('an unconfirmed workspace across a reload (FE-05)', () => {
 		);
 		expect(get(reloaded.workspaceUnconfirmed)).toBe(false);
 		expect(sessionStorage.length).toBe(0);
+	});
+});
+
+describe('a request the proxy did not send, renewing the tokens only (X-03)', () => {
+	const renewed = () =>
+		new Response(JSON.stringify({ error: 'renewed' }), {
+			status: 503,
+			headers: { [TOKENS_RENEWED_HEADER]: 'true' }
+		});
+
+	it('sends the request once more with the same body', async () => {
+		fetchMock.mockResolvedValueOnce(renewed()).mockResolvedValueOnce(new Response('{}'));
+		const options = { method: 'POST', body: JSON.stringify({ label: 'a' }) };
+
+		const res = await authenticatedFetch('/api/proxy?endpoint=kg/node', options);
+
+		expect(res.status).toBe(200);
+		expect(fetchMock.mock.calls).toEqual([
+			['/api/proxy?endpoint=kg/node', options],
+			['/api/proxy?endpoint=kg/node', options]
+		]);
+	});
+
+	it('sends it once more only once', async () => {
+		fetchMock.mockImplementation(async () => renewed());
+
+		const res = await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
+
+		expect(res.status).toBe(503);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not send it again after a sign-out', async () => {
+		const answer = deferred<Response>();
+		fetchMock.mockReturnValueOnce(answer.promise);
+		const request = authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' });
+
+		endScope('sign-out');
+		answer.resolve(renewed());
+
+		await expect(request).rejects.toBeInstanceOf(StaleResponseError);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 });

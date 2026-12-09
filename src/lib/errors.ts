@@ -92,6 +92,13 @@ export class StaleResponseError extends SinditError {
  */
 export const SIGN_IN_ENDED_HEADER = 'x-sindit-sign-in-ended';
 
+/**
+ * Header of the proxy's 503 to a request it did not send because it first had to renew the
+ * sign-in's tokens to learn whose request it is (X-03): the answer carries the new token
+ * cookies, and the page sends the request once more.
+ */
+export const TOKENS_RENEWED_HEADER = 'x-sindit-tokens-renewed';
+
 /** Whether `error` is an answer dropped because its session scope ended. */
 export function isStaleResponse(error: unknown): error is StaleResponseError {
 	return error instanceof StaleResponseError;

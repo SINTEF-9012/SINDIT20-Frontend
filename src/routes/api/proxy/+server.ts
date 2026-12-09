@@ -7,14 +7,7 @@
 import { json, type Cookies } from '@sveltejs/kit';
 import { env as envPublic } from '$env/dynamic/public';
 import { resolveProxyTarget, type ProxyTarget } from '$lib/server/proxy-endpoint';
-import {
-	afterSwitch,
-	runSwitch,
-	runWrite,
-	switchedSince,
-	switchMark,
-	SwitchInProgress
-} from '$lib/server/proxy-writes';
+import { afterSwitch, runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
 import { endSignIn, hasEnded, requestStarted } from '$lib/server/proxy-sessions';
 import {
 	forgetSignInTokens,
@@ -26,7 +19,7 @@ import {
 	type RefreshResult,
 	type TokenPair
 } from '$lib/server/proxy-refresh';
-import { SIGN_IN_ENDED_HEADER } from '$lib/errors';
+import { SIGN_IN_ENDED_HEADER, TOKENS_RENEWED_HEADER } from '$lib/errors';
 import { randomUUID } from 'node:crypto';
 
 // Workspaces - SINDIT API endpoints
@@ -451,26 +444,12 @@ async function handleProxy({
 		dropOtherSignIns(cookies, session);
 		// Requests are ordered per user around a workspace switch: the user this process signed
 		// in or refreshed, else the one the access token names
-		let user = userOfSignIn(session) ?? userOf(tokens.access);
+		const user = userOfSignIn(session) ?? userOf(tokens.access);
+		// Neither (the proxy restarted and the access token cookie is gone): the request cannot
+		// be ordered around a switch of its user, so it is not sent. The proxy only renews the
+		// tokens, which name the user, and the page sends the request once more with them.
 		if (!user && !tokens.access && tokens.refresh) {
-			// Neither (the proxy restarted and the access token cookie is gone): refresh first to
-			// learn the user. A write of that user is refused if a switch of theirs started
-			// meanwhile, as it may have been meant for the workspace left (FE-05).
-			const mark = switchMark();
-			const result = await refreshFor(session, tokens.refresh, undefined);
-			if (hasEnded(session)) return signInEndedResponse();
-			if (result.kind === 'stale') return staleRequestResponse();
-			if (result.kind === 'rejected') {
-				removeTokens(cookies, session);
-				return notSignedIn();
-			}
-			if (result.kind === 'failed') throw result.error;
-			tokens = { access: result.pair.access, refresh: result.pair.refresh, store: result.pair };
-			storeTokens(cookies, session, result.pair);
-			user = userOf(result.pair.access);
-			if (user) noteUser(session, user);
-			if (user && method !== 'GET' && target.path !== 'ws/switch' && switchedSince(user, mark))
-				throw new SwitchInProgress();
+			return await renewOnly(session, tokens.refresh, cookies);
 		}
 		// Without a user (a token that is not a JWT) the request is grouped by its sign-in
 		const key = user ?? `sign-in ${session}`;
@@ -508,6 +487,27 @@ async function handleProxy({
 	} finally {
 		finished();
 	}
+}
+
+// Renews the tokens of a request whose user is not known, without sending the request: the
+// new cookies are set only once the refresh has answered and while the sign-in is active,
+// and the answer (503, TOKENS_RENEWED_HEADER) tells the page to send the request once more.
+async function renewOnly(session: string, refresh: string, cookies: Pick<Cookies, 'set'>) {
+	const result = await refreshFor(session, refresh, undefined);
+	if (hasEnded(session)) return signInEndedResponse();
+	if (result.kind === 'stale') return staleRequestResponse();
+	if (result.kind === 'rejected') {
+		removeTokens(cookies, session);
+		return notSignedIn();
+	}
+	if (result.kind === 'failed') throw result.error;
+	storeTokens(cookies, session, result.pair);
+	const user = userOf(result.pair.access);
+	if (user) noteUser(session, user);
+	return json(
+		{ error: 'Your session was renewed. Please try again.' },
+		{ status: 503, headers: { [TOKENS_RENEWED_HEADER]: 'true' } }
+	);
 }
 
 // New tokens for a request of `session` refused with `access` (see refreshOnce)

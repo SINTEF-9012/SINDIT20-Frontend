@@ -2,7 +2,7 @@ import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST } from '../routes/api/proxy/+server';
 import { rememberedSignIns } from '$lib/server/proxy-sessions';
 import { forgetSignInTokens, rememberedRefreshes } from '$lib/server/proxy-refresh';
-import { SIGN_IN_ENDED_HEADER } from '$lib/errors';
+import { SIGN_IN_ENDED_HEADER, TOKENS_RENEWED_HEADER } from '$lib/errors';
 import { testAccessToken } from './harness/sign-in-cookies';
 
 // Sign-in with refresh tokens (X-03, decision 13) and sign-in ids (FE-11). The proxy keeps
@@ -764,28 +764,58 @@ describe('review round 3 of !38 (X-03)', () => {
 		expect(await (await b.send('GET', 'kg/nodes')).json()).toEqual({ token: alice(2) });
 	});
 
-	it('gives a token first rotated after a restart the newer pair only briefly', async () => {
-		vi.useFakeTimers({ toFake: ['Date'] });
+	it('gives a token first rotated after a restart no newer pair, and never sends it again', async () => {
 		const b = browser();
 		await b.signIn('alice');
 		restart(b);
 		expired.add(alice(1));
 		await b.start('GET', 'kg/nodes').response; // never arrives
-		vi.setSystemTime(Date.now() + 3 * 60_000);
 
-		const res = await b.send('GET', 'kg/nodes');
+		// Its expiry is not known here: no grace period (round 4, finding 5)
+		const late = b.start('GET', 'kg/nodes');
+		const res = await late.response;
 
 		expect(res.status).toBe(409);
+		expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
+		expect(late.setCookies()).toEqual([]);
 		expect(refreshesSent).toEqual(['alice-refresh-1']);
+		expect(reusedTokens).toEqual([]);
+	});
+});
+
+describe('review round 4 of !38 (X-03)', () => {
+	// The proxy process restarts and the browser no longer has the access token cookie: the
+	// proxy cannot tell whose request it is
+	const restartWithoutAccess = (b: ReturnType<typeof browser>) => {
+		forgetSignInTokens(b.jar.get('session_id'));
+		b.jar.delete(`api_token_${b.jar.get('session_id')}`);
+	};
+
+	it('only renews the tokens of a request whose user it cannot tell, which the page sends again', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		restartWithoutAccess(b);
+
+		const res = await b.send('POST', 'kg/node', {});
+
+		expect(res.status).toBe(503);
+		expect(res.headers.get(TOKENS_RENEWED_HEADER)).toBe('true');
+		expect(backendUrls.some((url) => url.includes('/kg/node'))).toBe(false);
+		expect(b.token()).toBe(alice(2));
+		expect(b.refresh()).toBe('alice-refresh-2');
+
+		// Sent once more, with the new tokens and without another refresh (finding 13)
+		expect(await (await b.send('POST', 'kg/node', {})).json()).toEqual({ token: alice(2) });
+		expect(refreshesSent).toEqual(['alice-refresh-1']);
+		expect(tokensSent).toEqual([alice(2)]);
 	});
 
-	it('refuses a write whose user a refresh had to tell when that user switched meanwhile', async () => {
+	it('sends no write whose user it learnt while a switch of that user ran (finding 2)', async () => {
 		const first = browser();
 		await first.signIn('alice');
 		const second = browser();
 		await second.signIn('alice');
-		restart(first);
-		first.jar.delete(`api_token_${first.jar.get('session_id')}`);
+		restartWithoutAccess(first);
 		const hold = holdNextRefresh();
 
 		const write = first.start('POST', 'kg/node', {});
@@ -795,11 +825,29 @@ describe('review round 3 of !38 (X-03)', () => {
 		const res = await write.response;
 		write.arrive();
 
-		expect(res.status).toBe(409);
+		expect(res.status).toBe(503);
 		expect(backendUrls.some((url) => url.includes('/kg/node'))).toBe(false);
-		// The refreshed tokens are kept, and the next write goes through
 		expect(first.refresh()).toBe('alice-refresh-3');
-		expect((await first.send('POST', 'kg/node', {})).status).toBe(200);
+	});
+
+	it('sets no token cookies when the sign-in ends during the renewal (finding 12)', async () => {
+		const b = browser();
+		await b.signIn('alice');
+		restartWithoutAccess(b);
+		const hold = holdNextRefresh();
+
+		const write = b.start('POST', 'kg/node', {});
+		await hold.requested.promise;
+		await b.signOut();
+		hold.release.resolve();
+		const res = await write.response;
+		write.arrive();
+
+		expect(res.status).toBe(409);
+		expect(res.headers.get(SIGN_IN_ENDED_HEADER)).toBe('true');
+		expect(write.setCookies()).toEqual([]);
+		expect(b.tokenCookies()).toEqual([]);
+		expect(backendUrls.some((url) => url.includes('/kg/node'))).toBe(false);
 	});
 });
 

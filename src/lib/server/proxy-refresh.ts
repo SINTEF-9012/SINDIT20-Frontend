@@ -14,7 +14,7 @@
 // The state lives in this server process, like the registries in ./proxy-sessions and
 // ./proxy-writes: the guarantee holds when one proxy process serves a sign-in (as the Docker
 // image runs it, `node build`). Per sign-in it keeps the SHA-256 digests of the refresh tokens
-// it spent, each with that token's own expiry, the newest pair (needed to answer late
+// it spent, each with that token's own expiry if it saw that token issued, the newest pair (needed to answer late
 // requests) and the user it signed in as, from the sign-in until the newest refresh token
 // expires; a sign-in that ends is forgotten at once.
 
@@ -46,8 +46,11 @@ type SignInTokens = {
 	running: string | null;
 	/** The newest pair, its refresh token's digest, and when that token expires (ms). */
 	latest: { pair: TokenPair; digest?: string; until: number } | null;
-	/** Digests of spent refresh tokens, each with the time (ms) that token itself expired. */
-	spent: Map<string, number>;
+	/**
+	 * Digests of spent refresh tokens, each with the time (ms) that token itself expires, or
+	 * null if this process did not see it issued (only kept so it is never sent again).
+	 */
+	spent: Map<string, number | null>;
 	/** Digest of a refresh token the backend refused, until the time (ms) it is forgotten. */
 	rejected: { digest: string; until: number } | null;
 };
@@ -56,9 +59,6 @@ type SignInTokens = {
 const DEFAULT_LIFETIME_S = 8 * 60 * 60;
 // A refused token is remembered briefly, so its late requests do not send it again
 const REJECTED_REMEMBER_MS = 10 * 60 * 1000;
-// How long a token rotated here without a known expiry (first seen after a restart of the
-// proxy) gets the newest pair: the backend accepted it then, so it lived at least that long
-const UNVERIFIED_GRACE_MS = 2 * 60 * 1000;
 // Sign-ins whose state has expired are looked for at most this often
 const SWEEP_INTERVAL_MS = 60 * 1000;
 
@@ -128,12 +128,13 @@ export function userOfSignIn(id: string): string | undefined {
 
 /**
  * The newest pair of sign-in `id` if `refresh` is a token this process has spent for it and
- * that token has not expired: a request still carrying it uses that pair instead.
+ * that token has not expired (by the expiry recorded when it was issued here): a request
+ * still carrying it uses that pair instead.
  */
 export function newerPair(id: string, refresh: string): TokenPair | undefined {
 	const tokens = stateOf(id);
 	const expires = tokens?.spent.get(digest(refresh));
-	if (!tokens?.latest || expires === undefined || expires <= Date.now()) return undefined;
+	if (!tokens?.latest || expires == null || expires <= Date.now()) return undefined;
 	return tokens.latest.pair;
 }
 
@@ -183,10 +184,11 @@ export async function refreshOnce(
 	let spending = presented;
 	if (tokens && spentExpires !== undefined) {
 		// A spent token is never sent again. Without a newer pair the sign-in is over; after
-		// its own expiry it gets nothing, but the sign-in (whose newer cookies the browser may
-		// hold by now) goes on
+		// its own expiry, or without a known one (not seen issued here, e.g. issued before a
+		// restart of the proxy), it gets nothing, but the sign-in (whose newer cookies the
+		// browser may hold by now) goes on
 		if (!tokens.latest) return { kind: 'rejected' };
-		if (spentExpires <= now) return { kind: 'stale' };
+		if (spentExpires === null || spentExpires <= now) return { kind: 'stale' };
 		// The sign-in is refreshing its newest token: use that refresh's result
 		const running = tokens.running && refreshing.get(tokens.running);
 		if (running) return running;
@@ -204,16 +206,15 @@ export async function refreshOnce(
 		rejected: null
 	};
 	if (!tokens) signIns.set(id, state);
-	// When the spent token expires, as recorded when it was issued; not seen issued here, it
-	// gets the newest pair only briefly
-	const spentUntil =
-		state.latest?.digest === spending ? state.latest.until : now + UNVERIFIED_GRACE_MS;
+	// When the spent token expires, as recorded when it was issued; none if not seen issued
+	// here: its digest is then kept only so it is never sent again
+	const spentUntil = state.latest?.digest === spending ? state.latest.until : null;
 	state.running = spending;
 	return spend(spending, token, send, (outcome) => {
 		state.running = null;
 		if (outcome.kind === 'pair') {
 			const latest = latestOf(outcome.pair);
-			state.spent.set(spending, Math.min(spentUntil, latest.until));
+			state.spent.set(spending, spentUntil === null ? null : Math.min(spentUntil, latest.until));
 			state.latest = latest;
 			state.rejected = null;
 		} else if (outcome.kind === 'rejected') {
