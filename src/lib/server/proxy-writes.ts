@@ -1,6 +1,8 @@
-// The backend keeps one active workspace per user, and a workspace switch changes it for every
-// request of that user that follows (FE-05). The proxy orders a user's requests around a
-// switch, so the workspace a request reaches is the one the page saw when it sent it:
+// The backend keeps one default workspace per user, and a workspace switch changes it for every
+// request of that user that follows without an `X-Workspace` header (FE-05; a request with one
+// reaches the workspace it names, so the proxy leaves it out of this ordering, X-06). The
+// proxy orders a user's requests without the header around a switch, so the workspace such a
+// request reaches is the one the page saw when it sent it:
 // - a switch waits until the writes the proxy is handling for that user have finished
 //   (including their retry after a token renewal), also when the page's connection to the
 //   proxy broke and the page no longer waits for them;

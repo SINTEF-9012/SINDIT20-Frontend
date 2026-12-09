@@ -24,6 +24,7 @@
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
 	import LoadError from '$lib/components/load-error.svelte';
+	import { clearTabWorkspace, setTabWorkspace } from '$lib/tab-workspace';
 
 	const toastState = getToastState();
 
@@ -59,10 +60,11 @@
 		response: (data: { name: string }) => createWorkspace(data.name)
 	};
 
-	// A switch (or a create, which switches) runs one at a time for the whole app. From its
-	// start no write is sent, it waits for the writes already sent, and answers to earlier
-	// requests are dropped: the backend may switch before it answers (FE-05). The data shown
-	// stays until the backend has switched.
+	// A switch (or a create, which switches) runs one at a time in the tab. From its start no
+	// write is sent, it waits for the writes already sent, and answers to earlier requests are
+	// dropped (FE-05). The data shown stays until the backend has switched. A switch changes
+	// this tab's workspace and the default that new tabs start in (`POST /ws/switch`); other
+	// open tabs keep theirs (X-06).
 	async function selectWorkspace(workspace: Workspace) {
 		if (get(workspaceSwitching)) return;
 		const previous = get(selectedWorkspace);
@@ -72,9 +74,13 @@
 		try {
 			await writesSettled();
 			if (!isCurrentScope(scope)) return;
-			await switchWorkspace(workspace.uri);
+			const switched = await switchWorkspace(workspace.uri);
 			// Signed out meanwhile: nothing of this switch is shown
 			if (!isCurrentScope(scope)) return;
+			// The tab's requests name this workspace from now on
+			setTabWorkspace(
+				typeof switched?.uri === 'string' && switched.uri ? switched.uri : workspace.uri
+			);
 			// Clear the previous workspace's data; each page loads the new workspace's data
 			// when it needs it (FE-04)
 			session.reset('workspace');
@@ -101,9 +107,10 @@
 	}
 
 	/**
-	 * After a failed switch (or create): the backend may have switched with the answer lost.
-	 * Asks it which workspace is active before writes are allowed again; the data shown stays
-	 * only if that is still `previous`, otherwise it is cleared. Returns the active name. If it
+	 * After a failed switch (or create): asks the backend for the tab's workspace (the one the
+	 * tab names, still the previous one; or, for a tab without one, the default, which the
+	 * switch may have changed with the answer lost) before writes are allowed again; the data
+	 * shown stays only if that is still `previous`, otherwise it is cleared. Returns the active name. If it
 	 * couldn't be read, none is selected and writes stay refused until the active workspace
 	 * is known again (a switch, or a later lookup); switching to a workspace still works.
 	 */
@@ -171,10 +178,12 @@
 			// The backend is in the new workspace now: clear the previous one's data
 			session.reset('workspace');
 			const createdName = typeof created?.name === 'string' ? created.name : '';
-			if (createdName) {
+			const createdUri = typeof created?.uri === 'string' ? created.uri : '';
+			if (createdName && createdUri) {
 				// The backend's answer names the workspace it made active. Said as active, not
 				// created: another tab may have created it since the check (the switch creates
 				// or opens)
+				setTabWorkspace(createdUri);
 				selectedWorkspace.set(createdName);
 				isWorkspaceSelected.set(true);
 				setWorkspaceUnconfirmed(false);
@@ -184,7 +193,9 @@
 				toastState.add('Workspace Active', `Workspace "${createdName}" is now active.`, 'info');
 				return true;
 			}
-			// No name in the answer: select none until the backend has said which one is active
+			// No name or URI in the answer: select none until the backend has said which one is
+			// active. The switch made it the default, which a lookup without a tab workspace reads
+			clearTabWorkspace();
 			selectedWorkspace.set('');
 			isWorkspaceSelected.set(false);
 			// Writes wait until a lookup names the active workspace (this one, or a later one,

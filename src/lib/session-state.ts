@@ -2,6 +2,7 @@ import { getContext, setContext } from 'svelte';
 import { writable, type Readable } from 'svelte/store';
 import { StaleResponseError } from '$lib/errors';
 import { clearStoredPins } from '$lib/utils/canvas-pins';
+import { clearTabWorkspace } from '$lib/tab-workspace';
 import type { Nodes } from '$lib/components/states/nodes-state.svelte';
 import type { Properties } from '$lib/components/states/properties.svelte';
 import type { Connections } from '$lib/components/states/connections.svelte';
@@ -68,11 +69,13 @@ export function isCurrentLogin(noted: number): boolean {
 }
 
 /**
- * Called when a sign-in succeeds: requests of earlier sign-ins no longer speak for it, and
- * writes wait until a lookup names the active workspace (`setWorkspaceUnconfirmed`).
+ * Called when a sign-in succeeds: requests of earlier sign-ins no longer speak for it, the tab
+ * starts at the account's default workspace, and writes wait until a lookup names the tab's
+ * workspace (`setWorkspaceUnconfirmed`).
  */
 export function startLogin(): void {
 	login++;
+	clearTabWorkspace();
 	setWorkspaceUnconfirmed(true);
 }
 
@@ -85,9 +88,9 @@ export function restoreLogin(): void {
 	setWorkspaceUnconfirmed(true);
 }
 
-// A workspace switch (or a create, which switches) is running: one at a time, for the whole
-// app, since the backend keeps one active workspace per user and the answers to two switches
-// could arrive in either order. Writes wait for it (the backend may switch before it answers).
+// A workspace switch (or a create, which switches) is running in this tab: one at a time, as
+// the answers to two switches could arrive in either order. The tab's writes wait for it: they
+// name the tab's workspace (X-Workspace), which changes when the switch succeeds.
 const switching = writable(false);
 let switchToken = 0;
 
@@ -108,10 +111,11 @@ export function beginWorkspaceSwitch(): number {
 }
 
 // Writes sent and not yet answered, by the sign-in they were sent in: a switch waits for the
-// current sign-in's writes before it is sent, so a write meant for the previous workspace
-// can't reach the new one (the proxy also holds the switch until that user's writes it is
-// still handling have finished, which covers a write whose connection to the page broke).
-// Writes of an earlier sign-in belong to another user and don't hold a switch.
+// current sign-in's writes before it is sent, so their answers still belong to the workspace
+// shown. Each write names its workspace (X-Workspace), so it reaches that one whenever the
+// switch runs; writes without one (before the tab knew its workspace) use the default, and the
+// proxy holds the switch until those have finished (FE-05). Writes of an earlier sign-in
+// belong to another user and don't hold a switch.
 const pendingWrites = new Map<number, number>();
 let whenWritesSettle: Array<{ login: number; resolve: () => void }> = [];
 
@@ -190,9 +194,9 @@ export interface SessionStates {
 }
 
 /**
- * Why the scope ends: `sign-out` also forgets the sign-in, the active workspace, a running
- * switch, the messages shown and the canvas pins stored in the browser; `workspace` keeps the messages (the switch sets the new
- * workspace).
+ * Why the scope ends: `sign-out` also forgets the sign-in, the tab's workspace, a running
+ * switch, the messages shown and the canvas pins stored in the browser; `workspace` keeps the
+ * messages (the switch sets the new workspace).
  */
 export type ScopeEnd = 'sign-out' | 'workspace';
 
@@ -222,6 +226,7 @@ export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
 		setWorkspaceUnconfirmed(false);
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
+		clearTabWorkspace();
 		states.toastState.clear();
 		// The canvas pins kept in the browser belong to the user signing out
 		clearStoredPins();

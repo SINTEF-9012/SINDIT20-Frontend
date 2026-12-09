@@ -16,6 +16,7 @@ import { getWorkspaceNameFromUri } from '$lib/utils/uri';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
 import { currentScope, isCurrentScope, setWorkspaceUnconfirmed } from '$lib/session-state';
+import { setTabWorkspace } from '$lib/tab-workspace';
 import { writable, type Readable } from 'svelte/store';
 
 // Re-export URI utilities for backward compatibility
@@ -127,7 +128,8 @@ let workspaceLookups = 0;
 let latestWorkspaceLookup: Promise<Workspace> = Promise.resolve({ name: '', uri: '' });
 
 /**
- * Get the current workspace from backend and update stores
+ * Get this tab's workspace from the backend (`GET /ws/get` with the tab's `X-Workspace`; a tab
+ * without one gets the default workspace, which becomes its own) and update stores
  * @returns Current workspace object; an empty one, with the stores left as they are, if the
  *   session scope changed (sign-out, workspace switch) while the request ran. A lookup that a
  *   later one superseded leaves the stores to it and returns its result.
@@ -160,6 +162,9 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 		// Check if response is already a Workspace object with name/uri
 		if (response && typeof response === 'object' && 'name' in response && 'uri' in response) {
 			const workspace = response as Workspace;
+			// The tab's workspace from now on (the one it named, or the default for a tab
+			// without one)
+			if (workspace.uri) setTabWorkspace(workspace.uri);
 			selectedWorkspace.set(workspace.name);
 			isWorkspaceSelected.set(true);
 			// The active workspace is known again (after a switch whose outcome was unknown)
@@ -178,6 +183,7 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 		}
 
 		const workspaceDict = getWorkspaceDictFromUri(response.workspace_uri);
+		setTabWorkspace(response.workspace_uri);
 		selectedWorkspace.set(workspaceDict.name);
 		isWorkspaceSelected.set(true);
 		if (workspaceDict.name) setWorkspaceUnconfirmed(false);

@@ -23,7 +23,12 @@ import {
 	type RefreshResult,
 	type TokenPair
 } from '$lib/server/proxy-refresh';
-import { SESSION_RENEWED_MESSAGE, SIGN_IN_ENDED_HEADER, TOKENS_RENEWED_HEADER } from '$lib/errors';
+import {
+	SESSION_RENEWED_MESSAGE,
+	SIGN_IN_ENDED_HEADER,
+	TOKENS_RENEWED_HEADER,
+	WORKSPACE_REFUSED_HEADER
+} from '$lib/errors';
 import { randomUUID } from 'node:crypto';
 
 // Workspaces - SINDIT API endpoints
@@ -41,6 +46,18 @@ const BODY_TIMEOUT_MS = 15_000;
 const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const;
 
 const SIGN_IN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// The workspace a request names (X-06): the page's `X-Workspace` header, the one request header
+// the proxy forwards. A workspace URI or name, percent-encoded where it is not printable ASCII
+// ($lib/tab-workspace); anything else is refused (400) rather than forwarded.
+const WORKSPACE_HEADER_MAX = 2048;
+function workspaceOf(request: Request): { value?: string } | { invalid: true } {
+	const value = request.headers.get('x-workspace');
+	if (value === null) return {};
+	const valid =
+		value.length <= WORKSPACE_HEADER_MAX && /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(value);
+	return valid ? { value } : { invalid: true };
+}
 
 // The request's sign-in id (see $lib/server/proxy-sessions, FE-11); none for a session signed
 // in before sign-in ids (or a cookie that is not one).
@@ -341,6 +358,7 @@ async function proxyToBackend({
 	method,
 	token,
 	body,
+	workspace,
 	timeoutMs = BACKEND_TIMEOUT_MS,
 	withSession = false
 }: {
@@ -348,6 +366,7 @@ async function proxyToBackend({
 	method: string;
 	token: string;
 	body?: unknown;
+	workspace?: string;
 	timeoutMs?: number;
 	withSession?: boolean;
 }) {
@@ -359,7 +378,8 @@ async function proxyToBackend({
 		method,
 		headers: {
 			Authorization: `Bearer ${token}`,
-			'Content-Type': 'application/json'
+			'Content-Type': 'application/json',
+			...(workspace === undefined ? {} : { 'X-Workspace': workspace })
 		}
 	};
 	if (body) options.body = JSON.stringify(body);
@@ -426,6 +446,12 @@ async function handleProxy({
 			return toPageResponse(backendRes, method, target.path);
 		}
 
+		const named = workspaceOf(request);
+		if ('invalid' in named) {
+			return json({ error: 'The X-Workspace header is not valid.' }, { status: 400 });
+		}
+		const workspace = named.value;
+
 		// A session from before refresh tokens keeps the password in a cookie: it is signed
 		// out, and the user signs in once again (X-03)
 		const session = signInOf(cookies);
@@ -463,13 +489,29 @@ async function handleProxy({
 			if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
 				body = await readBody(request);
 			}
-			return forwardWithRefresh(target, method, body, session, tokens, cookies);
+			const res = await forwardWithRefresh(
+				target,
+				method,
+				body,
+				workspace,
+				session,
+				tokens,
+				cookies
+			);
+			// The backend refused the workspace the request named (deleted, or not this
+			// account's): the page falls back to the default workspace
+			if (res.status === 403 && workspace !== undefined) {
+				res.headers.set(WORKSPACE_REFUSED_HEADER, 'true');
+			}
+			return res;
 		};
-		// The user's requests are ordered around a switch of the active workspace (FE-05,
-		// see $lib/server/proxy-writes): a switch waits for the user's writes, reads wait for
-		// a switch in progress, a write arriving during one is refused; a write counts from
-		// its arrival
+		// The user's requests that use the default workspace are ordered around a switch of
+		// it (FE-05, see $lib/server/proxy-writes): a switch waits for those writes, those
+		// reads wait for a switch in progress, such a write arriving during one is refused; a
+		// write counts from its arrival. A request that names its workspace (X-Workspace)
+		// reaches that one whatever a switch does, so it takes no part (X-06).
 		if (target.path === 'ws/switch') return await runSwitch(key, forward);
+		if (workspace !== undefined) return await forward();
 		if (method !== 'GET') return await runWrite(key, forward);
 		await afterSwitch(key);
 		return await forward();
@@ -540,6 +582,7 @@ async function forwardWithRefresh(
 	target: ProxyTarget,
 	method: string,
 	body: unknown,
+	workspace: string | undefined,
 	session: string,
 	{ access, refresh, store }: SignInCookies,
 	cookies: Pick<Cookies, 'set'>
@@ -555,7 +598,14 @@ async function forwardWithRefresh(
 	let backendRes;
 	try {
 		backendRes = access
-			? await proxyToBackend({ target, method, token: access, body, withSession: true })
+			? await proxyToBackend({
+					target,
+					method,
+					token: access,
+					body,
+					workspace,
+					withSession: true
+				})
 			: undefined;
 	} finally {
 		if (backendRes && access) answered(session, access);
@@ -602,6 +652,7 @@ async function forwardWithRefresh(
 			method,
 			token: pair.access,
 			body,
+			workspace,
 			withSession: true
 		});
 	} finally {
