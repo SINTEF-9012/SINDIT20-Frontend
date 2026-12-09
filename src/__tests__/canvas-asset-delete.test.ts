@@ -4,10 +4,12 @@ import { tick } from 'svelte';
 import { get, type Writable } from 'svelte/store';
 import type { Property } from '$lib/types';
 import {
+	backendNodesData,
 	canvasDataLoadedForWorkspace,
 	kgRefreshTrigger,
 	nodeClasses,
 	rightPanelState,
+	selectedNodes,
 	selectedWorkspace
 } from '$lib/stores';
 
@@ -82,8 +84,12 @@ const datum = (el: Element) => (el as unknown as { __data__: Datum }).__data__;
 let container: HTMLElement;
 let states: States;
 
+const drawnNodes = () => Array.from(container.querySelectorAll('svg.d3-force-graph g.node'));
 const drawnNodeIds = () =>
-	Array.from(container.querySelectorAll('svg.d3-force-graph g.node'), (el) => datum(el).id).sort();
+	drawnNodes()
+		.map((el) => datum(el).id)
+		.sort();
+const drawnNode = (id: string) => drawnNodes().find((el) => datum(el).id === id)!;
 const storedNodeIds = () =>
 	get(states.nodesState.visualizableNodes)
 		.map((n) => n.id)
@@ -92,6 +98,7 @@ const storedPropertyIds = () =>
 	get(states.propertiesState.properties)
 		.map((p) => p.id)
 		.sort();
+const inspectedUris = () => (get(backendNodesData) as { uri: string }[]).map((n) => n.uri).sort();
 const button = (text: string) =>
 	Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === text)!;
 
@@ -116,6 +123,7 @@ beforeEach(() => {
 	canvasDataLoadedForWorkspace.set('');
 	selectedWorkspace.set('');
 	rightPanelState.set({ type: null, mode: 'create' });
+	selectedNodes.set([]);
 	backend.getAllNodes.mockReset();
 	backend.getAllRelationships.mockReset().mockResolvedValue([]);
 	// Every node comes with the node list; nothing is fetched one by one
@@ -140,16 +148,29 @@ async function openCanvas(nodes: BackendNode[]) {
 	await waitFor(() => expect(drawnNodeIds()).toEqual(ids));
 }
 
-/** Deletes node `id` from the right panel; the backend holds `remaining` afterwards. */
-async function deleteFromPanel(id: string, remaining: BackendNode[]) {
+/**
+ * Clicks node `id` on the canvas (which opens it in the right panel), Ctrl-clicks `alsoSelect`
+ * and deletes node `id` from the panel; the backend holds `remaining` afterwards.
+ */
+async function deleteFromPanel(id: string, remaining: BackendNode[], alsoSelect: string[] = []) {
 	backend.deleteNode.mockImplementationOnce(async () => {
 		backend.getAllNodes.mockResolvedValue(remaining);
 		return new Response(JSON.stringify({ result: true }));
 	});
-	rightPanelState.set({ type: 'node', mode: 'update', data: states.nodesState.getNodeById(id) });
+	await fireEvent.click(drawnNode(id));
+	for (const other of alsoSelect) await fireEvent.click(drawnNode(other), { ctrlKey: true });
+	expect(get(selectedNodes)).toEqual([id, ...alsoSelect]);
 	await waitFor(() => expect(button('Delete')).toBeDefined());
 	await fireEvent.click(button('Delete'));
 	await waitFor(() => expect(backend.deleteNode).toHaveBeenCalledWith(id));
+}
+
+/** The canvas, the stores and the inspector hold `ids`, and nothing else. */
+async function expectShown(ids: string[], propertyIds: string[]) {
+	await waitFor(() => expect(drawnNodeIds()).toEqual(ids));
+	expect(storedNodeIds()).toEqual(ids);
+	expect(storedPropertyIds()).toEqual(propertyIds.map(uri));
+	expect(inspectedUris()).toEqual(ids.map(uri).sort());
 }
 
 describe('deleting an asset (BE-72)', () => {
@@ -163,9 +184,42 @@ describe('deleting an asset (BE-72)', () => {
 
 		await deleteFromPanel('ws/pump', [asset('ws/fan', ['ws/shared']), property('ws/shared')]);
 
-		await waitFor(() => expect(drawnNodeIds()).toEqual(['ws/fan', 'ws/shared']));
-		expect(storedNodeIds()).toEqual(['ws/fan', 'ws/shared']);
-		expect(storedPropertyIds()).toEqual([uri('ws/shared')]);
+		await expectShown(['ws/fan', 'ws/shared'], ['ws/shared']);
+	});
+
+	it('drops the nodes deleted with it from the selection and keeps a selected shared one', async () => {
+		await openCanvas([
+			asset('ws/pump', ['ws/own', 'ws/shared']),
+			asset('ws/fan', ['ws/shared']),
+			property('ws/own'),
+			property('ws/shared')
+		]);
+
+		await deleteFromPanel(
+			'ws/pump',
+			[asset('ws/fan', ['ws/shared']), property('ws/shared')],
+			['ws/own', 'ws/shared']
+		);
+
+		await expectShown(['ws/fan', 'ws/shared'], ['ws/shared']);
+		expect(get(selectedNodes)).toEqual(['ws/shared']);
+	});
+
+	it('keeps the selection when the reload after the delete is partial', async () => {
+		await openCanvas([
+			asset('ws/pump', ['ws/own']),
+			asset('ws/fan', ['ws/missing']),
+			property('ws/own'),
+			property('ws/missing')
+		]);
+
+		// The property the remaining asset lists can't be fetched: it may come back
+		backend.getNode.mockRejectedValue(new Error('Bad Gateway'));
+		await deleteFromPanel('ws/pump', [asset('ws/fan', ['ws/missing'])], ['ws/missing']);
+
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['ws/fan']));
+		// Only the deleted node leaves it
+		expect(get(selectedNodes)).toEqual(['ws/missing']);
 	});
 
 	it('drops a named collection and its members the backend deleted with it', async () => {
@@ -179,9 +233,7 @@ describe('deleting an asset (BE-72)', () => {
 
 		await deleteFromPanel('ws/pump', [asset('ws/fan', ['ws/shared']), property('ws/shared')]);
 
-		await waitFor(() => expect(drawnNodeIds()).toEqual(['ws/fan', 'ws/shared']));
-		expect(storedNodeIds()).toEqual(['ws/fan', 'ws/shared']);
-		expect(storedPropertyIds()).toEqual([uri('ws/shared')]);
+		await expectShown(['ws/fan', 'ws/shared'], ['ws/shared']);
 	});
 });
 
@@ -196,8 +248,6 @@ describe('deleting a property collection (BE-72)', () => {
 
 		await deleteFromPanel('ws/set', [asset('ws/pump', ['ws/listed']), property('ws/listed')]);
 
-		await waitFor(() => expect(drawnNodeIds()).toEqual(['ws/listed', 'ws/pump']));
-		expect(storedNodeIds()).toEqual(['ws/listed', 'ws/pump']);
-		expect(storedPropertyIds()).toEqual([uri('ws/listed')]);
+		await expectShown(['ws/listed', 'ws/pump'], ['ws/listed']);
 	});
 });

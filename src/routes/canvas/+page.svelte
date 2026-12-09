@@ -675,6 +675,14 @@
 				}
 				writeStoredPins(user, workspace, pins);
 			}
+			// The selection keeps only nodes the loaded graph holds (one deleted with an asset
+			// goes, BE-72); a partial load keeps it whole, as a node it left out may come back
+			if (failedProperties === 0) {
+				const loadedIds = new Set(get(nodesState.visualizableNodes).map((n) => n.id));
+				const selection = get(selectedNodes);
+				const kept = selection.filter((id) => loadedIds.has(id));
+				if (kept.length !== selection.length) selectedNodes.set(kept);
+			}
 
 			// Fetch relationships after nodes are loaded
 			let relationships: Awaited<ReturnType<typeof getAllRelationships>> = [];
