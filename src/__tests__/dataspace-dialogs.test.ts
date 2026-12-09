@@ -7,11 +7,13 @@ import { isWorkspaceSelected, nodeClasses, selectedWorkspace } from '$lib/stores
 import type { DataspaceManagement } from '$lib/types';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import type { DataspacesState } from '$lib/components/states/dataspace-state.svelte';
+import { NodeExistsError } from '$apis/sindit-backend/create-only';
 
 // Dataspace dialogs (F4.6): update needs the callback key path create needs (FE-34); the publish
 // dialog offers assets and properties only, no Connection nodes (FE-35); select all with a
 // filter adds or removes only the nodes shown (FE-40); Sync is called Push, what it does
-// (FE-51); create reads the backend's {result} answer and shows the stored node (FE-52).
+// (FE-51); create reads the backend's {result} answer and shows the stored node (FE-52); a
+// create under a URI that exists is refused and the edit saves with overwrite (X-01).
 
 const api = vi.hoisted(() => ({
 	createDataspaceManagement: vi.fn(),
@@ -218,6 +220,19 @@ describe('update needs a callback key path (FE-34)', () => {
 		expect(modals()).toEqual([other]);
 	});
 
+	it('saves the stored dataspace with overwrite, which a create refuses without (X-01)', async () => {
+		api.createDataspaceManagement.mockResolvedValue({ result: true });
+		await openUpdate('callback/key');
+
+		await fireEvent.click(button('Save Changes')!);
+
+		await waitFor(() => expect(titles()).toContain('Dataspace Updated'));
+		expect(api.createDataspaceManagement).toHaveBeenCalledWith(
+			expect.objectContaining({ uri: DS }),
+			true
+		);
+	});
+
 	it('reports a save the backend answers with result false', async () => {
 		api.createDataspaceManagement.mockResolvedValue({ result: false });
 		await openUpdate('callback/key');
@@ -388,6 +403,30 @@ describe('create reads the backend answer (FE-52)', () => {
 		expect(list).toHaveLength(1);
 		expect(list[0]).toMatchObject({ id: DS, label: 'EDC A', isActive: true });
 		expect(api.getAllDataspaces).toHaveBeenCalledOnce();
+	});
+
+	it('sends a new dataspace without overwrite (X-01)', async () => {
+		api.getAllDataspaces.mockResolvedValue([]);
+		api.createDataspaceManagement.mockResolvedValue({ result: true });
+		await create();
+
+		await waitFor(() => expect(titles()).toContain('Dataspace Created'));
+		expect(api.createDataspaceManagement.mock.calls[0][1]).toBe(false);
+	});
+
+	it('a URI that exists is refused: the error names it and the dialog stays (X-01)', async () => {
+		const exists = `A node with this URI already exists: ${DS}. Choose another name or URI.`;
+		api.getAllDataspaces.mockResolvedValue([stored]);
+		api.createDataspaceManagement.mockRejectedValue(new NodeExistsError(exists));
+		await create();
+
+		await waitFor(() => expect(titles()).toContain('Error'));
+		const toast = get(states.toastState.toasts).find((t) => t.title === 'Error');
+		expect(toast?.message).toContain(exists);
+		expect(titles()).not.toContain('Dataspace Created');
+		expect(modals()).toHaveLength(1);
+		expect(field<HTMLInputElement>('ds-uri').value).toBe(DS);
+		expect(button('Create')!.disabled).toBe(false);
 	});
 
 	it('a result false is a failure: no message, the dialog stays', async () => {

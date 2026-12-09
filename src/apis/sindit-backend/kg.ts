@@ -19,6 +19,7 @@ import {
 } from '$lib/utils';
 import { authenticatedFetch } from '$lib/api-client';
 import { fetchAllPages } from '$lib/pagination';
+import { nodeExistsError } from '$apis/sindit-backend/create-only';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=kg`;
@@ -37,6 +38,14 @@ type BackendRelationship = Omit<Relationship, 'id' | 'nodeType'> & {
 // answer may have none)
 function statusOf(response: Response): string {
 	return `${response.status} ${response.statusText}`.trim();
+}
+
+// A create route's failure: its 409 as a NodeExistsError (X-01), any other with its status
+async function createFailed(response: Response, url: string): Promise<Error> {
+	return (
+		(await nodeExistsError(response, url)) ??
+		new Error(`Error performing POST request ${statusOf(response)}`)
+	);
 }
 
 export async function getNodes(depth: number = 1, skip: number = 0, limit: number = 10) {
@@ -186,7 +195,7 @@ export async function createAbstractNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -256,7 +265,7 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -314,7 +323,7 @@ export async function createStreamingPropertyNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -384,7 +393,7 @@ export async function createTimeseriesPropertyNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -432,7 +441,7 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -484,7 +493,7 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -518,7 +527,7 @@ export async function createSINDITKGNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -573,7 +582,7 @@ export async function createPropertyCollectionNode(newProperty: NewPropertyColle
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -612,7 +621,7 @@ export async function createConnectionNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error('Error performing POST request');
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }

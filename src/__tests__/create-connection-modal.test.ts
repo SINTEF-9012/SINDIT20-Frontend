@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 
 // The create-connection modal checks and sends only the fields the chosen type shows (FE-38),
-// and an optional configuration erased after invalid JSON no longer blocks Create (FE-39).
+// and an optional configuration erased after invalid JSON no longer blocks Create (FE-39); a URI
+// that exists is refused, and the dialog stays open with the error (X-01).
 // The backend is mocked; the values are made up.
 
 const api = vi.hoisted(() => ({
@@ -18,6 +19,10 @@ vi.mock('$apis/sindit-backend/connection', () => ({
 vi.mock('$apis/sindit-backend/vault', () => ({ listSecretPaths: api.listSecretPaths }));
 vi.mock('$apis/sindit-backend/workspace', () => ({ getWorkspace: api.getWorkspace }));
 
+import { get } from 'svelte/store';
+import type { ModalStore } from '@skeletonlabs/skeleton';
+import type { ToastState } from '$lib/components/states/toast-state.svelte';
+import { NodeExistsError } from '$apis/sindit-backend/create-only';
 import CreateConnectionHarness from './harness/CreateConnectionHarness.svelte';
 
 let container: HTMLElement;
@@ -112,5 +117,32 @@ describe('create-connection modal, erased configuration (FE-39)', () => {
 		expect(container.textContent).not.toContain('Invalid JSON');
 		expect(createButton().disabled).toBe(false);
 		expect((await create()).configuration).toBeUndefined();
+	});
+});
+
+describe('create-connection modal, URI that exists (X-01)', () => {
+	it('shows the error and keeps the dialog open', async () => {
+		const exists =
+			'A node with this URI already exists: http://ws#plant. Choose another name or URI.';
+		api.createConnectionNode.mockRejectedValue(new NodeExistsError(exists));
+		let states!: { toastState: ToastState; modalStore: ModalStore };
+		({ container } = render(CreateConnectionHarness, {
+			props: { onStates: (s: typeof states) => (states = s) }
+		}));
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalled());
+		await set('conn-label', 'Plant');
+		await set('conn-host', 'plant.local');
+		await set('conn-port', '8086');
+		await set('conn-type', 'MQTT');
+
+		await fireEvent.click(createButton());
+
+		await waitFor(() => expect(get(states.toastState.toasts)).toHaveLength(1));
+		const [toast] = get(states.toastState.toasts);
+		expect(toast).toMatchObject({ title: 'Error', logLevel: 'error' });
+		expect(toast.message).toContain(exists);
+		expect(get(states.modalStore)).toHaveLength(1);
+		expect(field('conn-label')!.value).toBe('Plant');
+		expect(api.refreshConnectionByUri).not.toHaveBeenCalled();
 	});
 });
