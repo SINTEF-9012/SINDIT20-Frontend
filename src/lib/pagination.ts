@@ -25,18 +25,24 @@ export interface PaginationState {
  * The backend pages the stored URIs and may return fewer items than asked for while more
  * follow (a node it can't load is left out), so a short page is not the end, and the next
  * page starts a full page size further on, not after the items received (X-04). The list
- * routes give no total, so the end is an empty page: one request more than the item count
- * needs when the last page is full.
+ * routes give no total, so the end is an empty page.
+ *
+ * The knowledge-graph lists backend B3.10 fills (`kg/nodes`, `kg/nodes_by_type`,
+ * `kg/relationship`) return full pages until the last, so with `shortPageEnds` a short page
+ * also ends the list: one request when the list fits in a page (F8.6, decision 26). Only with a
+ * backend that has B3.10; any other list keeps the empty-page end.
  *
  * @param fetchFn - Function that fetches a page of items
  * @param depth - Depth parameter for queries
  * @param pageSize - Number of items per page (default: 100)
+ * @param options - `shortPageEnds`: a page shorter than `pageSize` is the last
  * @returns Array of all items
  */
 export async function fetchAllPages<T>(
 	fetchFn: (depth: number, skip: number, limit: number) => Promise<T[]>,
 	depth: number = 1,
-	pageSize: number = 100
+	pageSize: number = 100,
+	options: { shortPageEnds?: boolean } = {}
 ): Promise<T[]> {
 	const allItems: T[] = [];
 	let skip = 0;
@@ -50,6 +56,7 @@ export async function fetchAllPages<T>(
 		} else {
 			allItems.push(...items);
 			skip += pageSize;
+			if (options.shortPageEnds && items.length < pageSize) hasMore = false;
 		}
 	}
 

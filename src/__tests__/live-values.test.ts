@@ -43,13 +43,12 @@ describe('fetchLiveValues', () => {
 		expect(values.byUri.get(uri('p2'))?.propertyValue).toBe('running');
 	});
 
-	it('reads on past a short page while a wanted property is missing, until a page is empty', async () => {
-		// The backend leaves out a node it can't load, so the first page is short (X-04)
+	it('reads on past a full page while a wanted property is missing, and stops at a short one', async () => {
+		// Backend B3.10 fills every page but the last, so a short page is the end (F8.6)
 		const fetchPage = vi
 			.fn()
-			.mockResolvedValueOnce([streaming('a', 1)])
-			.mockResolvedValueOnce([streaming('c', 3)])
-			.mockResolvedValueOnce([]);
+			.mockResolvedValueOnce([streaming('a', 1), streaming('b', 2)])
+			.mockResolvedValueOnce([streaming('c', 3)]);
 
 		const found = (await fetchLiveValues(fetchPage, new Set(['a', 'c']), always, 2))!;
 		expect(fetchPage.mock.calls).toEqual([
@@ -58,14 +57,19 @@ describe('fetchLiveValues', () => {
 		]);
 		expect([...found.byId.keys()]).toEqual(['a', 'c']);
 
-		// A wanted property the backend no longer has: read until the empty page
+		// A wanted property the backend no longer has: the short page ends the read
+		fetchPage.mockReset().mockResolvedValueOnce([streaming('a', 1)]);
+		const partial = (await fetchLiveValues(fetchPage, new Set(['a', 'gone']), always, 2))!;
+		expect(fetchPage).toHaveBeenCalledTimes(1);
+		expect([...partial.byId.keys()]).toEqual(['a']);
+
+		// After a full last page, one empty page ends it
 		fetchPage
 			.mockReset()
-			.mockResolvedValueOnce([streaming('a', 1)])
+			.mockResolvedValueOnce([streaming('a', 1), streaming('b', 2)])
 			.mockResolvedValueOnce([]);
-		const partial = (await fetchLiveValues(fetchPage, new Set(['a', 'gone']), always, 2))!;
+		await fetchLiveValues(fetchPage, new Set(['a', 'gone']), always, 2);
 		expect(fetchPage).toHaveBeenCalledTimes(2);
-		expect([...partial.byId.keys()]).toEqual(['a']);
 	});
 
 	it('fails instead of reading only part when the page limit is reached', async () => {
