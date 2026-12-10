@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ApiError, RefreshRunningError, isStaleResponse } from '$lib/errors';
+	import { ApiError, RefreshRunningError, failureText, isStaleResponse } from '$lib/errors';
 	import {
 		currentScope,
 		isCurrentScope,
@@ -136,11 +136,7 @@
 					);
 					return;
 				}
-				toastState.add(
-					'Error',
-					`Failed to refresh connections: ${err instanceof Error ? err.message : err}`,
-					'error'
-				);
+				toastState.add('Error', `Failed to refresh connections: ${failureText(err)}`, 'error');
 				console.error('Error refreshing connections:', err);
 				return;
 			}
@@ -197,11 +193,7 @@
 			// Signed out or switched workspace meanwhile: the list belongs to another one now
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			// Refused (e.g. while a workspace switch runs) or failed: say so, keep the entry
-			toastState.add(
-				'Error',
-				`Failed to delete connection: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to delete connection: ${failureText(err)}`, 'error');
 			return;
 		}
 		if (!isCurrentScope(scope)) return;

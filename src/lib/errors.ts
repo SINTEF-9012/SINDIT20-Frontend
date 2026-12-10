@@ -150,3 +150,19 @@ export class RefreshRunningError extends SinditError {
 		super('A refresh is already running', 'REFRESH_RUNNING', { url });
 	}
 }
+
+/** What a failure message says when the error's own text is not for the user. */
+export const UNEXPECTED_ERROR_MESSAGE = 'An unexpected error occurred.';
+
+/**
+ * Why something failed, for a failure message (F8.3): the message of this app's errors (an API
+ * client's says the backend's reason or the status) and of plain `Error`s (the forms' own
+ * checks); never the text of a runtime error (a TypeError or SyntaxError quotes the code).
+ */
+export function failureText(error: unknown): string {
+	const ownText =
+		error instanceof SinditError ||
+		(error instanceof Error && Object.getPrototypeOf(error) === Error.prototype);
+	if (ownText && (error as Error).message.trim()) return (error as Error).message;
+	return UNEXPECTED_ERROR_MESSAGE;
+}

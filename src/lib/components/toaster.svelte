@@ -7,7 +7,8 @@
 	const toasts = toastState.toasts;
 </script>
 
-<div class="fixed right-6 top-28 flex flex-col gap-2 z-[90]">
+<!-- Above every dialog and its backdrop (Skeleton's modals: z-[999]; the layout's: z-[120]) -->
+<div class="fixed right-6 top-28 flex flex-col gap-2 z-[1000]">
 	{#each $toasts as toast (toast.id)}
 		<Toast {toast} />
 	{/each}

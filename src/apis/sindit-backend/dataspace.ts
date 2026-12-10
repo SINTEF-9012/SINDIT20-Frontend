@@ -2,6 +2,7 @@ import type { DataspaceManagement } from '$lib/types';
 import { authenticatedFetch } from '$lib/api-client';
 import { fetchAllPages } from '$lib/pagination';
 import { nodeExistsError } from '$apis/sindit-backend/create-only';
+import { requestFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=dataspace`;
@@ -47,13 +48,7 @@ export async function createDataspaceManagement(
 		body: JSON.stringify(node)
 	});
 	if (!response.ok) {
-		throw (
-			(await nodeExistsError(response, url)) ??
-			// The status too: a proxied answer may have no reason phrase
-			new Error(
-				`Error performing POST request ${url}: ${`${response.status} ${response.statusText}`.trim()}`
-			)
-		);
+		throw (await nodeExistsError(response, url)) ?? (await requestFailed(response, url));
 	}
 	return response.json();
 }
@@ -65,7 +60,7 @@ export async function deleteDataspaceManagement(nodeUri: string): Promise<void> 
 		headers: { 'Content-Type': 'application/json' }
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing DELETE request ${url}: ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 }
 
@@ -79,7 +74,7 @@ export async function testDataspaceConnection(nodeUri: string): Promise<Dataspac
 		headers: { 'Content-Type': 'application/json' }
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${url}: ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }
@@ -102,7 +97,7 @@ export async function syncDataspace(nodeUri: string): Promise<DataspacePushResul
 		headers: { 'Content-Type': 'application/json' }
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${url}: ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }
@@ -130,7 +125,7 @@ export async function unpublishFromDataspace(
 		body: JSON.stringify({ node_uris: nodeUris })
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing DELETE request ${url}: ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }
@@ -149,7 +144,7 @@ export async function publishToDataspace(
 		body: JSON.stringify({ node_uris: nodeUris })
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${url}: ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }

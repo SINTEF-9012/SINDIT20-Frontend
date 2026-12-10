@@ -1,4 +1,5 @@
 import { authenticatedFetch } from '$lib/api-client';
+import { requestFailed } from '$apis/sindit-backend/failure';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = '/api/proxy';
@@ -40,7 +41,7 @@ export async function switchWorkspace(workspaceUri: string) {
 		true
 	);
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${url}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }

@@ -37,6 +37,7 @@
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
 	import { focusOnMount } from '$lib/utils/focus';
+	import { failureText } from '$lib/errors';
 	import type {
 		AbstractAssetProperty,
 		AbstractRelationship,
@@ -611,7 +612,7 @@
 						await addPropertyToAssetNode(uri, id);
 						linkedProps.push({ uri: getBackendUri(id) });
 					} catch (err) {
-						failedLinks.push(`${name} (${err instanceof Error ? err.message : err})`);
+						failedLinks.push(`${name} (${failureText(err)})`);
 					}
 					// No more links once the backend may be in another workspace
 					if (!isCurrentScope(scope)) return;
@@ -794,11 +795,7 @@
 			if (get(rightPanelState) === panel) closePanel();
 		} catch (err) {
 			if (!isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to create node: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to create node: ${failureText(err)}`, 'error');
 		} finally {
 			formSubmitting = false;
 		}
@@ -895,11 +892,7 @@
 			closePanel();
 		} catch (err) {
 			if (!isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to create relationship: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to create relationship: ${failureText(err)}`, 'error');
 		} finally {
 			relFormSubmitting = false;
 		}
@@ -1024,11 +1017,7 @@
 			closePanel();
 		} catch (err) {
 			if (!isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to update node: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to update node: ${failureText(err)}`, 'error');
 		} finally {
 			formSubmitting = false;
 		}
@@ -1090,7 +1079,7 @@
 				// is stored; until then both are shown
 				toastState.add(
 					'Previous Relationship May Remain',
-					`The updated relationship was saved, but removing the previous relationship could not be confirmed: ${err instanceof Error ? err.message : err}. If it is still shown after the refresh, delete it.`,
+					`The updated relationship was saved, but removing the previous relationship could not be confirmed: ${failureText(err)}. If it is still shown after the refresh, delete it.`,
 					'error'
 				);
 			}
@@ -1109,11 +1098,7 @@
 			if (get(rightPanelState) === panel) closePanel();
 		} catch (err) {
 			if (!isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to update relationship: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to update relationship: ${failureText(err)}`, 'error');
 		} finally {
 			relFormSubmitting = false;
 		}
@@ -1135,11 +1120,7 @@
 			closePanel();
 		} catch (err) {
 			if (!isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to delete node: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to delete node: ${failureText(err)}`, 'error');
 		} finally {
 			formSubmitting = false;
 		}
@@ -1162,11 +1143,7 @@
 			closePanel();
 		} catch (err) {
 			if (!isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to delete relationship: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to delete relationship: ${failureText(err)}`, 'error');
 		} finally {
 			relFormSubmitting = false;
 		}

@@ -6,7 +6,7 @@
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { confirmDialog } from '$lib/utils/confirm';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
-	import { AuthError, isStaleResponse } from '$lib/errors';
+	import { AuthError, failureText, isStaleResponse } from '$lib/errors';
 	import { KeyIcon, PlusIcon, RefreshCwIcon, EyeIcon, EyeOffIcon } from 'svelte-feather-icons';
 
 	const toastState = getToastState();
@@ -125,11 +125,7 @@
 			}
 			await loadPaths();
 		} catch (err) {
-			toastState.add(
-				'Error',
-				`Failed to store secret: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to store secret: ${failureText(err)}`, 'error');
 		} finally {
 			writing = false;
 			submitting = false;

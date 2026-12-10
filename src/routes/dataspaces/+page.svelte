@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isStaleResponse } from '$lib/errors';
+	import { failureText, isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { sessionScope, workspaceSwitching } from '$lib/session-state';
 	import { selectedWorkspace } from '$lib/stores';
@@ -124,11 +124,7 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add(
-				'Test Failed',
-				`Failed to test connection: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Test Failed', `Failed to test connection: ${failureText(err)}`, 'error');
 		} finally {
 			const next = new Set(testingIds);
 			next.delete(dataspace.id);
@@ -165,11 +161,7 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add(
-				'Push Failed',
-				`Failed to push: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Push Failed', `Failed to push: ${failureText(err)}`, 'error');
 		} finally {
 			const next = new Set(pushingIds);
 			next.delete(dataspace.id);
@@ -199,11 +191,7 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to delete dataspace: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to delete dataspace: ${failureText(err)}`, 'error');
 		}
 	}
 
@@ -245,11 +233,7 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to unpublish asset: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to unpublish asset: ${failureText(err)}`, 'error');
 		} finally {
 			const next = new Set(unpublishingIds);
 			next.delete(key);

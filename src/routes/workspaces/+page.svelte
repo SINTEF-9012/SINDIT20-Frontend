@@ -15,7 +15,7 @@
 		sessionScope,
 		setWorkspaceUnconfirmed
 	} from '$lib/session-state';
-	import { AuthError, isStaleResponse } from '$lib/errors';
+	import { AuthError, failureText, isStaleResponse } from '$lib/errors';
 	import { get } from 'svelte/store';
 	import { onMount } from 'svelte';
 	import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
@@ -109,7 +109,7 @@
 				// Switched, with the answer lost
 				toastState.add('Workspace Switched', `Switched to workspace: ${workspace.name}`, 'info');
 			} else {
-				toastState.add('Error', 'Failed to switch workspace.', 'error');
+				toastState.add('Error', `Failed to switch workspace: ${failureText(err)}`, 'error');
 			}
 		} finally {
 			endWorkspaceSwitch(token);
@@ -248,7 +248,7 @@
 				toastState.add('Workspace Active', `Workspace "${active}" is now active.`, 'info');
 				return true;
 			}
-			toastState.add('Error', 'Failed to create workspace.', 'error');
+			toastState.add('Error', `Failed to create workspace: ${failureText(err)}`, 'error');
 			return false;
 		} finally {
 			endWorkspaceSwitch(token);
