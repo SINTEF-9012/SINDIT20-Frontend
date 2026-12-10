@@ -1,4 +1,5 @@
 import { authenticatedFetch } from '$lib/api-client';
+import { requestFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=vault`;
@@ -24,7 +25,7 @@ export async function storeSecret(
 		body: JSON.stringify({ secret_path: secretPath, secret_value: secretValue })
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${url}: ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }

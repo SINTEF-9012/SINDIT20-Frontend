@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isStaleResponse } from '$lib/errors';
+	import { failureText, isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
@@ -86,11 +86,7 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to load nodes: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to load nodes: ${failureText(err)}`, 'error');
 		} finally {
 			loading = false;
 		}
@@ -151,11 +147,7 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			toastState.add(
-				'Error',
-				`Failed to publish: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			toastState.add('Error', `Failed to publish: ${failureText(err)}`, 'error');
 		} finally {
 			publishing = false;
 		}

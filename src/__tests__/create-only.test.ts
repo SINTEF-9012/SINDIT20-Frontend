@@ -128,14 +128,15 @@ describe('kg create routes refuse an existing URI (X-01)', () => {
 		expect(error.message).toBe(detail);
 	});
 
-	it("keeps the proxy's own 409 a plain failure", async () => {
+	it("keeps the proxy's own 409 a plain failure with its message (F8.3)", async () => {
 		api.authenticatedFetch.mockResolvedValueOnce(
 			json({ error: 'A workspace switch is in progress. Reload the page and try again.' }, 409)
 		);
 
 		const error = await createAbstractNode('ws/motor', 'Motor', '').catch((e) => e);
 		expect(error).not.toBeInstanceOf(NodeExistsError);
-		expect(error.message).toMatch(/\b409\b/);
+		expect(error.message).toBe('A workspace switch is in progress. Reload the page and try again.');
+		expect(error.statusCode).toBe(409);
 	});
 
 	it('creates a node under a free URI', async () => {
@@ -153,7 +154,7 @@ describe('dataspace create and edit (X-01)', () => {
 		expect(requests[0].query.has('overwrite')).toBe(false);
 	});
 
-	it("keeps the proxy's own 409 a plain failure that names the status", async () => {
+	it("keeps the proxy's own 409 a plain failure with its message (F8.3)", async () => {
 		api.authenticatedFetch.mockResolvedValueOnce(
 			json({ error: 'A workspace switch is in progress. Reload the page and try again.' }, 409)
 		);
@@ -163,7 +164,9 @@ describe('dataspace create and edit (X-01)', () => {
 			(e: Error) => e
 		);
 		expect(error).not.toBeInstanceOf(NodeExistsError);
-		expect(error?.message).toMatch(/: 409$/);
+		expect(error?.message).toBe(
+			'A workspace switch is in progress. Reload the page and try again.'
+		);
 	});
 
 	it('the edit sends overwrite=true and saves the stored dataspace', async () => {

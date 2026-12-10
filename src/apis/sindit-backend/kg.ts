@@ -20,6 +20,7 @@ import {
 import { authenticatedFetch } from '$lib/api-client';
 import { fetchAllPages } from '$lib/pagination';
 import { nodeExistsError } from '$apis/sindit-backend/create-only';
+import { requestFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=kg`;
@@ -34,18 +35,10 @@ type BackendRelationship = Omit<Relationship, 'id' | 'nodeType'> & {
 	class_uri: string;
 };
 
-// The status for an error message: the code, and the reason phrase when there is one (a proxied
-// answer may have none)
-function statusOf(response: Response): string {
-	return `${response.status} ${response.statusText}`.trim();
-}
-
-// A create route's failure: its 409 as a NodeExistsError (X-01), any other with its status
+// A create route's failure: its 409 as a NodeExistsError (X-01), any other with the backend's
+// reason or its status (F8.3)
 async function createFailed(response: Response, url: string): Promise<Error> {
-	return (
-		(await nodeExistsError(response, url)) ??
-		new Error(`Error performing POST request ${statusOf(response)}`)
-	);
+	return (await nodeExistsError(response, url)) ?? (await requestFailed(response, url));
 }
 
 export async function getNodes(depth: number = 1, skip: number = 0, limit: number = 10) {
@@ -97,7 +90,7 @@ export async function updateNode(node: NodeUpdate, overwrite: boolean = true) {
 		body: JSON.stringify(nodePayload)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }
@@ -113,7 +106,7 @@ export async function deleteNode(nodeId: string): Promise<Response> {
 		}
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing DELETE request ${statusOf(response)}`);
+		throw await requestFailed(response, url);
 	}
 	return response;
 }
@@ -710,7 +703,7 @@ export async function createRelationship(relationship: Relationship) {
 		body: JSON.stringify(relPayload)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${statusOf(response)}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }
@@ -721,7 +714,7 @@ export async function deleteRelationship(relationshipId: string): Promise<void> 
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?relationship_uri=${encodeURIComponent(uri)}`;
 	const response = await authenticatedFetch(url, { method: 'DELETE' });
 	if (!response.ok) {
-		throw new Error(`Error deleting relationship: ${statusOf(response)}`);
+		throw await requestFailed(response, url);
 	}
 }
 

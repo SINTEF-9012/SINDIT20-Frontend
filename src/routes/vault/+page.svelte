@@ -6,7 +6,7 @@
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { confirmDialog } from '$lib/utils/confirm';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
-	import { AuthError, isStaleResponse } from '$lib/errors';
+	import { AuthError, failureText, isStaleResponse } from '$lib/errors';
 	import { KeyIcon, PlusIcon, RefreshCwIcon, EyeIcon, EyeOffIcon } from 'svelte-feather-icons';
 
 	const toastState = getToastState();
@@ -112,8 +112,11 @@
 	async function saveSecret(path: string, value: string, run: number) {
 		writing = true;
 		submitting = true;
+		const scope = currentScope();
 		try {
 			await storeSecret(path, value);
+			// Signed out or switched meanwhile: nothing more to show
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Secret Stored', `Secret at "${path}" has been saved.`, 'info');
 			// Reset the form, masked again for the next secret (FE-49), unless it was cancelled
 			// (and maybe reopened) meanwhile; then refresh the list
@@ -125,11 +128,9 @@
 			}
 			await loadPaths();
 		} catch (err) {
-			toastState.add(
-				'Error',
-				`Failed to store secret: ${err instanceof Error ? err.message : err}`,
-				'error'
-			);
+			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
+			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			toastState.add('Error', `Failed to store secret: ${failureText(err)}`, 'error');
 		} finally {
 			writing = false;
 			submitting = false;

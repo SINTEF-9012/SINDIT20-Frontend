@@ -25,7 +25,8 @@ export async function nodeExistsError(
 	if (response.status !== 409) return undefined;
 	let detail: unknown;
 	try {
-		detail = (await response.json())?.detail;
+		// A copy: the caller reads the body again for any other answer
+		detail = (await response.clone().json())?.detail;
 	} catch {
 		return undefined;
 	}
