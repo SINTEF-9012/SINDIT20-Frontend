@@ -986,12 +986,13 @@
 						return;
 					}
 					put('query', 'dbQuery');
-					// Compared as sent: a blank org is left out, and another key order is no change (F8.8)
+					// Sent when changed (another key order is no change) and when what would be sent
+					// differs from the stored value: a blank org alone is no change, but removing a
+					// stored blank org is one (F8.8)
+					const storedIdentifiers = initialForm.tsIdentifiersJson;
 					if (
-						!sameJson(
-							jsonWithoutBlankKey(tsIdentifiersJson, 'org'),
-							jsonWithoutBlankKey(initialForm.tsIdentifiersJson, 'org')
-						)
+						!sameJson(tsIdentifiersJson, storedIdentifiers) &&
+						!sameJson(jsonWithoutBlankKey(tsIdentifiersJson, 'org'), storedIdentifiers)
 					) {
 						put(
 							'timeseriesIdentifiers',

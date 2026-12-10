@@ -90,6 +90,14 @@ const volume = {
 	propertyName: 'Volume',
 	timeseriesIdentifiers: { bucket: 'plant', field: 'volume' }
 };
+// A timeseries property stored with a blank organisation
+const mass = {
+	uri: uri('ws/mass'),
+	class_uri: nodeClasses.TimeseriesProperty,
+	label: 'mass',
+	propertyName: 'Mass',
+	timeseriesIdentifiers: { bucket: 'plant', org: ' ' }
+};
 // A streaming property saved without a connection
 const level = {
 	uri: uri('ws/level'),
@@ -123,7 +131,7 @@ beforeEach(async () => {
 	rightPanelState.set({ type: null, mode: 'create' });
 	({ container } = render(RightPanelHarness, { props: { onStates: (s) => (states = s) } }));
 	await addNodesToStates(
-		[pump, speed, settings, running, flow, volume, level, pressure],
+		[pump, speed, settings, running, flow, volume, mass, level, pressure],
 		states.nodesState,
 		states.propertiesState,
 		states.connectionsState
@@ -279,6 +287,17 @@ describe('edit form payload (FE-18, FE-19)', () => {
 		await type('rp-ts-identifiers', '{"bucket": "plant", "field": "volume", "org": " "}');
 		await type('rp-prop-desc', 'Tank volume');
 		expect(await save()).toEqual({ uri: 'ws/volume', propertyDescription: 'Tank volume' });
+	});
+
+	it('removes a stored blank org, and keeps it out of an untouched save (F8.8)', async () => {
+		await edit('ws/mass');
+		await type('rp-prop-desc', 'Tank mass');
+		expect(await save()).toEqual({ uri: 'ws/mass', propertyDescription: 'Tank mass' });
+
+		backend.updateNode.mockClear();
+		await edit('ws/mass');
+		await type('rp-ts-identifiers', '{"bucket": "plant"}');
+		expect(await save()).toEqual({ uri: 'ws/mass', timeseriesIdentifiers: { bucket: 'plant' } });
 	});
 
 	it('cannot edit the organisation while the identifiers are invalid JSON (F8.8)', async () => {
