@@ -37,6 +37,7 @@
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
 	import { focusOnMount } from '$lib/utils/focus';
+	import { stringKeyOf, withStringKey } from '$lib/utils/json-key';
 	import { failureText } from '$lib/errors';
 	import type {
 		AbstractAssetProperty,
@@ -176,6 +177,22 @@
 	let tsTagsJson = '';
 	let tsIdentifiersError = '';
 	let tsTagsError = '';
+	// The organisation field reads and writes `org` in the identifiers JSON, which stays the
+	// source of truth (F8.8); while that isn't a JSON object the field can't be edited
+	let tsOrg = '';
+	$: tsOrgEditable = syncTsOrg(tsIdentifiersJson);
+
+	function syncTsOrg(json: string): boolean {
+		const org = stringKeyOf(json, 'org');
+		// Keeps what is typed (e.g. a trailing space) while the JSON holds the same organisation
+		if (org !== null && org !== tsOrg.trim()) tsOrg = org;
+		return org !== null;
+	}
+
+	function onTsOrgInput(value: string) {
+		tsOrg = value;
+		tsIdentifiersJson = withStringKey(tsIdentifiersJson, 'org', value) ?? tsIdentifiersJson;
+	}
 
 	// S3ObjectProperty
 	let s3Bucket = '';
@@ -1620,6 +1637,24 @@
 									class="field-textarea"
 								></textarea>
 								{#if tsIdentifiersError}<p class="error-hint">{tsIdentifiersError}</p>{/if}
+							</div>
+							<div class="field">
+								<label for="rp-ts-org" class="field-label">Organisation</label>
+								<input
+									id="rp-ts-org"
+									type="text"
+									value={tsOrg}
+									on:input={(e) => onTsOrgInput(e.currentTarget.value)}
+									disabled={!tsOrgEditable}
+									aria-describedby="rp-ts-org-help"
+									placeholder="e.g. my-org"
+									class="field-input"
+								/>
+								<p id="rp-ts-org-help" class="help-text">
+									{tsOrgEditable
+										? "Optional, kept as org in the identifiers. Without it, the connection's organisation is used."
+										: "Edit org in the identifiers JSON: it isn't a JSON object with org as text."}
+								</p>
 							</div>
 							<div class="field">
 								<label for="rp-ts-tags" class="field-label">TS Tags (JSON)</label>

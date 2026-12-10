@@ -10,6 +10,7 @@
 	import { testAfterSave } from '$lib/utils/connection-refresh';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 	import { putIfChanged } from '$lib/utils/edit-form';
+	import { stringKeyOf, withStringKey } from '$lib/utils/json-key';
 
 	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
 	export let parent: { buttonTextCancel: string };
@@ -35,6 +36,15 @@
 	// The form as prefilled, to send only the optional fields the user changed
 	let initialForm = { ...form };
 
+	// InfluxDB's organisation, kept as `org` in the configuration (F8.8)
+	let orgText = '';
+	$: orgEditable = stringKeyOf(form.configuration, 'org') !== null;
+
+	function onOrgInput(value: string) {
+		orgText = value;
+		form.configuration = withStringKey(form.configuration, 'org', value) ?? form.configuration;
+	}
+
 	let configJsonError = '';
 	let vaultPaths: string[] = [];
 
@@ -51,6 +61,7 @@
 			form.passwordPath = conn.passwordPath ?? '';
 			form.tokenPath = conn.tokenPath ?? '';
 			form.configuration = conn.configuration ? JSON.stringify(conn.configuration, null, 2) : '';
+			orgText = stringKeyOf(form.configuration, 'org') ?? '';
 			initialForm = { ...form };
 		}
 
@@ -88,7 +99,7 @@
 		MQTT: { placeholder: '', hint: 'No extra configuration needed for MQTT.', required: false },
 		InfluxDB: {
 			placeholder: '',
-			hint: 'No extra configuration needed. Org and bucket are set per property.',
+			hint: "For the properties that don't name their own organisation (InfluxDB 2 needs one of them).",
 			required: false
 		},
 		S3: {
@@ -359,6 +370,35 @@
 							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						/>
 					{/if}
+				</div>
+			{/if}
+
+			<!-- Organisation (InfluxDB only), kept as configuration.org (F8.8) -->
+			{#if form.connectionType === 'InfluxDB'}
+				<div>
+					<label
+						for="upd-conn-org"
+						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+					>
+						Organisation
+						<span class="ml-1 text-xs font-normal text-slate-400">(optional)</span>
+					</label>
+					<input
+						id="upd-conn-org"
+						name="upd-conn-org"
+						type="text"
+						value={orgText}
+						on:input={(e) => onOrgInput(e.currentTarget.value)}
+						disabled={!orgEditable}
+						aria-describedby="upd-conn-org-help"
+						placeholder="e.g. my-org"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+					/>
+					<p id="upd-conn-org-help" class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+						{orgEditable
+							? configMeta.hint
+							: "The stored configuration isn't a JSON object with a text organisation, so it can't be edited here."}
+					</p>
 				</div>
 			{/if}
 
