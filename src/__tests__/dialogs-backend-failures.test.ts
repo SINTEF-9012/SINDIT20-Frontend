@@ -286,6 +286,32 @@ describe('dataspace results (FE-16)', () => {
 			expect(container.textContent).toContain('1 selected');
 		});
 
+		it('closed while a publish runs: the toast gives the reasons itself', async () => {
+			let answer!: (r: unknown) => void;
+			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
+			await publishBoth();
+			await fireEvent.click(button('Cancel')!);
+			expect(modals()).toHaveLength(0);
+
+			answer({ requested: [a, b], published: [a], failed: { [b]: 'EDC publish failed' } });
+			await waitFor(() => expect(titles()).toContain('Partly Published'));
+			expect(toasts().find((t) => t.title === 'Partly Published')?.message).toBe(
+				`1 of 2 node(s) not published: Valve (${b}): EDC publish failed.`
+			);
+		});
+
+		it('closed while a publish runs: a full success closes no other dialog', async () => {
+			let answer!: (r: unknown) => void;
+			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
+			await publishBoth();
+			await fireEvent.click(button('Cancel')!);
+			states.modalStore.trigger({ type: 'alert', title: 'Other' });
+
+			answer({ requested: [a, b], published: [a, b], failed: {} });
+			await waitFor(() => expect(titles()).toContain('Published'));
+			expect(modals().map((m) => m.title)).toEqual(['Other']);
+		});
+
 		it('closes the dialog when every node was published', async () => {
 			api.publishToDataspace.mockResolvedValue({
 				requested: [a, b],

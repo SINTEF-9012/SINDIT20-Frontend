@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { failureText, isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
@@ -42,6 +42,21 @@
 	// The nodes the last publish did not publish, each with the backend's reason (F8.7)
 	let failures: { uri: string; label: string; reason: string }[] = [];
 	const NO_REASON = 'not confirmed by the connector';
+	// A toast names at most this many of them, and counts the rest
+	const MAX_IN_TOAST = 5;
+
+	// Closed (Cancel, x, backdrop) while a publish runs: its answer can't be shown here
+	let open = true;
+	onDestroy(() => (open = false));
+
+	/** The failures as one line of text, for a toast when the dialog is closed. */
+	function failureSummary(list: typeof failures): string {
+		const lines = list
+			.slice(0, MAX_IN_TOAST)
+			.map((f) => `${f.label ? `${f.label} (${f.uri})` : f.uri}: ${f.reason}`);
+		const more = list.length - MAX_IN_TOAST;
+		return more > 0 ? `${lines.join('; ')}; and ${more} more` : lines.join('; ');
+	}
 
 	// Only assets and properties can be offered on a dataspace: never Connection nodes (their
 	// settings name credentials), dataspaces, the graph root or relationships (FE-35)
@@ -135,7 +150,7 @@
 			if (!isCurrentScope(scope)) return;
 			if (notPublished.length === 0) {
 				toastState.add('Published', `${published.length} node(s) published to dataspace.`, 'info');
-				modalStore.close();
+				if (open) modalStore.close();
 				return;
 			}
 			// The connector didn't confirm them all (FE-16): the dialog stays open with the
@@ -149,9 +164,12 @@
 				label: labels.get(uri) ?? '',
 				reason: reasons.get(uri) ?? NO_REASON
 			}));
+			const counts = `${notPublished.length} of ${notPublished.length + published.length} node(s) not published`;
 			toastState.add(
 				published.length > 0 ? 'Partly Published' : 'Not Published',
-				`${notPublished.length} of ${notPublished.length + published.length} node(s) not published; the reasons are listed in the dialog and the nodes are still selected.`,
+				open
+					? `${counts}; the reasons are listed in the dialog and the nodes are still selected.`
+					: `${counts}: ${failureSummary(failures)}.`,
 				'error'
 			);
 		} catch (err) {
@@ -229,28 +247,29 @@
 		{/if}
 	</div>
 
-	<!-- Nodes the last publish did not publish, with the backend's reasons (text only) -->
-	{#if failures.length > 0}
-		<div
-			data-testid="publish-failures"
-			class="px-6 py-3 border-b border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 flex-shrink-0 max-h-40 overflow-y-auto"
-		>
-			<p class="text-sm font-medium text-red-800 dark:text-red-300">
-				Not published ({failures.length})
-			</p>
-			<ul class="mt-1 space-y-1 text-xs text-red-800 dark:text-red-300">
-				{#each failures as failure (failure.uri)}
-					<li class="break-words">
-						{#if failure.label}<span class="font-medium">{failure.label}</span>{/if}
-						<span class="font-mono break-all">{failure.uri}</span>: {failure.reason}
-					</li>
-				{/each}
-			</ul>
-		</div>
-	{/if}
-
-	<!-- Node list -->
+	<!-- Node list, after the nodes the last publish did not publish with the backend's reasons
+	(text only): one scroll area, which the node buttons let a keyboard scroll -->
 	<div class="flex-1 overflow-y-auto px-6 py-3 min-h-0">
+		{#if failures.length > 0}
+			<div
+				data-testid="publish-failures"
+				role="region"
+				aria-labelledby="publish-failures-heading"
+				class="mb-3 px-3 py-2 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40"
+			>
+				<p id="publish-failures-heading" class="text-sm font-medium text-red-800 dark:text-red-300">
+					Not published ({failures.length})
+				</p>
+				<ul class="mt-1 space-y-1 text-xs text-red-800 dark:text-red-300">
+					{#each failures as failure (failure.uri)}
+						<li class="break-words">
+							{#if failure.label}<span class="font-medium">{failure.label}</span>{/if}
+							<span class="font-mono break-all">{failure.uri}</span>: {failure.reason}
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
 		{#if loading}
 			<div class="flex items-center justify-center py-12 text-slate-400">
 				<svg
