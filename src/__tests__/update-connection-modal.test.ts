@@ -45,6 +45,19 @@ const s3: Connection = {
 	configuration: { region_name: 'eu-north-1' }
 };
 
+const influx = (configuration?: Record<string, unknown>): Connection => ({
+	id: 'ws/influx',
+	nodeType: 'Connection',
+	connectionName: 'Influx',
+	description: '',
+	host: 'influx.local',
+	port: 8086,
+	connectionType: 'InfluxDB',
+	isConnected: false,
+	tokenPath: 'influx-token',
+	configuration
+});
+
 let container: HTMLElement;
 
 async function open(conn: Connection) {
@@ -118,5 +131,61 @@ describe('update-connection modal (FE-19)', () => {
 		await waitFor(() => expect(saveButton().disabled).toBe(false));
 		const payload = await save();
 		expect(payload).toEqual({ uri: 'ws/store', configuration: null });
+	});
+});
+
+describe('update-connection modal, InfluxDB organisation (F8.8)', () => {
+	async function setOrg(value: string) {
+		input('upd-conn-org').value = value;
+		await fireEvent.input(input('upd-conn-org'));
+	}
+
+	it('shows the stored organisation and sends a changed one in the configuration', async () => {
+		await open(influx({ org: 'factory', timeout: 5 }));
+		expect(input('upd-conn-org').value).toBe('factory');
+		await setOrg(' plant ');
+
+		expect(await save()).toEqual({
+			uri: 'ws/influx',
+			configuration: { org: 'plant', timeout: 5 }
+		});
+	});
+
+	it('adds an organisation to a connection without configuration', async () => {
+		await open(influx());
+		expect(input('upd-conn-org').value).toBe('');
+		await setOrg('factory');
+
+		expect(await save()).toEqual({ uri: 'ws/influx', configuration: { org: 'factory' } });
+	});
+
+	it('leaves a cleared organisation out, and clears a configuration left empty', async () => {
+		await open(influx({ org: 'factory', timeout: 5 }));
+		await setOrg('');
+		expect(await save()).toEqual({ uri: 'ws/influx', configuration: { timeout: 5 } });
+		cleanup();
+		api.updateNode.mockClear();
+
+		await open(influx({ org: 'factory' }));
+		await setOrg(' ');
+		expect(await save()).toEqual({ uri: 'ws/influx', configuration: null });
+	});
+
+	it('does not send the configuration when the organisation is typed again as it was', async () => {
+		await open(influx({ org: 'factory', timeout: 5 }));
+		await setOrg('');
+		await setOrg('factory');
+		input('upd-conn-host').value = 'influx2.local';
+		await fireEvent.input(input('upd-conn-host'));
+
+		expect(await save()).toEqual({ uri: 'ws/influx', host: 'influx2.local' });
+	});
+
+	it('does not send the configuration when the organisation is untouched', async () => {
+		await open(influx({ org: 'factory' }));
+		input('upd-conn-host').value = 'influx2.local';
+		await fireEvent.input(input('upd-conn-host'));
+
+		expect(await save()).toEqual({ uri: 'ws/influx', host: 'influx2.local' });
 	});
 });

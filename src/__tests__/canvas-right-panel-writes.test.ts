@@ -397,3 +397,70 @@ describe('streaming property creation (F8.4)', () => {
 		});
 	});
 });
+
+describe('timeseries property organisation (F8.8)', () => {
+	/** Fills the form, runs `before` while it is open, creates, and returns the identifiers sent. */
+	async function createTimeseries(identifiers: string, org?: string, before?: () => void) {
+		states.connectionsState.addConnectionNode(
+			uri('ws/influx'),
+			'Influx',
+			'',
+			'h',
+			8086,
+			'InfluxDB',
+			false
+		);
+		rightPanelState.set({ type: 'node', mode: 'create' });
+		await waitFor(() => expect(field('rp-node-type')).not.toBeNull());
+		const nodeType = field<HTMLSelectElement>('rp-node-type');
+		nodeType.value = 'TimeseriesProperty';
+		await fireEvent.change(nodeType);
+		await waitFor(() => expect(field('rp-ts-org')).not.toBeNull());
+		await type('rp-prop-name', 'Flow');
+		const connection = field<HTMLSelectElement>('rp-prop-conn');
+		connection.value = uri('ws/influx');
+		await fireEvent.change(connection);
+		await type('rp-ts-identifiers', identifiers);
+		if (org !== undefined) await type('rp-ts-org', org);
+		await tick();
+		before?.();
+		await fireEvent.click(button('Create Node'));
+		await waitFor(() => expect(backend.createTimeseriesPropertyNode).toHaveBeenCalledTimes(1));
+		return backend.createTimeseriesPropertyNode.mock.calls[0][0].timeseriesIdentifiers;
+	}
+
+	it('sends a filled organisation as org in the identifiers', async () => {
+		// The identifiers JSON shows what is sent
+		const shown = () =>
+			expect(JSON.parse(field<HTMLTextAreaElement>('rp-ts-identifiers').value)).toHaveProperty(
+				'org',
+				'factory'
+			);
+		expect(
+			await createTimeseries('{"bucket": "plant", "field": "flow"}', ' factory ', shown)
+		).toEqual({ bucket: 'plant', field: 'flow', org: 'factory' });
+	});
+
+	it('leaves an empty organisation out', async () => {
+		expect(await createTimeseries('{"bucket": "plant", "field": "flow"}', '  ')).toEqual({
+			bucket: 'plant',
+			field: 'flow'
+		});
+	});
+
+	it('shows an org typed in the identifiers JSON in the field', async () => {
+		const sent = await createTimeseries(
+			'{"bucket": "plant", "field": "flow", "org": "lab"}',
+			undefined,
+			() => expect(field('rp-ts-org').value).toBe('lab')
+		);
+		expect(sent).toEqual({ bucket: 'plant', field: 'flow', org: 'lab' });
+	});
+
+	it('leaves a blank org typed in the identifiers JSON out', async () => {
+		expect(await createTimeseries('{"bucket": "plant", "field": "flow", "org": " "}')).toEqual({
+			bucket: 'plant',
+			field: 'flow'
+		});
+	});
+});

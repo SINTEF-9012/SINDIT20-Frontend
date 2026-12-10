@@ -79,7 +79,24 @@ const flow = {
 	label: 'flow',
 	propertyName: 'Flow',
 	propertyConnection: { uri: uri('ws/influx') },
+	timeseriesIdentifiers: { org: 'factory', bucket: 'plant', field: 'flow' },
 	timeseriesTags: { site: 'north' }
+};
+// A timeseries property whose identifiers name no organisation
+const volume = {
+	uri: uri('ws/volume'),
+	class_uri: nodeClasses.TimeseriesProperty,
+	label: 'volume',
+	propertyName: 'Volume',
+	timeseriesIdentifiers: { bucket: 'plant', field: 'volume' }
+};
+// A timeseries property stored with a blank organisation
+const mass = {
+	uri: uri('ws/mass'),
+	class_uri: nodeClasses.TimeseriesProperty,
+	label: 'mass',
+	propertyName: 'Mass',
+	timeseriesIdentifiers: { bucket: 'plant', org: ' ' }
 };
 // A streaming property saved without a connection
 const level = {
@@ -114,7 +131,7 @@ beforeEach(async () => {
 	rightPanelState.set({ type: null, mode: 'create' });
 	({ container } = render(RightPanelHarness, { props: { onStates: (s) => (states = s) } }));
 	await addNodesToStates(
-		[pump, speed, settings, running, flow, level, pressure],
+		[pump, speed, settings, running, flow, volume, mass, level, pressure],
 		states.nodesState,
 		states.propertiesState,
 		states.connectionsState
@@ -226,6 +243,72 @@ describe('edit form payload (FE-18, FE-19)', () => {
 		await edit('ws/level');
 		await type('rp-stream-path', 'level/cm');
 		expect(await save()).toEqual({ uri: 'ws/level', streamingPath: 'level/cm' });
+	});
+
+	it('edits the organisation as org in the identifiers (F8.8)', async () => {
+		await edit('ws/flow');
+		expect(field('rp-ts-org').value).toBe('factory');
+		await type('rp-ts-org', 'plant-org');
+		expect(await save()).toEqual({
+			uri: 'ws/flow',
+			timeseriesIdentifiers: { bucket: 'plant', field: 'flow', org: 'plant-org' }
+		});
+
+		backend.updateNode.mockClear();
+		await edit('ws/flow');
+		await type('rp-ts-org', '');
+		expect(await save()).toEqual({
+			uri: 'ws/flow',
+			timeseriesIdentifiers: { bucket: 'plant', field: 'flow' }
+		});
+	});
+
+	it('does not send identifiers whose organisation is typed again as it was (F8.8)', async () => {
+		await edit('ws/flow');
+		await type('rp-ts-org', '');
+		await type('rp-ts-org', 'factory');
+		await type('rp-prop-desc', 'Flow rate');
+		expect(await save()).toEqual({ uri: 'ws/flow', propertyDescription: 'Flow rate' });
+	});
+
+	it('leaves a blank org typed in the identifiers JSON out (F8.8)', async () => {
+		await edit('ws/flow');
+		await type('rp-ts-identifiers', '{"bucket": "plant", "field": "flow", "org": "  "}');
+		expect(field('rp-ts-org').value).toBe('  ');
+		expect(await save()).toEqual({
+			uri: 'ws/flow',
+			timeseriesIdentifiers: { bucket: 'plant', field: 'flow' }
+		});
+	});
+
+	it('does not send identifiers that only gain a blank org (F8.8)', async () => {
+		await edit('ws/volume');
+		expect(field('rp-ts-org').value).toBe('');
+		await type('rp-ts-identifiers', '{"bucket": "plant", "field": "volume", "org": " "}');
+		await type('rp-prop-desc', 'Tank volume');
+		expect(await save()).toEqual({ uri: 'ws/volume', propertyDescription: 'Tank volume' });
+	});
+
+	it('removes a stored blank org, and keeps it out of an untouched save (F8.8)', async () => {
+		await edit('ws/mass');
+		await type('rp-prop-desc', 'Tank mass');
+		expect(await save()).toEqual({ uri: 'ws/mass', propertyDescription: 'Tank mass' });
+
+		backend.updateNode.mockClear();
+		await edit('ws/mass');
+		await type('rp-ts-identifiers', '{"bucket": "plant"}');
+		expect(await save()).toEqual({ uri: 'ws/mass', timeseriesIdentifiers: { bucket: 'plant' } });
+	});
+
+	it('cannot edit the organisation while the identifiers are invalid JSON (F8.8)', async () => {
+		await edit('ws/flow');
+		await type('rp-ts-identifiers', '{bucket:');
+		expect(field('rp-ts-org').disabled).toBe(true);
+		// It shows no organisation rather than an earlier one
+		expect(field('rp-ts-org').value).toBe('');
+		await type('rp-ts-identifiers', '{"bucket": "plant", "field": "flow", "org": "lab"}');
+		expect(field('rp-ts-org').disabled).toBe(false);
+		expect(field('rp-ts-org').value).toBe('lab');
 	});
 
 	it('sends null for timeseries tags erased after an invalid entry', async () => {

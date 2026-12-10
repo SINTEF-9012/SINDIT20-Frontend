@@ -192,3 +192,28 @@ describe('create-connection modal, refresh after create (X-05)', () => {
 		await waitFor(() => expect(api.getAllNodesByClass).toHaveBeenCalledTimes(1));
 	});
 });
+
+describe('create-connection modal, InfluxDB organisation (F8.8)', () => {
+	it('sends a filled organisation as configuration.org', async () => {
+		await open();
+		await set('conn-type', 'InfluxDB');
+		await set('conn-org', ' factory ');
+		expect((await create()).configuration).toEqual({ org: 'factory' });
+	});
+
+	it('leaves an empty organisation out', async () => {
+		await open();
+		await set('conn-type', 'InfluxDB');
+		await set('conn-org', '  ');
+		expect((await create()).configuration).toBeUndefined();
+	});
+
+	it('does not send an organisation entered before switching to another type', async () => {
+		await open();
+		await set('conn-type', 'InfluxDB');
+		await set('conn-org', 'factory');
+		await set('conn-type', 'MQTT');
+		expect(field('conn-org')).toBeNull();
+		expect((await create()).configuration).toBeUndefined();
+	});
+});

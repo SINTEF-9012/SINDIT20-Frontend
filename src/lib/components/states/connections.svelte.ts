@@ -182,7 +182,11 @@ export class Connections {
 			port,
 			connectionType,
 			false,
-			getBackendUri(id || crypto.randomUUID())
+			getBackendUri(id || crypto.randomUUID()),
+			username,
+			passwordPath,
+			tokenPath,
+			configuration
 		);
 		const scope = currentScope();
 		try {

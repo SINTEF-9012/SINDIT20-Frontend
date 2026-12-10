@@ -29,7 +29,8 @@
 		username: '',
 		passwordPath: '',
 		tokenPath: '',
-		configuration: ''
+		configuration: '',
+		org: ''
 	};
 
 	let configJsonError = '';
@@ -116,7 +117,7 @@
 		MQTT: { placeholder: '', hint: 'No extra configuration needed for MQTT.', required: false },
 		InfluxDB: {
 			placeholder: '',
-			hint: 'No extra configuration needed. Org and bucket are set per property.',
+			hint: "For the properties that don't name their own organisation (InfluxDB 2 needs one of them).",
 			required: false
 		},
 		S3: {
@@ -139,6 +140,7 @@
 
 	// The fields the selected type shows; a hidden one is neither checked nor sent (FE-38)
 	$: showsTokenPath = form.connectionType === 'InfluxDB';
+	$: showsOrg = form.connectionType === 'InfluxDB';
 	$: showsConfiguration = form.connectionType !== 'MQTT' && form.connectionType !== 'InfluxDB';
 
 	$: isConfigRequiredAndMissing = configMeta.required && !form.configuration.trim();
@@ -162,6 +164,8 @@
 				return;
 			}
 		}
+		// InfluxDB's configuration is its organisation only; an empty one is left out (F8.8)
+		if (showsOrg && form.org.trim()) parsedConfig = { org: form.org.trim() };
 		const scope = currentScope();
 		try {
 			const created = await connectionsState.createConnectionNode(
@@ -410,6 +414,31 @@
 							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						/>
 					{/if}
+				</div>
+			{/if}
+
+			<!-- Organisation (InfluxDB only), sent as configuration.org (F8.8) -->
+			{#if showsOrg}
+				<div>
+					<label
+						for="conn-org"
+						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+					>
+						Organisation
+						<span class="ml-1 text-xs font-normal text-slate-400">(optional)</span>
+					</label>
+					<input
+						id="conn-org"
+						name="conn-org"
+						type="text"
+						bind:value={form.org}
+						aria-describedby="conn-org-help"
+						placeholder="e.g. my-org"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					/>
+					<p id="conn-org-help" class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+						{configMeta.hint}
+					</p>
 				</div>
 			{/if}
 
