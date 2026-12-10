@@ -99,9 +99,9 @@ function openPage(page: ComponentType) {
 	}));
 }
 
-function openModal(modal: ComponentType, settings: ModalSettings) {
+function openModal(modal: ComponentType, settings: ModalSettings, skeletonModal = false) {
 	({ container } = render(ModalHarness, {
-		props: { modal, settings, onStates: (s: States) => (states = s) }
+		props: { modal, settings, skeletonModal, onStates: (s: States) => (states = s) }
 	}));
 }
 
@@ -193,26 +193,76 @@ describe('dataspace results (FE-16)', () => {
 		const a = 'http://sindit#ws-a/motor';
 		const b = 'http://sindit#ws-a/valve';
 
-		// Publishes Motor and Valve, and the nodes without a label given in `more`
-		async function publishBoth(more: string[] = []) {
+		// Publishes Motor and Valve; `skeletonModal` shows the dialog in Skeleton's Modal
+		async function publishBoth(skeletonModal = false) {
 			api.getAllNodes.mockResolvedValue([
 				{ uri: a, label: 'Motor', class_uri: nodeClasses.AbstractAsset },
-				{ uri: b, label: 'Valve', class_uri: nodeClasses.AbstractAsset },
-				...more.map((uri) => ({ uri, class_uri: nodeClasses.AbstractAsset }))
+				{ uri: b, label: 'Valve', class_uri: nodeClasses.AbstractAsset }
 			]);
-			openModal(PublishToDataspace, {
-				type: 'component',
-				component: 'publishToDataspace',
-				meta: { dataspaceId: 'ds-a', existingAssets: [] }
-			});
+			openModal(
+				PublishToDataspace,
+				{
+					type: 'component',
+					component: 'publishToDataspace',
+					meta: { dataspaceId: 'ds-a', existingAssets: [] }
+				},
+				skeletonModal
+			);
 			states.dataspacesState.addDataspace({
 				id: 'ds-a',
 				dataspaceAssets: []
 			} as unknown as DataspaceManagement);
 			await waitFor(() => expect(container.textContent).toContain('Valve'));
 			await fireEvent.click(button('Select all')!);
-			await fireEvent.click(button(`Publish (${2 + more.length})`)!);
+			await fireEvent.click(button('Publish (2)')!);
 		}
+
+		const closeButton = () => container.querySelector('[aria-label="Close"]') as HTMLButtonElement;
+		const backdrop = () => container.querySelector('[data-testid="modal-backdrop"]')!;
+		async function tryToClose() {
+			await fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+			await fireEvent.mouseDown(backdrop());
+			await fireEvent.mouseUp(backdrop());
+		}
+
+		// Decision 27: the dialog stays open while a publish runs, so its result is shown
+		it('cannot be closed while a publish runs, and closes again when it ends', async () => {
+			let answer!: (r: unknown) => void;
+			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
+			await publishBoth(true);
+
+			expect(button('Cancel')!.disabled).toBe(true);
+			expect(closeButton().disabled).toBe(true);
+			expect(container.querySelector('[role="status"]')?.textContent).toContain('Publishing…');
+			await tryToClose();
+			expect(modals()).toHaveLength(1);
+
+			answer({ requested: [a, b], published: [a], failed: { [b]: 'EDC publish failed' } });
+			await waitFor(() => expect(failures()).toEqual([`Valve ${b}: EDC publish failed`]));
+			expect(button('Cancel')!.disabled).toBe(false);
+			expect(closeButton().disabled).toBe(false);
+			await fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+			expect(modals()).toHaveLength(0);
+		});
+
+		it('closes on a backdrop click when no publish runs', async () => {
+			api.getAllNodes.mockResolvedValue([
+				{ uri: a, label: 'Motor', class_uri: nodeClasses.AbstractAsset }
+			]);
+			openModal(
+				PublishToDataspace,
+				{
+					type: 'component',
+					component: 'publishToDataspace',
+					meta: { dataspaceId: 'ds-a', existingAssets: [] }
+				},
+				true
+			);
+			await waitFor(() => expect(container.textContent).toContain('Motor'));
+			await fireEvent.mouseDown(backdrop());
+			await fireEvent.mouseUp(backdrop());
+			expect(modals()).toHaveLength(0);
+		});
 
 		it('keeps the dialog open with the nodes the connector did not confirm', async () => {
 			api.publishToDataspace.mockResolvedValue({ requested: [a, b], published: [a] });
@@ -288,41 +338,6 @@ describe('dataspace results (FE-16)', () => {
 			expect(container.textContent).toContain('1 selected');
 		});
 
-		it('closed while a publish runs: the toast gives the reasons itself', async () => {
-			let answer!: (r: unknown) => void;
-			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
-			await publishBoth();
-			await fireEvent.click(button('Cancel')!);
-			expect(modals()).toHaveLength(0);
-
-			answer({ requested: [a, b], published: [a], failed: { [b]: 'EDC publish failed' } });
-			await waitFor(() => expect(titles()).toContain('Partly Published'));
-			expect(toasts().find((t) => t.title === 'Partly Published')?.message).toBe(
-				`1 of 2 node(s) not published: Valve (${b}): EDC publish failed.`
-			);
-		});
-
-		it('closed while a publish runs: the toast names every node not published', async () => {
-			const more = [1, 2, 3, 4].map((i) => `http://sindit#ws-a/pump${i}`);
-			let answer!: (r: unknown) => void;
-			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
-			await publishBoth(more);
-			await fireEvent.click(button('Cancel')!);
-
-			const all = [a, b, ...more];
-			answer({
-				requested: all,
-				published: [],
-				failed: Object.fromEntries(all.map((u) => [u, 'not found']))
-			});
-			await waitFor(() => expect(titles()).toContain('Not Published'));
-			expect(toasts().find((t) => t.title === 'Not Published')?.message).toBe(
-				`6 of 6 node(s) not published: Motor (${a}): not found; Valve (${b}): not found; ` +
-					more.map((u) => `${u}: not found`).join('; ') +
-					'.'
-			);
-		});
-
 		it('the reasons stay in a focusable scroll area when a search hides every node', async () => {
 			api.publishToDataspace.mockResolvedValue({
 				requested: [a, b],
@@ -339,18 +354,6 @@ describe('dataspace results (FE-16)', () => {
 			const area = container.querySelector('[aria-label="Nodes to publish"]') as HTMLElement;
 			expect(area.tabIndex).toBe(0);
 			expect(area.querySelector('[data-testid="publish-failures"]')).not.toBeNull();
-		});
-
-		it('closed while a publish runs: a full success closes no other dialog', async () => {
-			let answer!: (r: unknown) => void;
-			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
-			await publishBoth();
-			await fireEvent.click(button('Cancel')!);
-			states.modalStore.trigger({ type: 'alert', title: 'Other' });
-
-			answer({ requested: [a, b], published: [a, b], failed: {} });
-			await waitFor(() => expect(titles()).toContain('Published'));
-			expect(modals().map((m) => m.title)).toEqual(['Other']);
 		});
 
 		it('closes the dialog when every node was published', async () => {

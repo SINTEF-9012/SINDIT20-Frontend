@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import { failureText, isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
@@ -43,16 +43,23 @@
 	let failures: { uri: string; label: string; reason: string }[] = [];
 	const NO_REASON = 'not confirmed by the connector';
 
-	// Closed (Cancel, x, backdrop) while a publish runs: its answer can't be shown here
-	let open = true;
-	onDestroy(() => (open = false));
-
-	/**
-	 * Every failure as one line of text, for a toast when the dialog is closed: reopening it
-	 * shows neither the reasons nor the selection, so none is left out.
-	 */
-	function failureSummary(list: typeof failures): string {
-		return list.map((f) => `${f.label ? `${f.label} (${f.uri})` : f.uri}: ${f.reason}`).join('; ');
+	// While a publish runs the dialog stays open, so its result is shown (decision 27): Cancel
+	// and x are disabled, and Escape and a click on the backdrop, which Skeleton's modal handles
+	// on the window and on the backdrop, are stopped before they reach it (window, capture
+	// phase). Only this dialog, and only while it publishes; other dialogs close as before.
+	function holdWhilePublishing(event: KeyboardEvent | MouseEvent) {
+		if (!publishing) return;
+		if (event instanceof KeyboardEvent) {
+			if (event.key !== 'Escape' && event.code !== 'Escape') return;
+		} else {
+			const target = event.target;
+			const backdrop =
+				target instanceof Element &&
+				(target.classList.contains('modal-backdrop') ||
+					target.classList.contains('modal-transition'));
+			if (!backdrop) return;
+		}
+		event.stopImmediatePropagation();
 	}
 
 	// Only assets and properties can be offered on a dataspace: never Connection nodes (their
@@ -147,7 +154,7 @@
 			if (!isCurrentScope(scope)) return;
 			if (notPublished.length === 0) {
 				toastState.add('Published', `${published.length} node(s) published to dataspace.`, 'info');
-				if (open) modalStore.close();
+				modalStore.close();
 				return;
 			}
 			// The connector didn't confirm them all (FE-16): the dialog stays open with the
@@ -161,12 +168,9 @@
 				label: labels.get(uri) ?? '',
 				reason: reasons.get(uri) ?? NO_REASON
 			}));
-			const counts = `${notPublished.length} of ${notPublished.length + published.length} node(s) not published`;
 			toastState.add(
 				published.length > 0 ? 'Partly Published' : 'Not Published',
-				open
-					? `${counts}; the reasons are listed in the dialog and the nodes are still selected.`
-					: `${counts}: ${failureSummary(failures)}.`,
+				`${notPublished.length} of ${notPublished.length + published.length} node(s) not published; the reasons are listed in the dialog and the nodes are still selected.`,
 				'error'
 			);
 		} catch (err) {
@@ -179,7 +183,14 @@
 	}
 </script>
 
+<svelte:window
+	on:keydown|capture={holdWhilePublishing}
+	on:mousedown|capture={holdWhilePublishing}
+	on:mouseup|capture={holdWhilePublishing}
+/>
+
 <div
+	aria-busy={publishing}
 	class="card w-[640px] max-w-[95vw] max-h-[85vh] flex flex-col shadow-2xl bg-white dark:bg-slate-800 rounded-2xl overflow-hidden"
 >
 	<!-- Header -->
@@ -193,7 +204,9 @@
 			</p>
 		</div>
 		<button
-			class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+			class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+			aria-label="Close"
+			disabled={publishing}
 			on:click={() => modalStore.close()}
 		>
 			<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -361,8 +374,14 @@
 	<div
 		class="px-6 py-4 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-3 flex-shrink-0"
 	>
+		{#if publishing}
+			<p role="status" class="mr-auto text-sm text-slate-500 dark:text-slate-400">
+				Publishing… the dialog can be closed when it is done.
+			</p>
+		{/if}
 		<button
-			class="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
+			class="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+			disabled={publishing}
 			on:click={() => modalStore.close()}
 		>
 			{parent.buttonTextCancel}
