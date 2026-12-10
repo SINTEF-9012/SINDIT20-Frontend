@@ -354,3 +354,46 @@ describe('generic property creation (FE-21)', () => {
 		expect(backend.createStreamingPropertyNode).not.toHaveBeenCalled();
 	});
 });
+
+describe('streaming property creation (F8.4)', () => {
+	async function createStreaming(path: string) {
+		rightPanelState.set({ type: 'node', mode: 'create' });
+		await waitFor(() => expect(field('rp-node-type')).not.toBeNull());
+		const nodeType = field<HTMLSelectElement>('rp-node-type');
+		nodeType.value = 'StreamingProperty';
+		await fireEvent.change(nodeType);
+		await waitFor(() => expect(field('rp-stream-path')).not.toBeNull());
+		await type('rp-prop-name', 'Temperature');
+		const connection = field<HTMLSelectElement>('rp-prop-conn');
+		connection.value = uri('ws/mqtt');
+		await fireEvent.change(connection);
+		await type('rp-stream-topic', 'sensors/temperature');
+		await type('rp-stream-path', path);
+		await tick();
+	}
+
+	it('creates a property without a path, and says when one is needed', async () => {
+		await createStreaming('');
+		expect(field('rp-stream-path').getAttribute('aria-describedby')).toBe('rp-stream-path-help');
+		expect(field('rp-stream-path-help').textContent).toMatch(/JSON messages/);
+		const create = button('Create Node');
+		expect(create.disabled).toBe(false);
+
+		await fireEvent.click(create);
+		await waitFor(() => expect(backend.createStreamingPropertyNode).toHaveBeenCalledTimes(1));
+		expect(backend.createStreamingPropertyNode.mock.calls[0][0]).toMatchObject({
+			nodeType: 'StreamingProperty',
+			streamingTopic: 'sensors/temperature',
+			streamingPath: ''
+		});
+	});
+
+	it('sends a path that is given', async () => {
+		await createStreaming(' sensor/value ');
+		await fireEvent.click(button('Create Node'));
+		await waitFor(() => expect(backend.createStreamingPropertyNode).toHaveBeenCalledTimes(1));
+		expect(backend.createStreamingPropertyNode.mock.calls[0][0]).toMatchObject({
+			streamingPath: 'sensor/value'
+		});
+	});
+});
