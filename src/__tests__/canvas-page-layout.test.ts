@@ -52,9 +52,10 @@ import CanvasPageHarness from './harness/CanvasPageHarness.svelte';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function asset(id: string): AbstractAsset {
+function asset(id: string, position?: { x: number; y: number }): AbstractAsset {
 	return {
 		id,
+		...(position ? { position } : {}),
 		uri: `http://${id}`,
 		nodeName: `Asset ${id}`,
 		description: '',
@@ -70,6 +71,12 @@ let container: HTMLElement;
 const drawn = () =>
 	Array.from(container.querySelectorAll('svg.d3-force-graph g.node')).map((el) => datum(el));
 const node = (id: string) => drawn().find((d) => d.id === id)!;
+/** Where the nodes are drawn (their `translate` on screen, after the simulation's ticks). */
+const rendered = () =>
+	Array.from(container.querySelectorAll('svg.d3-force-graph g.node')).map((el) => {
+		const m = /translate\(([-\d.e]+),\s*([-\d.e]+)\)/.exec(el.getAttribute('transform') ?? '');
+		return { x: Number(m?.[1]), y: Number(m?.[2]) };
+	});
 
 // The drawing area at a 1400 × 900 window; jsdom lays nothing out
 const AREA = { width: 740, height: 677 };
@@ -112,8 +119,12 @@ afterEach(() => {
 });
 
 /** Opens the canvas on `ids`; signed in as `user` if given (its stored pins apply). */
-async function openCanvas(ids: string[], user?: string) {
-	backend.getAllNodes.mockResolvedValue(ids.map(asset));
+async function openCanvas(
+	ids: string[],
+	user?: string,
+	starts: Record<string, { x: number; y: number }> = {}
+) {
+	backend.getAllNodes.mockResolvedValue(ids.map((id) => asset(id, starts[id])));
 	selectedWorkspace.set('ws');
 	({ container } = render(CanvasPageHarness, {
 		props: {
@@ -141,29 +152,47 @@ function chooseLayout(layout: string) {
 	select.dispatchEvent(new Event('change'));
 }
 
-/** Smallest distance between two drawn nodes. */
-function closestPair() {
-	const nodes = drawn();
-	let min = Infinity;
+const ASSET_SIZE = 54; // an asset is a 54 px square
+
+/** Pairs of nodes whose squares overlap (apart by less than a square on both axes). */
+function overlapping(nodes: { x: number; y: number }[]) {
+	const pairs: [number, number][] = [];
 	for (let i = 0; i < nodes.length; i++)
 		for (let j = i + 1; j < nodes.length; j++)
-			min = Math.min(min, Math.hypot(nodes[i].x! - nodes[j].x!, nodes[i].y! - nodes[j].y!));
-	return min;
+			if (
+				Math.abs(nodes[i].x - nodes[j].x) < ASSET_SIZE &&
+				Math.abs(nodes[i].y - nodes[j].y) < ASSET_SIZE
+			)
+				pairs.push([i, j]);
+	return pairs;
 }
-
-const ASSET_SIZE = 54; // an asset is a 54 px square
 const IDS = ['a', 'b', 'c', 'd', 'e', 'f'];
 
 describe('canvas force layout spreads the nodes (F8.1)', () => {
 	it('spreads a first load in two dimensions without overlap', async () => {
-		await openCanvas(IDS);
+		// Start every node outside the drawing area (left, right, above, below), so only the
+		// simulation's ticks can bring them in: a layout that has not ticked fails
+		const starts = {
+			a: { x: -400, y: 100 },
+			b: { x: -100, y: 900 },
+			c: { x: 300, y: -300 },
+			d: { x: 500, y: 1200 },
+			e: { x: 1100, y: 200 },
+			f: { x: 1500, y: 600 }
+		};
+		await openCanvas(IDS, undefined, starts);
 		await sleep(1500); // the simulation runs on
 
-		const xs = new Set(drawn().map((d) => Math.round(d.x!)));
-		const ys = new Set(drawn().map((d) => Math.round(d.y!)));
-		expect(xs.size).toBeGreaterThan(1);
-		expect(ys.size).toBeGreaterThan(1);
-		expect(closestPair()).toBeGreaterThan(ASSET_SIZE * Math.SQRT2);
+		const nodes = rendered();
+		for (const { x, y } of nodes) {
+			expect(x).toBeGreaterThan(0);
+			expect(x).toBeLessThan(AREA.width);
+			expect(y).toBeGreaterThan(0);
+			expect(y).toBeLessThan(AREA.height);
+		}
+		expect(new Set(nodes.map((d) => Math.round(d.x))).size).toBeGreaterThan(1);
+		expect(new Set(nodes.map((d) => Math.round(d.y))).size).toBeGreaterThan(1);
+		expect(overlapping(nodes)).toEqual([]);
 	});
 
 	it('keeps the nodes in the drawing area when it is large enough', async () => {
@@ -196,8 +225,9 @@ describe('canvas force layout spreads the nodes (F8.1)', () => {
 		await sleep(1500);
 
 		expect(drawn().every((d) => d.fx == null && d.fy == null)).toBe(true);
-		expect(new Set(drawn().map((d) => Math.round(d.x!))).size).toBeGreaterThan(1);
-		expect(closestPair()).toBeGreaterThan(ASSET_SIZE * Math.SQRT2);
+		const nodes = rendered();
+		expect(new Set(nodes.map((d) => Math.round(d.x))).size).toBeGreaterThan(1);
+		expect(overlapping(nodes)).toEqual([]);
 	});
 });
 
