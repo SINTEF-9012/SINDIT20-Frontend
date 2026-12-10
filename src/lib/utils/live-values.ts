@@ -44,17 +44,22 @@ function liveValueOf(node: BackendRecord): LiveValue {
 
 /**
  * Reads the values of the streaming properties `wanted` (node ids): one request for a page
- * of streaming properties, the next page only while the last one came back full and a wanted
- * property is still missing (more than a page of streaming properties in the workspace).
+ * of streaming properties; the next page only while a wanted property is still missing and
+ * the last page was not empty (the backend may leave out a node it can't load, so a short page
+ * is not the end, X-04). `isCurrent` is asked before each request: once it says no, nothing
+ * more is sent and the read gives null. Reaching `maxPages` with a wanted property still
+ * missing is a failure, not a read.
  */
 export async function fetchLiveValues(
 	fetchPage: (skip: number, limit: number) => Promise<unknown>,
 	wanted: ReadonlySet<string>,
+	isCurrent: () => boolean = () => true,
 	pageSize = LIVE_VALUES_PAGE_SIZE,
-	maxPages = 10
-): Promise<LiveValues> {
+	maxPages = 100
+): Promise<LiveValues | null> {
 	const values: LiveValues = { byId: new Map(), byUri: new Map() };
 	for (let page = 0; page < maxPages; page++) {
+		if (!isCurrent()) return null;
 		const nodes = await fetchPage(page * pageSize, pageSize);
 		if (!Array.isArray(nodes)) throw new Error('Unexpected answer for the live values');
 		for (const node of nodes) {
@@ -66,9 +71,9 @@ export async function fetchLiveValues(
 			values.byId.set(id, value);
 			values.byUri.set(node.uri, value);
 		}
-		if (nodes.length < pageSize || values.byId.size >= wanted.size) break;
+		if (nodes.length === 0 || values.byId.size >= wanted.size) return values;
 	}
-	return values;
+	throw new Error(`Live values: more than ${maxPages} pages of streaming properties`);
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -105,6 +110,9 @@ export function withLiveValues<N extends { id: string; nodeType: string }>(
 	return { nodes: changed.size > 0 ? next : nodes, changed };
 }
 
+// The fields that hold a property's value: data, never searched for graph nodes
+const VALUE_FIELDS = new Set(['propertyValue', 'propertyValueTimestamp']);
+
 /**
  * The backend nodes the inspector shows, with the live values wherever a streaming property
  * appears (also nested, e.g. in an asset's `assetProperties`). Only the objects on the way to
@@ -130,7 +138,8 @@ export function backendDataWithLiveValues(
 		if (!isRecord(item)) return item;
 		let copy: BackendRecord | null = null;
 		for (const [key, entry] of Object.entries(item)) {
-			if (entry === null || typeof entry !== 'object') continue;
+			// A value is data, not a graph reference: its contents stay as stored
+			if (VALUE_FIELDS.has(key) || entry === null || typeof entry !== 'object') continue;
 			const next = visit(entry, depth + 1);
 			if (next !== entry) {
 				copy ??= { ...item };

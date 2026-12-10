@@ -55,7 +55,7 @@ Each browser tab works in its own workspace (decision 12 as changed 2026-12-08; 
 
 ## Live values on the canvas
 
-While the canvas is open and the browser tab visible, it reads the streaming properties' values again every 5 s (decision 25): one request through the proxy with the tab's workspace (`GET /kg/nodes_by_type` for `StreamingProperty`, depth 0; a further page only if a workspace has more than 1000 of them). The values go into the canvas's tooltip and node panel and the Data Inspector in place; nothing is reloaded and no node moves. Reading stops when the canvas closes or the tab is hidden (and reads at once when it is visible again); answers of an earlier workspace, sign-in or load are dropped. A failed read shows a quiet notice and is tried again; a 401 signs out as any request's does. Code: `src/lib/utils/live-values.ts`.
+While the canvas is open and the browser tab visible, it reads the streaming properties' values again every 5 s (decision 25): one request through the proxy with the tab's workspace (`GET /kg/nodes_by_type` for `StreamingProperty`, depth 0, 1000 per page; a further page only while a property on the canvas is still missing and the last page was not empty). The values go into the canvas's tooltip, the open node panel (a value field the user has edited keeps the edit) and the Data Inspector in place; nothing is reloaded and no node moves. Reading stops when the canvas closes or the tab is hidden (and reads at once when it is visible again); answers of an earlier workspace, load or sign-in (also one replaced in another tab) are dropped. A failed read shows a quiet notice and is tried again; a 401 signs out as any request's does. Code: `src/lib/utils/live-values.ts`.
 
 ## Data kept in the browser
 

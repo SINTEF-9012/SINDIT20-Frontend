@@ -26,7 +26,8 @@ vi.mock('svelte-jsoneditor', async () => ({
 }));
 vi.mock('$lib/utils/live-values', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/utils/live-values')>()),
-	LIVE_VALUES_INTERVAL_MS: 40
+	LIVE_VALUES_INTERVAL_MS: 40,
+	LIVE_VALUES_PAGE_SIZE: 1 // so that two streaming properties take two pages
 }));
 
 const backend = vi.hoisted(() => ({
@@ -38,6 +39,14 @@ const backend = vi.hoisted(() => ({
 vi.mock('$apis/sindit-backend/kg', () => backend);
 
 import CanvasPageHarness from './harness/CanvasPageHarness.svelte';
+
+/** The backend's streaming properties, a page at a time. */
+function serve(nodes: unknown[]) {
+	backend.getNodesByClass.mockImplementation(
+		async (_class: string, _depth: number, skip: number, limit: number) =>
+			nodes.slice(skip, skip + limit)
+	);
+}
 
 const BASE = process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI ?? 'http://';
 const uri = (id: string) => `${BASE}${id}`;
@@ -72,6 +81,7 @@ function deferred<T>() {
 type StoredNode = { id: string; propertyValue?: unknown; propertyValueTimestamp?: unknown };
 type States = SessionStates & {
 	nodesState: { visualizableNodes: Writable<StoredNode[]> };
+	authState: { pinsSignIn: string | null };
 };
 
 let container: HTMLElement;
@@ -117,7 +127,8 @@ beforeEach(() => {
 	backend.getAllNodes.mockReset();
 	backend.getAllRelationships.mockReset().mockResolvedValue([]);
 	backend.getNode.mockReset().mockRejectedValue(new Error('not expected'));
-	backend.getNodesByClass.mockReset().mockResolvedValue([]);
+	backend.getNodesByClass.mockReset();
+	serve([]);
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -140,7 +151,7 @@ async function openCanvas(workspace = 'ws') {
 async function openWithTemperature(value: unknown = 21.5) {
 	const property = streaming('ws/temp', value);
 	backend.getAllNodes.mockResolvedValue([property, asset('ws/machine', [{ ...property }])]);
-	backend.getNodesByClass.mockResolvedValue([streaming('ws/temp', value)]);
+	serve([streaming('ws/temp', value)]);
 	const rendered = await openCanvas();
 	await waitFor(() => expect(drawnNode('ws/temp')).toBeTruthy());
 	return rendered;
@@ -151,11 +162,11 @@ describe('live values on the canvas (F8.2)', () => {
 		await openWithTemperature(21.5);
 		const drawn = drawnNodes();
 
-		backend.getNodesByClass.mockResolvedValue([streaming('ws/temp', 22.25, 't2')]);
+		serve([streaming('ws/temp', 22.25, 't2')]);
 
 		await waitFor(() => expect(storedValue('ws/temp')).toBe(22.25));
 		// One request for all streaming properties, their values only
-		expect(backend.getNodesByClass).toHaveBeenCalledWith(nodeClasses.StreamingProperty, 0, 0, 1000);
+		expect(backend.getNodesByClass).toHaveBeenCalledWith(nodeClasses.StreamingProperty, 0, 0, 1);
 		// The inspector shows it, nested in the asset too
 		await waitFor(() => {
 			const data = inspector() as BackendNode[];
@@ -198,7 +209,7 @@ describe('live values on the canvas (F8.2)', () => {
 		document.dispatchEvent(new Event('visibilitychange'));
 		await sleep(60); // a read on its way may still end
 		const calls = backend.getNodesByClass.mock.calls.length;
-		backend.getNodesByClass.mockResolvedValue([streaming('ws/temp', 30)]);
+		serve([streaming('ws/temp', 30)]);
 		await sleep(150);
 		expect(backend.getNodesByClass).toHaveBeenCalledTimes(calls);
 		expect(storedValue('ws/temp')).toBe(21.5);
@@ -222,7 +233,7 @@ describe('live values on the canvas (F8.2)', () => {
 		resetSessionState(states, 'workspace');
 		selectedWorkspace.set('ws-b');
 		await waitFor(() => expect(storedIds()).toEqual(['ws/b', 'ws/temp']));
-		backend.getNodesByClass.mockResolvedValue([streaming('ws/b', 2)]);
+		serve([streaming('ws/b', 2)]);
 		oldAnswer.resolve([streaming('ws/temp', 99)]);
 		await sleep(20);
 		expect(storedValue('ws/temp')).toBe('b-value');
@@ -274,11 +285,77 @@ describe('live values on the canvas (F8.2)', () => {
 			expect(get(selectedWorkspace)).toBe('ws');
 			expect(storedValue('ws/temp')).toBe(21.5);
 
-			backend.getNodesByClass.mockResolvedValue([streaming('ws/temp', 23)]);
+			serve([streaming('ws/temp', 23)]);
 			await waitFor(() => expect(storedValue('ws/temp')).toBe(23));
 			expect(notice()).toBe(null);
 		} finally {
 			window.removeEventListener('sindit:unauthorized', unauthorized);
 		}
+	});
+	it('reads no more, and drops an answer, once another tab replaced the browser’s sign-in', async () => {
+		// The page's sign-in, as the browser holds it
+		localStorage.setItem('sindit_canvas_pins_signin', 'sign-in-1');
+		await openWithTemperature(21.5);
+		states.authState.pinsSignIn = 'sign-in-1';
+		await waitFor(() => expect(backend.getNodesByClass).toHaveBeenCalled());
+		const answer = deferred<BackendNode[]>();
+		backend.getNodesByClass.mockReturnValue(answer.promise);
+		const calls = backend.getNodesByClass.mock.calls.length;
+		await waitFor(() => expect(backend.getNodesByClass.mock.calls.length).toBeGreaterThan(calls));
+
+		// Another tab signs in (the cookies the proxy reads are that sign-in's now)
+		localStorage.setItem('sindit_canvas_pins_signin', 'sign-in-2');
+		answer.resolve([streaming('ws/temp', 99)]);
+		await sleep(150);
+
+		expect(storedValue('ws/temp')).toBe(21.5);
+		expect(backend.getNodesByClass).toHaveBeenCalledTimes(calls + 1);
+	});
+
+	it('asks for no next page once the tab is hidden while the first one is on its way', async () => {
+		const temp = streaming('ws/temp', 1);
+		const level = streaming('ws/level', 2);
+		backend.getAllNodes.mockResolvedValue([temp, level]);
+		const firstPage = deferred<BackendNode[]>();
+		backend.getNodesByClass.mockReturnValueOnce(firstPage.promise);
+		await openCanvas();
+		await waitFor(() => expect(backend.getNodesByClass).toHaveBeenCalledTimes(1));
+		serve([streaming('ws/temp', 5), streaming('ws/level', 6)]);
+
+		visibility = 'hidden';
+		document.dispatchEvent(new Event('visibilitychange'));
+		firstPage.resolve([streaming('ws/temp', 5)]); // a full page (one per page here)
+		await sleep(150);
+
+		expect(backend.getNodesByClass).toHaveBeenCalledTimes(1);
+		expect(storedValue('ws/temp')).toBe(1);
+	});
+
+	it('updates an older copy in the inspector even when the stored property is current', async () => {
+		// The load read the asset (and its copy of the property) before the property changed
+		backend.getAllNodes.mockResolvedValue([
+			streaming('ws/temp', 22),
+			asset('ws/machine', [streaming('ws/temp', 21)])
+		]);
+		serve([streaming('ws/temp', 22)]);
+		await openCanvas();
+
+		await waitFor(() => {
+			const data = inspector() as BackendNode[];
+			expect((data[1].assetProperties as BackendNode[])[0].propertyValue).toBe(22);
+		});
+		expect(storedValue('ws/temp')).toBe(22);
+	});
+
+	it('clears the notice once no streaming property is left to read', async () => {
+		await openWithTemperature(21.5);
+		backend.getNodesByClass.mockRejectedValue(new Error('Bad Gateway'));
+		await waitFor(() => expect(notice()).not.toBe(null));
+
+		backend.getAllNodes.mockResolvedValue([asset('ws/machine', [])]);
+		kgRefreshTrigger.update((n) => n + 1);
+
+		await waitFor(() => expect(storedIds()).toEqual(['ws/machine']));
+		await waitFor(() => expect(notice()).toBe(null));
 	});
 });

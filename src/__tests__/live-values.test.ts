@@ -22,6 +22,8 @@ const streaming = (id: string, propertyValue: unknown, propertyValueTimestamp = 
 });
 
 describe('fetchLiveValues', () => {
+	const always = () => true;
+
 	it('reads the wanted streaming properties in one request', async () => {
 		const fetchPage = vi
 			.fn()
@@ -31,7 +33,7 @@ describe('fetchLiveValues', () => {
 				streaming('other', 1)
 			]);
 
-		const values = await fetchLiveValues(fetchPage, new Set(['p1', 'p2']), 100);
+		const values = (await fetchLiveValues(fetchPage, new Set(['p1', 'p2']), always, 100))!;
 
 		expect(fetchPage).toHaveBeenCalledTimes(1);
 		expect(fetchPage).toHaveBeenCalledWith(0, 100);
@@ -41,24 +43,54 @@ describe('fetchLiveValues', () => {
 		expect(values.byUri.get(uri('p2'))?.propertyValue).toBe('running');
 	});
 
-	it('reads the next page only while a page comes back full and a wanted property is missing', async () => {
+	it('reads on past a short page while a wanted property is missing, until a page is empty', async () => {
+		// The backend leaves out a node it can't load, so the first page is short (X-04)
 		const fetchPage = vi
 			.fn()
-			.mockResolvedValueOnce([streaming('a', 1), streaming('b', 2)])
-			.mockResolvedValueOnce([streaming('c', 3)]);
+			.mockResolvedValueOnce([streaming('a', 1)])
+			.mockResolvedValueOnce([streaming('c', 3)])
+			.mockResolvedValueOnce([]);
 
-		const values = await fetchLiveValues(fetchPage, new Set(['a', 'c']), 2);
-
+		const found = (await fetchLiveValues(fetchPage, new Set(['a', 'c']), always, 2))!;
 		expect(fetchPage.mock.calls).toEqual([
 			[0, 2],
 			[2, 2]
 		]);
-		expect([...values.byId.keys()]).toEqual(['a', 'c']);
+		expect([...found.byId.keys()]).toEqual(['a', 'c']);
+
+		// A wanted property the backend no longer has: read until the empty page
+		fetchPage
+			.mockReset()
+			.mockResolvedValueOnce([streaming('a', 1)])
+			.mockResolvedValueOnce([]);
+		const partial = (await fetchLiveValues(fetchPage, new Set(['a', 'gone']), always, 2))!;
+		expect(fetchPage).toHaveBeenCalledTimes(2);
+		expect([...partial.byId.keys()]).toEqual(['a']);
+	});
+
+	it('fails instead of reading only part when the page limit is reached', async () => {
+		const fetchPage = vi.fn().mockResolvedValue([streaming('x', 1)]);
+		await expect(fetchLiveValues(fetchPage, new Set(['missing']), always, 1, 3)).rejects.toThrow();
+		expect(fetchPage).toHaveBeenCalledTimes(3);
+	});
+
+	it('sends no further page once the read is no longer current', async () => {
+		let current = true;
+		const fetchPage = vi.fn(async () => {
+			current = false; // e.g. the tab is hidden while the first page is on its way
+			return [streaming('a', 1)];
+		});
+
+		const values = await fetchLiveValues(fetchPage, new Set(['a', 'b']), () => current, 1);
+
+		expect(values).toBe(null);
+		expect(fetchPage).toHaveBeenCalledTimes(1);
 	});
 
 	it('leaves out nodes of other classes and rejects an answer that is no list', async () => {
 		const other = { ...streaming('p1', 5), class_uri: nodeClasses.AbstractAssetProperty };
-		const values = await fetchLiveValues(vi.fn().mockResolvedValue([other]), new Set(['p1']));
+		const fetchPage = vi.fn().mockResolvedValueOnce([other]).mockResolvedValueOnce([]);
+		const values = (await fetchLiveValues(fetchPage, new Set(['p1'])))!;
 		expect(values.byId.size).toBe(0);
 
 		await expect(
@@ -122,6 +154,21 @@ describe('backendDataWithLiveValues', () => {
 		expect((updated[1].assetProperties as unknown[])[1]).toBe(asset.assetProperties[1]);
 		expect(updated[2]).toBe(untouched);
 		expect(property.propertyValue).toBe(1); // the old data stays as it was
+	});
+
+	it('leaves a stored value alone, even one that holds a streaming node', () => {
+		// A recorded sample of a streaming node, kept as another property's value
+		const sample = streaming('p1', 1);
+		const history = {
+			uri: uri('h'),
+			class_uri: nodeClasses.AbstractAssetProperty,
+			propertyValue: { sample }
+		};
+		const data = [history];
+		const values = new Map<string, LiveValue>([[uri('p1'), { propertyValue: 2 }]]);
+
+		expect(backendDataWithLiveValues(data, values)).toBe(data);
+		expect(sample.propertyValue).toBe(1);
 	});
 
 	it('returns the same array when nothing changed', () => {

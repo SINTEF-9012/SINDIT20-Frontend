@@ -43,6 +43,7 @@
 		createLivePoller,
 		fetchLiveValues,
 		LIVE_VALUES_INTERVAL_MS,
+		LIVE_VALUES_PAGE_SIZE,
 		withLiveValues,
 		type LivePoller
 	} from '$lib/utils/live-values';
@@ -242,43 +243,58 @@
 	// Shows the drawn node's tooltip again when its values changed (set by the D3 setup)
 	let refreshTooltip: (changed: Set<string>) => void = () => {};
 
+	// The browser's sign-in is still the one this page started with (another tab's sign-in or
+	// sign-out replaces the cookies the proxy reads)
+	const sameSignIn = () => authState.pinsSignIn === storedPinsSignIn();
+
 	async function pollLiveValues() {
 		const workspace = get(selectedWorkspace);
 		// Not while a load or a switch runs (they bring the values), nor with the stores holding
 		// another workspace's graph; a sign-out clears the workspace
 		if (canvasDestroyed || !workspace || storedGraphWorkspace !== workspace) return;
 		if (isLoadingGraph || get(workspaceSwitching) || get(workspaceLookupRunning)) return;
+		if (!sameSignIn()) return;
 		const wanted = new Set(
 			get(nodesState.visualizableNodes)
 				.filter((n) => n.nodeType === 'StreamingProperty')
 				.map((n) => n.id)
 		);
-		if (wanted.size === 0) return;
+		if (wanted.size === 0) {
+			liveValuesFailed = false; // nothing left to read
+			return;
+		}
 		const scope = currentScope();
 		const epoch = liveValuesEpoch;
-		// The answer belongs to this page, the session scope, the workspace and the graph loaded
+		// The answer belongs to this page, the session scope, the sign-in, the workspace and the
+		// graph loaded; and the tab is still visible
 		const current = () =>
 			!canvasDestroyed &&
 			isCurrentScope(scope) &&
+			sameSignIn() &&
 			get(selectedWorkspace) === workspace &&
 			storedGraphWorkspace === workspace &&
 			epoch === liveValuesEpoch &&
-			!isLoadingGraph;
+			!isLoadingGraph &&
+			document.visibilityState !== 'hidden';
 		try {
-			// One request (depth 0: the values, not the related nodes)
+			// One request (depth 0: the values, not the related nodes); a next page is asked for
+			// only while the read is still current
 			const values = await fetchLiveValues(
 				(skip, limit) => getNodesByClass(nodeClasses.StreamingProperty, 0, skip, limit),
-				wanted
+				wanted,
+				current,
+				LIVE_VALUES_PAGE_SIZE
 			);
-			if (!current()) return;
+			if (!values || !current()) return;
 			liveValuesFailed = false;
 			const { nodes, changed } = withLiveValues(get(nodesState.visualizableNodes), values.byId);
-			if (changed.size === 0) return;
-			nodesState.visualizableNodes.set(nodes);
+			if (changed.size > 0) nodesState.visualizableNodes.set(nodes);
+			// The inspector's copies on their own: a load may have read a nested copy older than
+			// the property's own entry
 			const data = get(backendNodesData);
 			const updated = backendDataWithLiveValues(data, values.byUri);
 			if (updated !== data) backendNodesData.set(updated);
-			refreshTooltip(changed);
+			if (changed.size > 0) refreshTooltip(changed);
 		} catch (error) {
 			// A 401 signs out as any request's does (authenticatedFetch); an answer of an
 			// earlier scope says nothing about this one
