@@ -126,18 +126,20 @@ export class DataspacesState {
 
 	/**
 	 * Publishes assets. The backend names those the connector confirmed publishing (FE-16):
-	 * only these are added to the list shown; the others are returned as `notPublished`.
+	 * only these are added to the list shown; the others are returned as `notPublished`, and
+	 * the backend's reason for each, when it gives one, in `reasons` (its `failed`, F8.7).
 	 */
 	async publishAssets(
 		dataspaceId: string,
 		nodeUris: string[]
-	): Promise<{ published: string[]; notPublished: string[] }> {
+	): Promise<{ published: string[]; notPublished: string[]; reasons: Map<string, string> }> {
 		const scope = currentScope();
 		const result = await publishToDataspaceQuery(dataspaceId, nodeUris);
 		throwIfStale(scope, 'dataspace publish');
 		const confirmed = new Set(uriList(result?.published));
 		const published = nodeUris.filter((u) => confirmed.has(u));
 		const notPublished = nodeUris.filter((u) => !confirmed.has(u));
+		const reasons = failureReasons(result?.failed, notPublished);
 		const current = this.getDataspace(dataspaceId);
 		if (current && published.length > 0) {
 			const existingUris = new Set((current.dataspaceAssets ?? []).map((a) => a.uri ?? a));
@@ -148,7 +150,7 @@ export class DataspacesState {
 			const updated: DataspaceManagement = { ...current, dataspaceAssets: newAssets };
 			this.updateDataspace(updated);
 		}
-		return { published, notPublished };
+		return { published, notPublished, reasons };
 	}
 
 	/**
@@ -220,6 +222,21 @@ function toDataspace(node: StoredDataspace, id: string | undefined): DataspaceMa
 /** The strings of a URI list in a backend answer (none if it isn't a list). */
 function uriList(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((u): u is string => typeof u === 'string') : [];
+}
+
+/**
+ * The reasons a publish answer's `failed` (URI -> reason) gives for the URIs not published: the
+ * text ones that aren't blank, trimmed; anything else (not an object, other URIs) is left out.
+ */
+function failureReasons(failed: unknown, uris: string[]): Map<string, string> {
+	const reasons = new Map<string, string>();
+	if (!failed || typeof failed !== 'object' || Array.isArray(failed)) return reasons;
+	for (const uri of uris) {
+		if (!Object.hasOwn(failed, uri)) continue;
+		const reason: unknown = (failed as Record<string, unknown>)[uri];
+		if (typeof reason === 'string' && reason.trim()) reasons.set(uri, reason.trim());
+	}
+	return reasons;
 }
 
 export function getDataspacesState(): DataspacesState {

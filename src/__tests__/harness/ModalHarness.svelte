@@ -5,6 +5,7 @@
 	import {
 		initializeStores,
 		getModalStore,
+		Modal,
 		type ModalSettings,
 		type ModalStore
 	} from '@skeletonlabs/skeleton';
@@ -17,6 +18,8 @@
 
 	export let modal: ComponentType;
 	export let settings: ModalSettings;
+	// Shows the modal in Skeleton's Modal, as the root layout does (backdrop, Escape)
+	export let skeletonModal = false;
 	export let onStates: (states: {
 		toastState: ReturnType<typeof setToastState>;
 		nodesState: ReturnType<typeof setNodesState>;
@@ -40,6 +43,8 @@
 	modalStore.trigger(settings);
 </script>
 
-{#if $modalStore[0]}
+{#if skeletonModal}
+	<Modal transitions={false} components={{ [String(settings.component)]: { ref: modal } }} />
+{:else if $modalStore[0]}
 	<svelte:component this={modal} {parent} />
 {/if}

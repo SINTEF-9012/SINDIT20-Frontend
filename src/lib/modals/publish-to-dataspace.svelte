@@ -39,6 +39,28 @@
 	let publishing = false;
 	let searchQuery = '';
 	let selected = new Set<string>();
+	// The nodes the last publish did not publish, each with the backend's reason (F8.7)
+	let failures: { uri: string; label: string; reason: string }[] = [];
+	const NO_REASON = 'not confirmed by the connector';
+
+	// While a publish runs the dialog stays open, so its result is shown (decision 27): Cancel
+	// and x are disabled, and Escape and a click on the backdrop, which Skeleton's modal handles
+	// on the window and on the backdrop, are stopped before they reach it (window, capture
+	// phase). Only this dialog, and only while it publishes; other dialogs close as before.
+	function holdWhilePublishing(event: KeyboardEvent | MouseEvent) {
+		if (!publishing) return;
+		if (event instanceof KeyboardEvent) {
+			if (event.key !== 'Escape' && event.code !== 'Escape') return;
+		} else {
+			const target = event.target;
+			const backdrop =
+				target instanceof Element &&
+				(target.classList.contains('modal-backdrop') ||
+					target.classList.contains('modal-transition'));
+			if (!backdrop) return;
+		}
+		event.stopImmediatePropagation();
+	}
 
 	// Only assets and properties can be offered on a dataspace: never Connection nodes (their
 	// settings name credentials), dataspaces, the graph root or relationships (FE-35)
@@ -123,8 +145,9 @@
 		const scope = currentScope();
 		if (selected.size === 0 || publishing) return;
 		publishing = true;
+		failures = [];
 		try {
-			const { published, notPublished } = await dataspaceState.publishAssets(dataspaceId, [
+			const { published, notPublished, reasons } = await dataspaceState.publishAssets(dataspaceId, [
 				...selected
 			]);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
@@ -139,9 +162,15 @@
 			const done = new Set(published);
 			allNodes = allNodes.filter((n) => !done.has(n.uri ?? n.id ?? ''));
 			selected = new Set(notPublished);
+			const labels = new Map(allNodes.map((n) => [n.uri ?? n.id ?? '', n.label ?? n.name ?? '']));
+			failures = notPublished.map((uri) => ({
+				uri,
+				label: labels.get(uri) ?? '',
+				reason: reasons.get(uri) ?? NO_REASON
+			}));
 			toastState.add(
 				published.length > 0 ? 'Partly Published' : 'Not Published',
-				`The connector did not confirm publishing ${notPublished.length} of ${notPublished.length + published.length} node(s); they are still selected.`,
+				`${notPublished.length} of ${notPublished.length + published.length} node(s) not published; the reasons are listed in the dialog and the nodes are still selected.`,
 				'error'
 			);
 		} catch (err) {
@@ -154,7 +183,14 @@
 	}
 </script>
 
+<svelte:window
+	on:keydown|capture={holdWhilePublishing}
+	on:mousedown|capture={holdWhilePublishing}
+	on:mouseup|capture={holdWhilePublishing}
+/>
+
 <div
+	aria-busy={publishing}
 	class="card w-[640px] max-w-[95vw] max-h-[85vh] flex flex-col shadow-2xl bg-white dark:bg-slate-800 rounded-2xl overflow-hidden"
 >
 	<!-- Header -->
@@ -168,7 +204,9 @@
 			</p>
 		</div>
 		<button
-			class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+			class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+			aria-label="Close"
+			disabled={publishing}
 			on:click={() => modalStore.close()}
 		>
 			<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -219,8 +257,36 @@
 		{/if}
 	</div>
 
-	<!-- Node list -->
-	<div class="flex-1 overflow-y-auto px-6 py-3 min-h-0">
+	<!-- Node list, after the nodes the last publish did not publish with the backend's reasons
+	(text only): one scroll area, focusable so a keyboard can scroll it also when a search hides
+	every node button (a scrollable region needs a focus stop; Svelte counts a region as static) -->
+	<!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+	<div
+		class="flex-1 overflow-y-auto px-6 py-3 min-h-0"
+		role="region"
+		aria-label="Nodes to publish"
+		tabindex="0"
+	>
+		{#if failures.length > 0}
+			<div
+				data-testid="publish-failures"
+				role="region"
+				aria-labelledby="publish-failures-heading"
+				class="mb-3 px-3 py-2 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40"
+			>
+				<p id="publish-failures-heading" class="text-sm font-medium text-red-800 dark:text-red-300">
+					Not published ({failures.length})
+				</p>
+				<ul class="mt-1 space-y-1 text-xs text-red-800 dark:text-red-300">
+					{#each failures as failure (failure.uri)}
+						<li class="break-words">
+							{#if failure.label}<span class="font-medium">{failure.label}</span>{/if}
+							<span class="font-mono break-all">{failure.uri}</span>: {failure.reason}
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
 		{#if loading}
 			<div class="flex items-center justify-center py-12 text-slate-400">
 				<svg
@@ -308,8 +374,14 @@
 	<div
 		class="px-6 py-4 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-3 flex-shrink-0"
 	>
+		{#if publishing}
+			<p role="status" class="mr-auto text-sm text-slate-500 dark:text-slate-400">
+				Publishing… the dialog can be closed when it is done.
+			</p>
+		{/if}
 		<button
-			class="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
+			class="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+			disabled={publishing}
 			on:click={() => modalStore.close()}
 		>
 			{parent.buttonTextCancel}

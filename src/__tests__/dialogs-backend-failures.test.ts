@@ -99,9 +99,9 @@ function openPage(page: ComponentType) {
 	}));
 }
 
-function openModal(modal: ComponentType, settings: ModalSettings) {
+function openModal(modal: ComponentType, settings: ModalSettings, skeletonModal = false) {
 	({ container } = render(ModalHarness, {
-		props: { modal, settings, onStates: (s: States) => (states = s) }
+		props: { modal, settings, skeletonModal, onStates: (s: States) => (states = s) }
 	}));
 }
 
@@ -193,16 +193,21 @@ describe('dataspace results (FE-16)', () => {
 		const a = 'http://sindit#ws-a/motor';
 		const b = 'http://sindit#ws-a/valve';
 
-		async function publishBoth() {
+		// Publishes Motor and Valve; `skeletonModal` shows the dialog in Skeleton's Modal
+		async function publishBoth(skeletonModal = false) {
 			api.getAllNodes.mockResolvedValue([
 				{ uri: a, label: 'Motor', class_uri: nodeClasses.AbstractAsset },
 				{ uri: b, label: 'Valve', class_uri: nodeClasses.AbstractAsset }
 			]);
-			openModal(PublishToDataspace, {
-				type: 'component',
-				component: 'publishToDataspace',
-				meta: { dataspaceId: 'ds-a', existingAssets: [] }
-			});
+			openModal(
+				PublishToDataspace,
+				{
+					type: 'component',
+					component: 'publishToDataspace',
+					meta: { dataspaceId: 'ds-a', existingAssets: [] }
+				},
+				skeletonModal
+			);
 			states.dataspacesState.addDataspace({
 				id: 'ds-a',
 				dataspaceAssets: []
@@ -211,6 +216,53 @@ describe('dataspace results (FE-16)', () => {
 			await fireEvent.click(button('Select all')!);
 			await fireEvent.click(button('Publish (2)')!);
 		}
+
+		const closeButton = () => container.querySelector('[aria-label="Close"]') as HTMLButtonElement;
+		const backdrop = () => container.querySelector('[data-testid="modal-backdrop"]')!;
+		async function tryToClose() {
+			await fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+			await fireEvent.mouseDown(backdrop());
+			await fireEvent.mouseUp(backdrop());
+		}
+
+		// Decision 27: the dialog stays open while a publish runs, so its result is shown
+		it('cannot be closed while a publish runs, and closes again when it ends', async () => {
+			let answer!: (r: unknown) => void;
+			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
+			await publishBoth(true);
+
+			expect(button('Cancel')!.disabled).toBe(true);
+			expect(closeButton().disabled).toBe(true);
+			expect(container.querySelector('[role="status"]')?.textContent).toContain('Publishing…');
+			await tryToClose();
+			expect(modals()).toHaveLength(1);
+
+			answer({ requested: [a, b], published: [a], failed: { [b]: 'EDC publish failed' } });
+			await waitFor(() => expect(failures()).toEqual([`Valve ${b}: EDC publish failed`]));
+			expect(button('Cancel')!.disabled).toBe(false);
+			expect(closeButton().disabled).toBe(false);
+			await fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+			expect(modals()).toHaveLength(0);
+		});
+
+		it('closes on a backdrop click when no publish runs', async () => {
+			api.getAllNodes.mockResolvedValue([
+				{ uri: a, label: 'Motor', class_uri: nodeClasses.AbstractAsset }
+			]);
+			openModal(
+				PublishToDataspace,
+				{
+					type: 'component',
+					component: 'publishToDataspace',
+					meta: { dataspaceId: 'ds-a', existingAssets: [] }
+				},
+				true
+			);
+			await waitFor(() => expect(container.textContent).toContain('Motor'));
+			await fireEvent.mouseDown(backdrop());
+			await fireEvent.mouseUp(backdrop());
+			expect(modals()).toHaveLength(0);
+		});
 
 		it('keeps the dialog open with the nodes the connector did not confirm', async () => {
 			api.publishToDataspace.mockResolvedValue({ requested: [a, b], published: [a] });
@@ -223,6 +275,53 @@ describe('dataspace results (FE-16)', () => {
 			expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([{ uri: a }]);
 			expect(container.textContent).not.toContain('Motor');
 			expect(button('Publish (1)')).toBeDefined();
+		});
+
+		// F8.7: the backend's `failed` (URI -> reason, B3.4a) is shown per node, as text
+		const failures = () =>
+			Array.from(container.querySelectorAll('[data-testid="publish-failures"] li')).map((li) =>
+				li.textContent?.replace(/\s+/g, ' ').trim()
+			);
+
+		it('shows each node not published with the reason the backend gives', async () => {
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [],
+				failed: { [a]: 'EDC publish failed', [b]: 'not found' }
+			});
+			await publishBoth();
+
+			await waitFor(() => expect(titles()).toContain('Not Published'));
+			expect(modals()).toHaveLength(1);
+			expect(failures()).toEqual([`Motor ${a}: EDC publish failed`, `Valve ${b}: not found`]);
+			expect(toasts().find((t) => t.title === 'Not Published')?.message).toContain(
+				'reasons are listed'
+			);
+		});
+
+		it('names a node the answer gives no reason for as not confirmed', async () => {
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [a],
+				failed: { [b]: '  ' }
+			});
+			await publishBoth();
+
+			await waitFor(() => expect(titles()).toContain('Partly Published'));
+			expect(failures()).toEqual([`Valve ${b}: not confirmed by the connector`]);
+		});
+
+		it('shows a reason as text, never as markup', async () => {
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [a],
+				failed: { [b]: '<img src=x onerror="alert(1)">' }
+			});
+			await publishBoth();
+
+			await waitFor(() => expect(failures()).toHaveLength(1));
+			expect(failures()[0]).toBe(`Valve ${b}: <img src=x onerror="alert(1)">`);
+			expect(container.querySelector('[data-testid="publish-failures"] img')).toBeNull();
 		});
 
 		it('keeps the selection while a publish runs', async () => {
@@ -239,11 +338,34 @@ describe('dataspace results (FE-16)', () => {
 			expect(container.textContent).toContain('1 selected');
 		});
 
+		it('the reasons stay in a focusable scroll area when a search hides every node', async () => {
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [a],
+				failed: { [b]: 'EDC publish failed' }
+			});
+			await publishBoth();
+			await waitFor(() => expect(failures()).toHaveLength(1));
+			await fireEvent.input(container.querySelector('#publish-node-search')!, {
+				target: { value: 'nothing matches' }
+			});
+
+			expect(container.querySelectorAll('li button')).toHaveLength(0);
+			const area = container.querySelector('[aria-label="Nodes to publish"]') as HTMLElement;
+			expect(area.tabIndex).toBe(0);
+			expect(area.querySelector('[data-testid="publish-failures"]')).not.toBeNull();
+		});
+
 		it('closes the dialog when every node was published', async () => {
-			api.publishToDataspace.mockResolvedValue({ requested: [a, b], published: [a, b] });
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [a, b],
+				failed: {}
+			});
 			await publishBoth();
 
 			await waitFor(() => expect(titles()).toContain('Published'));
+			expect(titles()).toEqual(['Published']);
 			expect(modals()).toHaveLength(0);
 			expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([
 				{ uri: a },
