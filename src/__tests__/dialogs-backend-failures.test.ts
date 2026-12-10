@@ -193,10 +193,12 @@ describe('dataspace results (FE-16)', () => {
 		const a = 'http://sindit#ws-a/motor';
 		const b = 'http://sindit#ws-a/valve';
 
-		async function publishBoth() {
+		// Publishes Motor and Valve, and the nodes without a label given in `more`
+		async function publishBoth(more: string[] = []) {
 			api.getAllNodes.mockResolvedValue([
 				{ uri: a, label: 'Motor', class_uri: nodeClasses.AbstractAsset },
-				{ uri: b, label: 'Valve', class_uri: nodeClasses.AbstractAsset }
+				{ uri: b, label: 'Valve', class_uri: nodeClasses.AbstractAsset },
+				...more.map((uri) => ({ uri, class_uri: nodeClasses.AbstractAsset }))
 			]);
 			openModal(PublishToDataspace, {
 				type: 'component',
@@ -209,7 +211,7 @@ describe('dataspace results (FE-16)', () => {
 			} as unknown as DataspaceManagement);
 			await waitFor(() => expect(container.textContent).toContain('Valve'));
 			await fireEvent.click(button('Select all')!);
-			await fireEvent.click(button('Publish (2)')!);
+			await fireEvent.click(button(`Publish (${2 + more.length})`)!);
 		}
 
 		it('keeps the dialog open with the nodes the connector did not confirm', async () => {
@@ -298,6 +300,45 @@ describe('dataspace results (FE-16)', () => {
 			expect(toasts().find((t) => t.title === 'Partly Published')?.message).toBe(
 				`1 of 2 node(s) not published: Valve (${b}): EDC publish failed.`
 			);
+		});
+
+		it('closed while a publish runs: the toast names every node not published', async () => {
+			const more = [1, 2, 3, 4].map((i) => `http://sindit#ws-a/pump${i}`);
+			let answer!: (r: unknown) => void;
+			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
+			await publishBoth(more);
+			await fireEvent.click(button('Cancel')!);
+
+			const all = [a, b, ...more];
+			answer({
+				requested: all,
+				published: [],
+				failed: Object.fromEntries(all.map((u) => [u, 'not found']))
+			});
+			await waitFor(() => expect(titles()).toContain('Not Published'));
+			expect(toasts().find((t) => t.title === 'Not Published')?.message).toBe(
+				`6 of 6 node(s) not published: Motor (${a}): not found; Valve (${b}): not found; ` +
+					more.map((u) => `${u}: not found`).join('; ') +
+					'.'
+			);
+		});
+
+		it('the reasons stay in a focusable scroll area when a search hides every node', async () => {
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [a],
+				failed: { [b]: 'EDC publish failed' }
+			});
+			await publishBoth();
+			await waitFor(() => expect(failures()).toHaveLength(1));
+			await fireEvent.input(container.querySelector('#publish-node-search')!, {
+				target: { value: 'nothing matches' }
+			});
+
+			expect(container.querySelectorAll('li button')).toHaveLength(0);
+			const area = container.querySelector('[aria-label="Nodes to publish"]') as HTMLElement;
+			expect(area.tabIndex).toBe(0);
+			expect(area.querySelector('[data-testid="publish-failures"]')).not.toBeNull();
 		});
 
 		it('closed while a publish runs: a full success closes no other dialog', async () => {

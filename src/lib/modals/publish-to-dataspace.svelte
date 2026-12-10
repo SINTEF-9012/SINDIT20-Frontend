@@ -42,20 +42,17 @@
 	// The nodes the last publish did not publish, each with the backend's reason (F8.7)
 	let failures: { uri: string; label: string; reason: string }[] = [];
 	const NO_REASON = 'not confirmed by the connector';
-	// A toast names at most this many of them, and counts the rest
-	const MAX_IN_TOAST = 5;
 
 	// Closed (Cancel, x, backdrop) while a publish runs: its answer can't be shown here
 	let open = true;
 	onDestroy(() => (open = false));
 
-	/** The failures as one line of text, for a toast when the dialog is closed. */
+	/**
+	 * Every failure as one line of text, for a toast when the dialog is closed: reopening it
+	 * shows neither the reasons nor the selection, so none is left out.
+	 */
 	function failureSummary(list: typeof failures): string {
-		const lines = list
-			.slice(0, MAX_IN_TOAST)
-			.map((f) => `${f.label ? `${f.label} (${f.uri})` : f.uri}: ${f.reason}`);
-		const more = list.length - MAX_IN_TOAST;
-		return more > 0 ? `${lines.join('; ')}; and ${more} more` : lines.join('; ');
+		return list.map((f) => `${f.label ? `${f.label} (${f.uri})` : f.uri}: ${f.reason}`).join('; ');
 	}
 
 	// Only assets and properties can be offered on a dataspace: never Connection nodes (their
@@ -248,8 +245,15 @@
 	</div>
 
 	<!-- Node list, after the nodes the last publish did not publish with the backend's reasons
-	(text only): one scroll area, which the node buttons let a keyboard scroll -->
-	<div class="flex-1 overflow-y-auto px-6 py-3 min-h-0">
+	(text only): one scroll area, focusable so a keyboard can scroll it also when a search hides
+	every node button (a scrollable region needs a focus stop; Svelte counts a region as static) -->
+	<!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+	<div
+		class="flex-1 overflow-y-auto px-6 py-3 min-h-0"
+		role="region"
+		aria-label="Nodes to publish"
+		tabindex="0"
+	>
 		{#if failures.length > 0}
 			<div
 				data-testid="publish-failures"
