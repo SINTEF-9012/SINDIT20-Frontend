@@ -61,6 +61,7 @@
 		withStoredPins,
 		writeStoredPins
 	} from '$lib/utils/canvas-pins';
+	import { canvasLayoutBounds } from '$lib/utils/canvas-layout-bounds';
 	import { getAuthState, storedProfileUsername } from '$lib/components/states/auth.svelte';
 	import * as d3 from 'd3';
 
@@ -1699,13 +1700,8 @@
 					lastAlpha = currentAlpha;
 				}
 
-				// Limit node positions to keep within the visible area with padding that accounts for UI elements
-				// Ensure adequate padding to prevent nodes from overlapping with Data Inspector
-				const leftPadding = 280; // Left edge padding for tools tab
-				const rightPadding = 420; // Increased right padding for data inspector tab (380px + 40px buffer)
-				const topPadding = 120; // Top edge padding for header
-				const bottomPadding = 180; // Bottom padding for footer
-
+				// Keep nodes within the drawing area (canvasLayoutBounds: the tools, inspector, header
+				// and footer are outside it, F8.1)
 				// Get actual dimensions from the container
 				const width = svg.node()?.clientWidth || 1000;
 				const height = svg.node()?.clientHeight || 800;
@@ -1781,15 +1777,9 @@
 
 					// Only bound non-fixed nodes
 					if (d.fx == null || d.fy == null) {
-						// Apply asymmetric padding plus node radius to ensure even large nodes stay fully within bounds
-						d.x = Math.max(
-							leftPadding + nodeRadius,
-							Math.min(width - rightPadding - nodeRadius, d.x)
-						);
-						d.y = Math.max(
-							topPadding + nodeRadius,
-							Math.min(height - bottomPadding - nodeRadius, d.y)
-						);
+						const b = canvasLayoutBounds(width, height, nodeRadius);
+						d.x = Math.max(b.minX, Math.min(b.maxX, d.x));
+						d.y = Math.max(b.minY, Math.min(b.maxY, d.y));
 					}
 				});
 
