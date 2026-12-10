@@ -22,7 +22,8 @@
 		selectedWorkspace,
 		canvasDataLoadedForWorkspace,
 		kgRefreshTrigger,
-		kgRefreshLoaded
+		kgRefreshLoaded,
+		nodeClasses
 	} from '$lib/stores';
 	import {
 		getNodeIdFromBackendUri,
@@ -33,8 +34,19 @@
 	import { isVisualizablePropertyType } from '$lib/utils/validators';
 	import {
 		getAllNodes as getNodesBackendQuery,
-		getAllRelationships
+		getAllRelationships,
+		getNodesByClass
 	} from '$apis/sindit-backend/kg';
+	import { AuthError, StaleResponseError } from '$lib/errors';
+	import {
+		backendDataWithLiveValues,
+		createLivePoller,
+		fetchLiveValues,
+		LIVE_VALUES_INTERVAL_MS,
+		LIVE_VALUES_PAGE_SIZE,
+		withLiveValues,
+		type LivePoller
+	} from '$lib/utils/live-values';
 	import {
 		currentScope,
 		isCurrentScope,
@@ -221,6 +233,79 @@
 	// state, above the graph kept from before; cleared by a load that succeeds
 	let loadError: string | null = null;
 
+	// Live values (F8.2, decision 25): while the canvas is open and the tab visible, the
+	// streaming properties' values are read again every few seconds and updated in place in
+	// the stores and the inspector; nothing is reloaded or redrawn (the redraw scheduler
+	// leaves values out). A load replaces the values: a read started before it is dropped.
+	let livePoller: LivePoller | null = null;
+	let liveValuesEpoch = 0; // counts the loads started
+	let liveValuesFailed = false; // the last read failed: a quiet notice, never a sign-out
+	// Shows the drawn node's tooltip again when its values changed (set by the D3 setup)
+	let refreshTooltip: (changed: Set<string>) => void = () => {};
+
+	// The browser's sign-in is still the one this page started with (another tab's sign-in or
+	// sign-out replaces the cookies the proxy reads)
+	const sameSignIn = () => authState.pinsSignIn === storedPinsSignIn();
+
+	async function pollLiveValues() {
+		const workspace = get(selectedWorkspace);
+		// Not while a load or a switch runs (they bring the values), nor with the stores holding
+		// another workspace's graph; a sign-out clears the workspace
+		if (canvasDestroyed || !workspace || storedGraphWorkspace !== workspace) return;
+		if (isLoadingGraph || get(workspaceSwitching) || get(workspaceLookupRunning)) return;
+		if (!sameSignIn()) return;
+		const wanted = new Set(
+			get(nodesState.visualizableNodes)
+				.filter((n) => n.nodeType === 'StreamingProperty')
+				.map((n) => n.id)
+		);
+		if (wanted.size === 0) {
+			liveValuesFailed = false; // nothing left to read
+			return;
+		}
+		const scope = currentScope();
+		const epoch = liveValuesEpoch;
+		// The answer belongs to this page, the session scope, the sign-in, the workspace and the
+		// graph loaded; and the tab is still visible
+		const current = () =>
+			!canvasDestroyed &&
+			isCurrentScope(scope) &&
+			sameSignIn() &&
+			get(selectedWorkspace) === workspace &&
+			storedGraphWorkspace === workspace &&
+			epoch === liveValuesEpoch &&
+			!isLoadingGraph &&
+			document.visibilityState !== 'hidden';
+		try {
+			// One request (depth 0: the values, not the related nodes); a next page is asked for
+			// only while the read is still current
+			const values = await fetchLiveValues(
+				(skip, limit) => getNodesByClass(nodeClasses.StreamingProperty, 0, skip, limit),
+				wanted,
+				current,
+				LIVE_VALUES_PAGE_SIZE
+			);
+			if (!values || !current()) return;
+			liveValuesFailed = false;
+			const { nodes, changed } = withLiveValues(get(nodesState.visualizableNodes), values.byId);
+			if (changed.size > 0) nodesState.visualizableNodes.set(nodes);
+			// The inspector's copies on their own: a load may have read a nested copy older than
+			// the property's own entry
+			const data = get(backendNodesData);
+			const updated = backendDataWithLiveValues(data, values.byUri);
+			if (updated !== data) backendNodesData.set(updated);
+			if (changed.size > 0) refreshTooltip(changed);
+		} catch (error) {
+			// A 401 signs out as any request's does (authenticatedFetch); an answer of an
+			// earlier scope says nothing about this one
+			if (!current() || error instanceof AuthError || error instanceof StaleResponseError) {
+				return;
+			}
+			console.warn('Live values could not be read:', error);
+			liveValuesFailed = true;
+		}
+	}
+
 	// A new session scope (sign-out, workspace switch) redraws the graph from the stores at
 	// once, once the reset that started it has cleared them: nothing of the previous session
 	// or workspace stays drawn and clickable while the next one loads (FE-04)
@@ -228,6 +313,7 @@
 		if (scope === drawnScope) return;
 		savedForcePositions = new Map(); // they belong to the previous session or workspace
 		loadError = null; // so does a failed load
+		liveValuesFailed = false; // and a failed read of the live values
 		void Promise.resolve().then(() => {
 			if (!canvasDestroyed && currentScope() !== drawnScope) redrawForDataChange('nodes');
 		});
@@ -600,6 +686,7 @@
 	 */
 	async function loadGraph(run: number, refresh: boolean) {
 		loadRunKey = loadKey();
+		liveValuesEpoch++; // a live value read before the load is older than its answer
 		const scope = currentScope();
 		const workspace = get(selectedWorkspace);
 		// The refresh requests the loaded graph will include
@@ -882,6 +969,8 @@
 		// Initialize D3 force simulation - runs on every mount
 		// Data loading is cached, so this won't reload data unless workspace changed
 		initializeD3ForceGraph();
+
+		livePoller = createLivePoller(pollLiveValues, LIVE_VALUES_INTERVAL_MS);
 	});
 
 	// Wrap a node label into multiple <tspan> lines so long names are fully visible
@@ -983,6 +1072,22 @@
 				.attr('d', 'M 0 0 L 10 5 L 0 10 z')
 				.attr('fill', color);
 		});
+
+		// The node whose tooltip shows (null: none or a link's)
+		let tooltipNode: D3Node | null = null;
+		// A drawn node with the store's data: values change without a redraw (live values)
+		const withStoredData = (d: D3Node): D3Node => {
+			const stored = get(nodesState.visualizableNodes).find((n) => n.id === d.id);
+			if (stored) d.originalNode = stored;
+			return d;
+		};
+		refreshTooltip = (changed) => {
+			if (!tooltipNode || !changed.has(tooltipNode.id)) return;
+			renderTooltip(
+				tooltip.node() as HTMLDivElement,
+				nodeTooltipContent(withStoredData(tooltipNode))
+			);
+		};
 
 		// Add tooltip container for node and link interactions
 		const tooltip = d3
@@ -1137,6 +1242,7 @@
 
 			// A node under the pointer may be about to go: hide its tooltip
 			tooltip.interrupt().style('opacity', 0);
+			tooltipNode = null;
 
 			// Remove all existing nodes and links
 			g.selectAll('.link').remove();
@@ -1296,6 +1402,7 @@
 						const y = event.offsetY;
 
 						// Show tooltip with link information
+						tooltipNode = null;
 						tooltip
 							.style('left', `${x + 10}px`)
 							.style('top', `${y + 10}px`)
@@ -1415,7 +1522,11 @@
 					} else {
 						// Single select — open right panel for editing
 						selectedNodes.set([d.id]);
-						rightPanelState.set({ type: 'node', mode: 'update', data: d.originalNode });
+						rightPanelState.set({
+							type: 'node',
+							mode: 'update',
+							data: withStoredData(d).originalNode
+						});
 					}
 				})
 				// Add hover effects without restarting simulation
@@ -1423,10 +1534,13 @@
 					// Only apply hover effects if simulation is stable (not moving)
 					if (isStable) {
 						// Show tooltip with node information
+						tooltipNode = d;
 						tooltip
 							.style('left', `${event.offsetX + 10}px`)
 							.style('top', `${event.offsetY + 10}px`)
-							.call((sel) => renderTooltip(sel.node() as HTMLDivElement, nodeTooltipContent(d)))
+							.call((sel) =>
+								renderTooltip(sel.node() as HTMLDivElement, nodeTooltipContent(withStoredData(d)))
+							)
 							.transition()
 							.duration(200)
 							.style('opacity', 0.95);
@@ -1442,6 +1556,7 @@
 				})
 				.on('mouseleave', (event: MouseEvent) => {
 					// Hide tooltip
+					tooltipNode = null;
 					tooltip.transition().duration(200).style('opacity', 0);
 
 					// Return to normal appearance using class removal
@@ -2274,6 +2389,7 @@
 
 	onDestroy(() => {
 		canvasDestroyed = true;
+		livePoller?.stop();
 		unsubscribeRefreshTrigger();
 		unsubscribeScope();
 		unsubscribeLinkMode();
@@ -2512,6 +2628,13 @@
 								<h3>No nodes yet</h3>
 								<p>Create your first node using the toolbox on the left</p>
 							</div>
+						</div>
+					{/if}
+
+					<!-- A failed read of the live values: quiet, the next read tries again (F8.2) -->
+					{#if liveValuesFailed && !loadError}
+						<div class="live-values-notice" role="status">
+							Live values could not be updated; trying again.
 						</div>
 					{/if}
 
@@ -3101,6 +3224,20 @@
 	}
 
 	/* Help Overlay Styles */
+	.live-values-notice {
+		position: absolute;
+		bottom: 20px;
+		left: 50%;
+		transform: translateX(-50%);
+		background: rgba(15, 23, 42, 0.75);
+		color: rgb(226, 232, 240);
+		padding: 4px 10px;
+		border-radius: 6px;
+		font-size: 12px;
+		z-index: 5;
+		pointer-events: none;
+	}
+
 	.graph-help-overlay {
 		position: absolute;
 		bottom: 80px;

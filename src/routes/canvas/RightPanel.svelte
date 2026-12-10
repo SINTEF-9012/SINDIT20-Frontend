@@ -1173,6 +1173,34 @@
 	}
 
 	// ---- Init when panel type changes ----
+	// Live values (F8.2): the edited property's value and timestamp follow the stored node (the
+	// canvas updates them every few seconds) while the user hasn't changed them in the form; an
+	// edited field keeps the edit. The panel's data stays as opened (a new one refills the form).
+	const storedNodes = nodesState.visualizableNodes;
+	$: followStoredValues($storedNodes);
+
+	function followStoredValues(nodes: VisualizableNode[]) {
+		const panel = get(rightPanelState);
+		if (panel.type !== 'node' || panel.mode !== 'update' || !panel.data) return;
+		const opened = panel.data as NodeFormData;
+		if (!isVisualizablePropertyType(opened.nodeType ?? '')) return;
+		const stored = nodes.find((n) => n.id === opened.id) as NodeFormData | undefined;
+		if (!stored) return;
+		const value = toFormText(stored.propertyValue);
+		if (propertyValue === initialForm.propertyValue && value !== initialForm.propertyValue) {
+			propertyValue = value;
+			initialForm = { ...initialForm, propertyValue: value };
+		}
+		const timestamp = toFormText(stored.propertyValueTimestamp);
+		if (
+			propertyValueTimestamp === initialForm.propertyValueTimestamp &&
+			timestamp !== initialForm.propertyValueTimestamp
+		) {
+			propertyValueTimestamp = timestamp;
+			initialForm = { ...initialForm, propertyValueTimestamp: timestamp };
+		}
+	}
+
 	let prevPanelType: string | null = null;
 	let prevPanelMode: string | null = null;
 	let prevPanelData: unknown = null;

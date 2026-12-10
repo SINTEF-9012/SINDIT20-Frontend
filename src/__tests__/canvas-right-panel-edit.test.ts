@@ -471,3 +471,40 @@ describe('relationship edit value (FE-18)', () => {
 		expect(backend.createRelationship).not.toHaveBeenCalled();
 	});
 });
+
+describe('live values in the open panel (F8.2)', () => {
+	/** A new value for a stored node, as the canvas's live values write it. */
+	function liveValue(id: string, propertyValue: number, propertyValueTimestamp: string) {
+		states.nodesState.visualizableNodes.update((nodes) =>
+			nodes.map((n) =>
+				n.id === id ? ({ ...n, propertyValue, propertyValueTimestamp } as typeof n) : n
+			)
+		);
+	}
+
+	it('shows a new value in the open panel, and an edit of another field doesn’t send it', async () => {
+		await edit('ws/level');
+		expect(field('rp-prop-val').value).toBe('');
+
+		liveValue('ws/level', 21.5, '2026-12-10T10:00:00Z');
+		await waitFor(() => expect(field('rp-prop-val').value).toBe('21.5'));
+		expect(field('rp-prop-ts').value).toBe('2026-12-10T10:00:00Z');
+
+		await type('rp-prop-desc', 'Tank level');
+		const payload = await save();
+		expect(payload).toEqual({ uri: 'ws/level', propertyDescription: 'Tank level' });
+	});
+
+	it('keeps the user’s edit of the value when a new one arrives', async () => {
+		await edit('ws/level');
+		await type('rp-prop-val', '7');
+
+		liveValue('ws/level', 21.5, '2026-12-10T10:00:00Z');
+		await waitFor(() => expect(field('rp-prop-ts').value).toBe('2026-12-10T10:00:00Z'));
+
+		expect(field('rp-prop-val').value).toBe('7');
+		const payload = await save();
+		expect(payload).toMatchObject({ uri: 'ws/level', propertyValue: '7' });
+		expect(payload).not.toHaveProperty('propertyValueTimestamp');
+	});
+});
