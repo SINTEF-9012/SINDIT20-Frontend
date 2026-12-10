@@ -7,6 +7,7 @@ import {
 	selectedWorkspace,
 	isWorkspaceSelected,
 	backendNodesData,
+	backendHealth,
 	isBackendRunning
 } from '$lib/stores';
 import { backendHealthCheck as backendHealthCheckQuery } from '$apis/sindit-backend/connection';
@@ -221,14 +222,14 @@ export async function updateBackendNodesData(node2update: BackendNode): Promise<
 }
 
 /**
- * Check backend health and update running status
+ * Check backend readiness and update its status: running only when the backend and its
+ * database answer (F8.5)
  */
 export function checkBackendRunningStatus(): void {
 	backendHealthCheckQuery()
-		.then((isRunning) => {
-			isBackendRunning.set(isRunning);
-		})
-		.catch(() => {
-			isBackendRunning.set(false);
+		.catch(() => 'unreachable' as const)
+		.then((health) => {
+			backendHealth.set(health);
+			isBackendRunning.set(health === 'healthy');
 		});
 }

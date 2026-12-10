@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store';
+import type { BackendHealth } from '$apis/sindit-backend/connection';
 import type {
 	GLTFModel,
 	AssetNodeType,
@@ -8,8 +9,10 @@ import type {
 	ConnectionType
 } from '$lib/types';
 
-// Backend running status
+// Backend running status: true once the backend and its database answer (`/health/ready`)
 export const isBackendRunning = writable(false);
+// The backend's state for the footer and the About page (F8.5)
+export const backendHealth = writable<BackendHealth>('unreachable');
 
 // workspace
 export const selectedWorkspace = writable('');

@@ -2,14 +2,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import {
+	backendHealth,
 	backendNodesData,
 	canvasDataLoadedForWorkspace,
+	isBackendRunning,
 	isWorkspaceSelected,
 	rightPanelState,
 	selectedNodes,
 	selectedWorkspace
 } from '$lib/stores';
 import { authenticatedFetch } from '$lib/api-client';
+import { checkBackendRunningStatus } from '$lib/utils';
 import { env } from '$env/dynamic/public';
 import type { SessionStates } from '$lib/session-state';
 import { WorkspaceSwitchRunningError } from '$lib/errors';
@@ -33,6 +36,8 @@ let fetchMock: ReturnType<typeof vi.fn>;
 let slowAnswer: Promise<Response> | null = null;
 // Whether the lookup of the active workspace fails (502)
 let lookupFails = false;
+// The answer to the readiness check (F8.5)
+let readiness: () => Response = () => new Response(null, { status: 204 });
 
 function jsonResponse(body: unknown, status = 200) {
 	return new Response(JSON.stringify(body), {
@@ -42,7 +47,7 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 function proxy(url: string): Response {
-	if (url.includes('endpoint=health/live')) return new Response(null, { status: 204 });
+	if (url.includes('endpoint=health/ready')) return readiness();
 	if (url.includes('endpoint=ws/get')) {
 		if (lookupFails) return jsonResponse({ error: 'Bad Gateway' }, 502);
 		return jsonResponse({ name: activeWorkspace, uri: `http://sindit#${activeWorkspace}` });
@@ -123,6 +128,9 @@ beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
 	lookupFails = false;
+	readiness = () => new Response(null, { status: 204 });
+	backendHealth.set('unreachable');
+	isBackendRunning.set(false);
 	activeWorkspace = 'ws-a';
 	selectedWorkspace.set('');
 	isWorkspaceSelected.set(false);
@@ -161,6 +169,57 @@ describe('navigation (FE-44)', () => {
 			expect(links.filter((href) => /^\/(3d|dashboards)\b/.test(href ?? ''))).toEqual([]);
 		});
 	}
+});
+
+describe('backend status in the footer (F8.5)', () => {
+	const footer = () => container.querySelector('footer')?.textContent ?? '';
+
+	it.each([
+		['204', 'Backend Healthy', () => new Response(null, { status: 204 })],
+		['503', 'Backend not ready: database unavailable', () => new Response(null, { status: 503 })],
+		['502', 'Backend offline', () => new Response(null, { status: 502 })]
+	])('shows a readiness check answered %s as "%s"', async (_, text, answer) => {
+		readiness = answer;
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+
+		await waitFor(() => expect(calls('health/ready').length).toBeGreaterThan(0));
+		await waitFor(() => expect(footer()).toContain(text));
+		expect(calls('health/live')).toEqual([]);
+	});
+
+	it('shows a readiness check without an answer as offline', async () => {
+		readiness = () => {
+			throw new TypeError('Failed to fetch');
+		};
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+
+		await waitFor(() => expect(calls('health/ready').length).toBeGreaterThan(0));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(footer()).toContain('Backend offline');
+		expect(footer()).not.toContain('not ready');
+	});
+
+	it('loads the workspace only once the backend is ready', async () => {
+		readiness = () => new Response(null, { status: 503 });
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(footer()).toContain('Backend not ready'));
+		await waitFor(() => expect(button('Account')).not.toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(get(selectedWorkspace)).toBe('');
+
+		readiness = () => new Response(null, { status: 204 });
+		checkBackendRunningStatus();
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
+		expect(footer()).toContain('Backend Healthy');
+	});
 });
 
 describe('sign-in dialog (F6.2)', () => {

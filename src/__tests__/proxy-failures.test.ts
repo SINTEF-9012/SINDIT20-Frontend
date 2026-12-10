@@ -193,16 +193,41 @@ describe('proxy upstream failures (FE-09)', () => {
 		expect(res.status).toBe(504);
 	});
 
-	it('answers 503 for a health check the backend does not answer in time', async () => {
-		vi.useFakeTimers();
-		vi.stubGlobal('fetch', hangingFetch());
+	// Not 503, which is the backend's own answer for a database that is down (F8.5)
+	it.each(['health/live', 'health/ready'])(
+		'answers 504 for a %s check the backend does not answer in time',
+		async (path) => {
+			vi.useFakeTimers();
+			vi.stubGlobal('fetch', hangingFetch());
+			const cookies = { get: () => undefined, set: vi.fn() };
+
+			const pending = callProxy('GET', `/api/proxy?endpoint=${path}`, cookies as never);
+			await vi.advanceTimersByTimeAsync(5_000);
+			const res = await pending;
+
+			expect(res.status).toBe(504);
+		}
+	);
+
+	it.each(['health/live', 'health/ready'])(
+		'answers 502 for a %s check when the backend is down',
+		async (path) => {
+			vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+			const cookies = { get: () => undefined, set: vi.fn() };
+
+			const res = await callProxy('GET', `/api/proxy?endpoint=${path}`, cookies as never);
+
+			expect(res.status).toBe(502);
+		}
+	);
+
+	it.each([204, 503])("passes the backend's %i to health/ready on", async (status) => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status })));
 		const cookies = { get: () => undefined, set: vi.fn() };
 
-		const pending = callProxy('GET', '/api/proxy?endpoint=health/live', cookies as never);
-		await vi.advanceTimersByTimeAsync(5_000);
-		const res = await pending;
+		const res = await callProxy('GET', '/api/proxy?endpoint=health/ready', cookies as never);
 
-		expect(res.status).toBe(503);
+		expect(res.status).toBe(status);
 	});
 
 	it('returns 502 for openapi.json when the backend is down', async () => {
@@ -484,6 +509,59 @@ describe('token renewal failures (FE-10)', () => {
 			expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
 			window.removeEventListener('sindit:unauthorized', unauthorized);
 		});
+	});
+});
+
+// A 503 is an outage (e.g. the backend's database is down), never a sign-out (F8.5)
+describe('a 503 from a data route keeps the sign-in (F8.5)', () => {
+	const unavailable = () => jsonResponse({ detail: 'The database is not available' }, 503);
+
+	afterEach(() => {
+		localStorage.clear();
+	});
+
+	it('the proxy passes it on without renewing or removing the tokens', async () => {
+		const backend = vi.fn(async () => unavailable());
+		vi.stubGlobal('fetch', backend);
+		const cookies = cookieJar();
+		const before = new Map(cookies.jar);
+
+		const res = await callProxy('GET', '/api/proxy?endpoint=kg/nodes', cookies);
+
+		expect(res.status).toBe(503);
+		expect(await res.json()).toEqual({ detail: 'The database is not available' });
+		expect(backend).toHaveBeenCalledTimes(1);
+		expect(cookies.jar).toEqual(before);
+	});
+
+	it.each([
+		['GET', 'kg/nodes'],
+		['POST', 'kg/node']
+	] as const)('the page stays signed in after a %s %s answered 503', async (method, path) => {
+		const cookies = cookieJar();
+		const before = new Map(cookies.jar);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: string, init?: RequestInit) =>
+				input.startsWith('/api/proxy')
+					? callProxy(method, input, cookies, init?.body as string | undefined)
+					: unavailable()
+			)
+		);
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		const unauthorized = vi.fn();
+		window.addEventListener('sindit:unauthorized', unauthorized);
+		try {
+			const body = method === 'POST' ? JSON.stringify({ label: 'a' }) : undefined;
+			const res = await authenticatedFetch(`/api/proxy?endpoint=${path}`, { method, body });
+
+			expect(res.status).toBe(503);
+			expect(unauthorized).not.toHaveBeenCalled();
+			expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+			expect(cookies.jar).toEqual(before);
+		} finally {
+			window.removeEventListener('sindit:unauthorized', unauthorized);
+		}
 	});
 });
 

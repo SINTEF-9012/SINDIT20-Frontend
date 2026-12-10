@@ -81,7 +81,7 @@ async function proxy(url: string, init?: RequestInit): Promise<Response> {
 	}
 	const named = headerOf(init);
 	if (named !== null && refused.includes(named)) return refusal();
-	if (endpoint === 'health/live') return new Response(null, { status: 204 });
+	if (endpoint === 'health/ready') return new Response(null, { status: 204 });
 	if (endpoint === 'ws/get') {
 		const name = named ? named.split('#')[1] : defaultWorkspace;
 		return jsonResponse({ name, uri: uri(name) });

@@ -448,10 +448,13 @@ async function handleProxy({
 				body: undefined,
 				timeoutMs: HEALTH_TIMEOUT_MS
 			});
-			// Health endpoint returns 204 No Content when healthy
+			// The backend's status alone: 204 when healthy (ready: 503 while its database is
+			// down)
 			return new Response(null, { status: backendRes.status });
-		} catch {
-			return new Response(null, { status: 503 });
+		} catch (e) {
+			// Not reachable (502) or too slow (504): not the backend's own 503 (F8.5)
+			const timedOut = e instanceof UpstreamError && e.kind === 'timeout';
+			return new Response(null, { status: timedOut ? 504 : 502 });
 		}
 	}
 
