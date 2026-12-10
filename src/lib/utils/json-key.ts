@@ -40,3 +40,43 @@ export function withStringKey(json: string, key: string, value: string): string 
 	else delete updated[key];
 	return Object.keys(updated).length > 0 ? JSON.stringify(updated, null, 2) : '';
 }
+
+/**
+ * The record without the key when its value is a blank text (so the backend's default applies);
+ * undefined when nothing is left. Anything else is returned as it is.
+ */
+export function withoutBlankKey<T>(value: T, key: string): T | undefined {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+	const record = value as Record<string, unknown>;
+	const field = record[key];
+	if (typeof field !== 'string' || field.trim()) return value;
+	const rest = { ...record };
+	delete rest[key];
+	return Object.keys(rest).length > 0 ? (rest as T) : undefined;
+}
+
+function canonical(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonical);
+	if (typeof value === 'object' && value !== null) {
+		return Object.fromEntries(
+			Object.keys(value)
+				.sort()
+				.map((k) => [k, canonical((value as Record<string, unknown>)[k])])
+		);
+	}
+	return value;
+}
+
+/**
+ * Whether two JSON texts hold the same value, whatever their key order and layout (a key removed
+ * and added again by a field moves to the end); texts that aren't JSON are compared as text.
+ */
+export function sameJson(a: string, b: string): boolean {
+	if (a.trim() === b.trim()) return true;
+	if (!a.trim() || !b.trim()) return false;
+	try {
+		return JSON.stringify(canonical(JSON.parse(a))) === JSON.stringify(canonical(JSON.parse(b)));
+	} catch {
+		return false;
+	}
+}

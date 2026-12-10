@@ -171,6 +171,16 @@ describe('update-connection modal, InfluxDB organisation (F8.8)', () => {
 		expect(await save()).toEqual({ uri: 'ws/influx', configuration: null });
 	});
 
+	it('does not send the configuration when the organisation is typed again as it was', async () => {
+		await open(influx({ org: 'factory', timeout: 5 }));
+		await setOrg('');
+		await setOrg('factory');
+		input('upd-conn-host').value = 'influx2.local';
+		await fireEvent.input(input('upd-conn-host'));
+
+		expect(await save()).toEqual({ uri: 'ws/influx', host: 'influx2.local' });
+	});
+
 	it('does not send the configuration when the organisation is untouched', async () => {
 		await open(influx({ org: 'factory' }));
 		input('upd-conn-host').value = 'influx2.local';

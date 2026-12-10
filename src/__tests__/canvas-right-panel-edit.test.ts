@@ -79,7 +79,7 @@ const flow = {
 	label: 'flow',
 	propertyName: 'Flow',
 	propertyConnection: { uri: uri('ws/influx') },
-	timeseriesIdentifiers: { bucket: 'plant', field: 'flow', org: 'factory' },
+	timeseriesIdentifiers: { org: 'factory', bucket: 'plant', field: 'flow' },
 	timeseriesTags: { site: 'north' }
 };
 // A streaming property saved without a connection
@@ -247,10 +247,30 @@ describe('edit form payload (FE-18, FE-19)', () => {
 		});
 	});
 
+	it('does not send identifiers whose organisation is typed again as it was (F8.8)', async () => {
+		await edit('ws/flow');
+		await type('rp-ts-org', '');
+		await type('rp-ts-org', 'factory');
+		await type('rp-prop-desc', 'Flow rate');
+		expect(await save()).toEqual({ uri: 'ws/flow', propertyDescription: 'Flow rate' });
+	});
+
+	it('leaves a blank org typed in the identifiers JSON out (F8.8)', async () => {
+		await edit('ws/flow');
+		await type('rp-ts-identifiers', '{"bucket": "plant", "field": "flow", "org": "  "}');
+		expect(field('rp-ts-org').value).toBe('  ');
+		expect(await save()).toEqual({
+			uri: 'ws/flow',
+			timeseriesIdentifiers: { bucket: 'plant', field: 'flow' }
+		});
+	});
+
 	it('cannot edit the organisation while the identifiers are invalid JSON (F8.8)', async () => {
 		await edit('ws/flow');
 		await type('rp-ts-identifiers', '{bucket:');
 		expect(field('rp-ts-org').disabled).toBe(true);
+		// It shows no organisation rather than an earlier one
+		expect(field('rp-ts-org').value).toBe('');
 		await type('rp-ts-identifiers', '{"bucket": "plant", "field": "flow", "org": "lab"}');
 		expect(field('rp-ts-org').disabled).toBe(false);
 		expect(field('rp-ts-org').value).toBe('lab');

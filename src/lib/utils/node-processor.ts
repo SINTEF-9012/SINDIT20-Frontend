@@ -109,7 +109,13 @@ function processConnectionNode(
 		host,
 		port,
 		type,
-		isConnected
+		isConnected,
+		// Kept as the connections page keeps them, so an edit opened from either starts from the
+		// stored values (F8.8: the InfluxDB form edits configuration.org within the rest)
+		getNodeProperty<string>(node, 'username') || undefined,
+		getNodeProperty<string>(node, 'passwordPath') || undefined,
+		getNodeProperty<string>(node, 'tokenPath') || undefined,
+		getNodeProperty<Record<string, unknown>>(node, 'configuration') || undefined
 	);
 }
 

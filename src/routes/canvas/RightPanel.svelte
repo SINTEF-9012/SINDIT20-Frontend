@@ -37,7 +37,7 @@
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
 	import { focusOnMount } from '$lib/utils/focus';
-	import { stringKeyOf, withStringKey } from '$lib/utils/json-key';
+	import { sameJson, stringKeyOf, withStringKey, withoutBlankKey } from '$lib/utils/json-key';
 	import { failureText } from '$lib/errors';
 	import type {
 		AbstractAssetProperty,
@@ -184,8 +184,10 @@
 
 	function syncTsOrg(json: string): boolean {
 		const org = stringKeyOf(json, 'org');
-		// Keeps what is typed (e.g. a trailing space) while the JSON holds the same organisation
-		if (org !== null && org !== tsOrg.trim()) tsOrg = org;
+		// Keeps what is typed (e.g. a trailing space) while the JSON holds the same organisation;
+		// shows none while the JSON can't give one (not another property's)
+		if (org === null) tsOrg = '';
+		else if (org !== tsOrg.trim()) tsOrg = org;
 		return org !== null;
 	}
 
@@ -737,7 +739,8 @@
 					propertyUnit: propertyUnitUri.trim() ? { uri: propertyUnitUri.trim() } : undefined,
 					propertyConnection: { uri: propertyConnectionId },
 					query: dbQuery.trim() || undefined,
-					timeseriesIdentifiers: tsIdentifiers,
+					// A blank org is left out, so the connection's applies
+					timeseriesIdentifiers: withoutBlankKey(tsIdentifiers, 'org'),
 					timeseriesRetrievalMethod: tsRetrievalMethod.trim() || undefined,
 					timeseriesTags: tsTags,
 					position
@@ -977,7 +980,14 @@
 						return;
 					}
 					put('query', 'dbQuery');
-					put('timeseriesIdentifiers', 'tsIdentifiersJson', (t) => JSON.parse(t));
+					// Unchanged in another key order is unchanged; a blank org is left out (F8.8)
+					if (!sameJson(tsIdentifiersJson, initialForm.tsIdentifiersJson)) {
+						put(
+							'timeseriesIdentifiers',
+							'tsIdentifiersJson',
+							(t) => withoutBlankKey(JSON.parse(t), 'org') ?? null
+						);
+					}
 					put('timeseriesRetrievalMethod', 'tsRetrievalMethod');
 					put('timeseriesTags', 'tsTagsJson', (t) => JSON.parse(t));
 				} else if (selectedNodeType === 'S3ObjectProperty') {

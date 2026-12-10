@@ -63,7 +63,19 @@ const unknownType = {
 	type: 'OPC-UA',
 	isConnected: true
 };
-const NODES = [malformed, stringPort, zeroPort, unknownType];
+// The optional fields an edit starts from (F8.8: the InfluxDB form edits configuration.org)
+const influx = {
+	uri: 'urn:sindit:conn:influx',
+	class_uri: nodeClasses.Connection,
+	label: 'Influx',
+	host: 'influx.local',
+	port: 8086,
+	type: 'InfluxDB',
+	isConnected: false,
+	tokenPath: 'influx-token',
+	configuration: { org: 'factory', timeout: 5 }
+};
+const NODES = [malformed, stringPort, zeroPort, unknownType, influx];
 
 let connectionsState!: LoaderStates[3];
 let states!: { nodesState: LoaderStates[1]; propertiesState: LoaderStates[2] };
@@ -147,5 +159,37 @@ describe.each(loaders)('connection fields from the %s', (_, load) => {
 			connectionType: 'OPC-UA',
 			isConnected: true
 		});
+	});
+});
+
+describe.each(loaders)('optional connection fields from the %s (F8.8)', (_, load) => {
+	it('keeps the token path and the configuration', async () => {
+		await load();
+		const c = connectionsState.getAllConnectionNodes().find((conn) => conn.id === influx.uri);
+		expect(c).toMatchObject({
+			tokenPath: 'influx-token',
+			configuration: { org: 'factory', timeout: 5 }
+		});
+	});
+});
+
+describe('a created connection (F8.8)', () => {
+	it('keeps the configuration it was created with', async () => {
+		const created = await connectionsState.createConnectionNode(
+			'Influx',
+			'',
+			'influx.local',
+			8086,
+			'InfluxDB',
+			'urn:sindit:conn:new',
+			undefined,
+			undefined,
+			'influx-token',
+			{ org: 'factory' }
+		);
+		expect(created).toMatchObject({ tokenPath: 'influx-token', configuration: { org: 'factory' } });
+		expect(
+			connectionsState.getAllConnectionNodes().find((conn) => conn.id === created.id)
+		).toMatchObject({ configuration: { org: 'factory' } });
 	});
 });

@@ -10,7 +10,7 @@
 	import { testAfterSave } from '$lib/utils/connection-refresh';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 	import { putIfChanged } from '$lib/utils/edit-form';
-	import { stringKeyOf, withStringKey } from '$lib/utils/json-key';
+	import { sameJson, stringKeyOf, withStringKey } from '$lib/utils/json-key';
 
 	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
 	export let parent: { buttonTextCancel: string };
@@ -152,7 +152,11 @@
 		put('username', 'username');
 		put('passwordPath', 'passwordPath');
 		put('tokenPath', 'tokenPath');
-		put('configuration', 'configuration', (t) => JSON.parse(t));
+		// The same configuration in another key order (an organisation cleared and typed again) is
+		// unchanged, so a change made elsewhere meanwhile is kept
+		if (!sameJson(form.configuration, initialForm.configuration)) {
+			put('configuration', 'configuration', (t) => JSON.parse(t));
+		}
 		const scope = currentScope();
 		try {
 			await updateNode(updatedNode, true);
