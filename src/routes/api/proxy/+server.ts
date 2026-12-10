@@ -25,6 +25,7 @@ import {
 	type TokenPair
 } from '$lib/server/proxy-refresh';
 import {
+	PROXY_FAILURE_MESSAGES,
 	SESSION_RENEWED_MESSAGE,
 	SIGN_IN_ENDED_HEADER,
 	TOKENS_RENEWED_HEADER,
@@ -205,15 +206,12 @@ class UpstreamError extends Error {
 class CredentialsRejected extends Error {}
 
 const FAILURE_RESPONSES: Record<UpstreamFailure, { status: number; error: string }> = {
-	timeout: { status: 504, error: 'The backend did not respond in time. Please try again.' },
-	unreachable: { status: 502, error: 'The backend is not reachable. Please try again.' },
-	invalid: { status: 502, error: 'The backend sent an invalid response. Please try again.' },
-	error: { status: 502, error: 'The backend could not complete the request. Please try again.' },
+	timeout: { status: 504, error: PROXY_FAILURE_MESSAGES.timeout },
+	unreachable: { status: 502, error: PROXY_FAILURE_MESSAGES.unreachable },
+	invalid: { status: 502, error: PROXY_FAILURE_MESSAGES.invalid },
+	error: { status: 502, error: PROXY_FAILURE_MESSAGES.error },
 	// The token endpoint's 503: the sign-in service (Keycloak or the token store) is down
-	unavailable: {
-		status: 503,
-		error: 'The sign-in service is not available. Please try again later.'
-	}
+	unavailable: { status: 503, error: PROXY_FAILURE_MESSAGES.unavailable }
 };
 
 function failureResponse(kind: UpstreamFailure, method: string, path: string) {
@@ -522,16 +520,10 @@ async function handleProxy({
 	} catch (e) {
 		if (e instanceof UpstreamError) return failureResponse(e.kind, method, target.path);
 		if (e instanceof SwitchInProgress) {
-			return json(
-				{ error: 'A workspace switch is in progress. Reload the page and try again.' },
-				{ status: 409 }
-			);
+			return json({ error: PROXY_FAILURE_MESSAGES.switchInProgress }, { status: 409 });
 		}
 		if (e instanceof BodyNotReceived) {
-			return json(
-				{ error: 'The request did not arrive completely. Please try again.' },
-				{ status: 400 }
-			);
+			return json({ error: PROXY_FAILURE_MESSAGES.bodyNotReceived }, { status: 400 });
 		}
 		throw e;
 	} finally {

@@ -3,7 +3,7 @@ import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import type { SessionState } from '$lib/session-state';
-import { AuthError, StaleResponseError } from '$lib/errors';
+import { ApiError, AuthError, StaleResponseError } from '$lib/errors';
 
 // The vault page keeps spaces in a secret value (FE-32), asks before replacing a stored path
 // (FE-33), masks the next secret after a save (FE-49) and drops an older list response (FE-50).
@@ -140,6 +140,27 @@ describe('vault page', () => {
 
 		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up'));
 		expect(modals()).toHaveLength(0);
+	});
+
+	it('says why a save failed, and nothing for a failure that ends after a sign-out (F8.3)', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		api.storeSecret.mockRejectedValueOnce(new ApiError('Vault storage error', 500));
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(toastTitles()).toEqual(['Error']));
+
+		const save = deferred<{ result: boolean }>();
+		api.storeSecret.mockReturnValueOnce(
+			save.promise.then(() => Promise.reject(new ApiError('Vault storage error', 500)))
+		);
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledTimes(2));
+		session.reset('sign-out');
+		save.resolve({ result: false });
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(toastTitles()).toEqual([]);
 	});
 
 	it('masks the next secret after saving a revealed one (FE-49)', async () => {

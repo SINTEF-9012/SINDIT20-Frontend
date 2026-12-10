@@ -32,11 +32,17 @@ import {
 import { storeSecret } from '$apis/sindit-backend/vault';
 import { switchWorkspace } from '$apis/sindit-backend/workspace';
 import { NodeExistsError } from '$apis/sindit-backend/create-only';
-import { ApiError, SessionRenewedError, failureText, UNEXPECTED_ERROR_MESSAGE } from '$lib/errors';
+import {
+	ApiError,
+	NETWORK_FAILURE_MESSAGE,
+	PROXY_FAILURE_MESSAGES,
+	SessionRenewedError,
+	failureText,
+	UNEXPECTED_ERROR_MESSAGE
+} from '$lib/errors';
 import ModalHarness from './harness/ModalHarness.svelte';
 import ToasterModalHarness from './harness/ToasterModalHarness.svelte';
 import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
-import Toast from '$lib/components/toast.svelte';
 
 const DESTINATION_REFUSED =
 	'The destination is not allowed: only public addresses, or those the server allows (OUTBOUND_ALLOWED_NETWORKS); http or https for URLs';
@@ -132,10 +138,18 @@ describe.each(writes)('a failed write says why: %s', (_name, write) => {
 
 	it("the proxy's own failure shows its message", async () => {
 		api.authenticatedFetch.mockResolvedValue(
-			json({ error: 'The backend is not reachable. Please try again.' }, 502)
+			json({ error: PROXY_FAILURE_MESSAGES.unreachable }, 502)
 		);
 		const err = await failure(write);
-		expect(err.message).toBe('The backend is not reachable. Please try again.');
+		expect(err.message).toBe(PROXY_FAILURE_MESSAGES.unreachable);
+	});
+
+	it('any other `error` text shows the status instead (the proxy passes answers on)', async () => {
+		api.authenticatedFetch.mockResolvedValue(
+			json({ error: 'psycopg2.OperationalError: connection to 10.1.2.3 refused' }, 500)
+		);
+		const err = await failure(write);
+		expect(err.message).toBe('The request failed (500)');
 	});
 });
 
@@ -201,6 +215,23 @@ describe('failureText', () => {
 		expect(failureText('raw')).toBe(UNEXPECTED_ERROR_MESSAGE);
 		expect(failureText(undefined)).toBe(UNEXPECTED_ERROR_MESSAGE);
 	});
+
+	it("a request without an answer says so, without the browser's text", async () => {
+		const { authenticatedFetch } =
+			await vi.importActual<typeof import('$lib/api-client')>('$lib/api-client');
+		const fetch = vi
+			.spyOn(globalThis, 'fetch')
+			.mockRejectedValue(new TypeError('NetworkError when attempting to fetch resource.'));
+		try {
+			const err = await authenticatedFetch('/api/proxy?endpoint=kg/asset', {
+				method: 'POST',
+				body: '{}'
+			}).catch((e: unknown) => e);
+			expect(failureText(err)).toBe(NETWORK_FAILURE_MESSAGE);
+		} finally {
+			fetch.mockRestore();
+		}
+	});
 });
 
 describe('the connection dialog says why a create failed', () => {
@@ -260,31 +291,37 @@ describe('the connection dialog says why a create failed', () => {
 describe('messages are shown above dialogs and announced', () => {
 	afterEach(() => cleanup());
 
-	it('an error is an alert, any other message a status', () => {
-		const error = render(Toast, {
-			props: { toast: { id: '1', title: 'Error', message: 'Refused', logLevel: 'error' } }
+	function renderToaster() {
+		let states!: { toastState: ToastState; modalStore: ModalStore };
+		const { container } = render(ToasterModalHarness, {
+			props: { onStates: (s: typeof states) => (states = s) }
 		});
-		expect(error.getByRole('alert').textContent).toContain('Refused');
-		cleanup();
-		for (const logLevel of ['info', 'warning'] as const) {
-			const other = render(Toast, {
-				props: { toast: { id: '2', title: 'Saved', message: 'Done', logLevel } }
-			});
-			expect(other.getByRole('status').textContent).toContain('Done');
-			expect(other.queryByRole('alert')).toBeNull();
-			cleanup();
-		}
+		return { container, ...states };
+	}
+
+	it('errors are added to a mounted alert region, other messages to a status region', async () => {
+		const { container, toastState } = renderToaster();
+		// Mounted before any message, so adding one is a change screen readers announce
+		const alert = container.querySelector('[role="alert"]')!;
+		const status = container.querySelector('[role="status"]')!;
+		expect(alert).not.toBeNull();
+		expect(status).not.toBeNull();
+		expect(alert.textContent?.trim()).toBe('');
+		expect(status.textContent?.trim()).toBe('');
+
+		toastState.add('Error', 'Refused', 'error');
+		toastState.add('Saved', 'Done', 'info');
+		toastState.add('Careful', 'Partly', 'warning');
+		await waitFor(() => expect(alert.textContent).toContain('Refused'));
+		expect(container.querySelector('[role="alert"]')).toBe(alert);
+		expect(alert.textContent).not.toContain('Done');
+		expect(status.textContent).toContain('Done');
+		expect(status.textContent).toContain('Partly');
+		expect(status.textContent).not.toContain('Refused');
 	});
 
 	it('a message is above an open dialog and its backdrop', async () => {
-		let toastState!: ToastState;
-		let modalStore!: ModalStore;
-		const { container } = render(ToasterModalHarness, {
-			props: {
-				onStates: (s: { toastState: ToastState; modalStore: ModalStore }) =>
-					({ toastState, modalStore } = s)
-			}
-		});
+		const { container, toastState, modalStore } = renderToaster();
 		modalStore.trigger({ type: 'component', component: 'empty' });
 		toastState.add('Error', 'Failed to create connection: refused', 'error');
 
@@ -293,11 +330,8 @@ describe('messages are shown above dialogs and announced', () => {
 			expect(el).not.toBeNull();
 			return el!;
 		});
-		const alert = await waitFor(() => {
-			const el = container.querySelector<HTMLElement>('[role="alert"]');
-			expect(el).not.toBeNull();
-			return el!;
-		});
+		const alert = container.querySelector<HTMLElement>('[role="alert"]')!;
+		await waitFor(() => expect(alert.textContent).toContain('refused'));
 		const zIndex = (el: Element) => {
 			const z = el.className.match(/(?:^|\s)z-\[(\d+)\]/);
 			return z ? Number(z[1]) : -1;

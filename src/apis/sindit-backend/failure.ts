@@ -1,14 +1,17 @@
-import { ApiError } from '$lib/errors';
+import { ApiError, PROXY_FAILURE_MESSAGES } from '$lib/errors';
 
 // Why a write failed, in words a form can show (F8.3). The backend answers a failure with
 // `{"detail": "<fixed text>"}`, or with FastAPI's 422 list `{"detail": [{"loc": [...], "msg":
-// "..."}, ...]}` (BE-32); the proxy answers its own failures with `{"error": "<fixed text>"}`.
+// "..."}, ...]}` (BE-32); the proxy answers its own failures with `{"error": "<fixed text>"}`, one
+// of PROXY_FAILURE_MESSAGES (any other `error` may come from elsewhere and is not shown).
 // Anything else is told by its status. The request's URL is never part of the message.
 
 /** The status for a message: the code, and the reason phrase when there is one. */
 export function statusOf(response: Response): string {
 	return `${response.status} ${response.statusText}`.trim();
 }
+
+const PROXY_MESSAGES: ReadonlySet<string> = new Set(Object.values(PROXY_FAILURE_MESSAGES));
 
 // At most this many fields of a 422 list are named; the rest are counted
 const MAX_FIELDS = 5;
@@ -27,7 +30,7 @@ function fieldMessage(item: unknown): string | undefined {
 
 /**
  * The reason an error answer's body gives: the backend's `detail` when it is text, the fields'
- * messages of a 422 list, or the proxy's own `error`; undefined when it gives none.
+ * messages of a 422 list, or the proxy's own `error` message; undefined when it gives none.
  */
 export function answerReason(body: unknown): string | undefined {
 	if (!body || typeof body !== 'object') return undefined;
@@ -40,7 +43,7 @@ export function answerReason(body: unknown): string | undefined {
 		const shown = fields.slice(0, MAX_FIELDS).join('; ');
 		return more > 0 ? `${shown}; and ${more} more` : shown;
 	}
-	if (typeof error === 'string' && error.trim()) return error.trim();
+	if (typeof error === 'string' && PROXY_MESSAGES.has(error)) return error;
 	return undefined;
 }
 

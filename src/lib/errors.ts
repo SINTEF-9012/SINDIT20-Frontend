@@ -66,6 +66,10 @@ export class ConfigError extends SinditError {
 	}
 }
 
+/** The message of a request that got no answer (the browser's own text stays in `details`). */
+export const NETWORK_FAILURE_MESSAGE =
+	'The server could not be reached. Check the network connection and try again.';
+
 /**
  * Error thrown when a network request fails
  */
@@ -105,6 +109,21 @@ export const TOKENS_RENEWED_HEADER = 'x-sindit-tokens-renewed';
  * signed in meanwhile), and the tab falls back to the default workspace (X-06).
  */
 export const WORKSPACE_REFUSED_HEADER = 'x-sindit-workspace-refused';
+
+/**
+ * The proxy's own answers to a request it could not complete (`{"error": <message>}`), shared
+ * with the pages: a failed write shows one of these as its reason, but no other `error` text, as
+ * the proxy passes the backend's answers on as they are (F8.3).
+ */
+export const PROXY_FAILURE_MESSAGES = {
+	timeout: 'The backend did not respond in time. Please try again.',
+	unreachable: 'The backend is not reachable. Please try again.',
+	invalid: 'The backend sent an invalid response. Please try again.',
+	error: 'The backend could not complete the request. Please try again.',
+	unavailable: 'The sign-in service is not available. Please try again later.',
+	switchInProgress: 'A workspace switch is in progress. Reload the page and try again.',
+	bodyNotReceived: 'The request did not arrive completely. Please try again.'
+} as const;
 
 /** The message for a request the proxy did not send, renewing the tokens only. */
 export const SESSION_RENEWED_MESSAGE = 'Session renewed, please try again.';

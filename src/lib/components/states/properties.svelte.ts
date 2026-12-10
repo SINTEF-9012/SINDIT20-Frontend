@@ -262,7 +262,7 @@ export class Properties {
 		}
 	}
 
-	updatePropertyBackend(new_property: Property) {
+	async updatePropertyBackend(new_property: Property) {
 		try {
 			// Map frontend-only fields to backend field names before sending.
 			// Backend AbstractAssetProperty uses propertyDescription (not description)
@@ -272,7 +272,7 @@ export class Properties {
 				...rest,
 				propertyDescription: description ?? ''
 			};
-			updateNodeQuery(payload);
+			await updateNodeQuery(payload);
 		} catch (error) {
 			this.toastState.add('Failed to update property node', failureText(error), 'error');
 		}

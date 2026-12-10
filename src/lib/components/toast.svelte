@@ -23,13 +23,9 @@
 	}
 
 	let backgroundColorClass = backgroundColor();
-
-	// Announced by screen readers (F8.3): an error at once, any other message when they are idle
-	$: role = toast.logLevel === 'error' ? 'alert' : 'status';
 </script>
 
 <div
-	{role}
 	class="relative flex min-h-16 min-w-60 max-w-xs flex-col justify-center rounded-md border border-black {backgroundColorClass} p-3 shadow-md break-words"
 >
 	<span class="text-sm font-medium text-slate-900 dark:text-slate-100">{toast.title}</span>

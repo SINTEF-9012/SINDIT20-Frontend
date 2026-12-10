@@ -3,6 +3,7 @@ import { goto } from '$app/navigation';
 import { get } from 'svelte/store';
 import {
 	AuthError,
+	NETWORK_FAILURE_MESSAGE,
 	NetworkError,
 	SessionRenewedError,
 	SIGN_IN_ENDED_HEADER,
@@ -159,9 +160,7 @@ export async function authenticatedFetch(
 		}
 
 		// Wrap network errors
-		throw new NetworkError(
-			`Network request failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
-			{ url, originalError: error }
-		);
+		// A fixed message: the browser's text is a diagnostic, not for a form (F8.3)
+		throw new NetworkError(NETWORK_FAILURE_MESSAGE, { url, originalError: error });
 	}
 }
