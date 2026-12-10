@@ -225,6 +225,53 @@ describe('dataspace results (FE-16)', () => {
 			expect(button('Publish (1)')).toBeDefined();
 		});
 
+		// F8.7: the backend's `failed` (URI -> reason, B3.4a) is shown per node, as text
+		const failures = () =>
+			Array.from(container.querySelectorAll('[data-testid="publish-failures"] li')).map((li) =>
+				li.textContent?.replace(/\s+/g, ' ').trim()
+			);
+
+		it('shows each node not published with the reason the backend gives', async () => {
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [],
+				failed: { [a]: 'EDC publish failed', [b]: 'not found' }
+			});
+			await publishBoth();
+
+			await waitFor(() => expect(titles()).toContain('Not Published'));
+			expect(modals()).toHaveLength(1);
+			expect(failures()).toEqual([`Motor ${a}: EDC publish failed`, `Valve ${b}: not found`]);
+			expect(toasts().find((t) => t.title === 'Not Published')?.message).toContain(
+				'reasons are listed'
+			);
+		});
+
+		it('names a node the answer gives no reason for as not confirmed', async () => {
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [a],
+				failed: { [b]: '  ' }
+			});
+			await publishBoth();
+
+			await waitFor(() => expect(titles()).toContain('Partly Published'));
+			expect(failures()).toEqual([`Valve ${b}: not confirmed by the connector`]);
+		});
+
+		it('shows a reason as text, never as markup', async () => {
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [a],
+				failed: { [b]: '<img src=x onerror="alert(1)">' }
+			});
+			await publishBoth();
+
+			await waitFor(() => expect(failures()).toHaveLength(1));
+			expect(failures()[0]).toBe(`Valve ${b}: <img src=x onerror="alert(1)">`);
+			expect(container.querySelector('[data-testid="publish-failures"] img')).toBeNull();
+		});
+
 		it('keeps the selection while a publish runs', async () => {
 			let answer!: (r: unknown) => void;
 			api.publishToDataspace.mockReturnValue(new Promise((r) => (answer = r)));
@@ -240,10 +287,15 @@ describe('dataspace results (FE-16)', () => {
 		});
 
 		it('closes the dialog when every node was published', async () => {
-			api.publishToDataspace.mockResolvedValue({ requested: [a, b], published: [a, b] });
+			api.publishToDataspace.mockResolvedValue({
+				requested: [a, b],
+				published: [a, b],
+				failed: {}
+			});
 			await publishBoth();
 
 			await waitFor(() => expect(titles()).toContain('Published'));
+			expect(titles()).toEqual(['Published']);
 			expect(modals()).toHaveLength(0);
 			expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([
 				{ uri: a },

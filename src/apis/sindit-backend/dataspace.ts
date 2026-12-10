@@ -130,8 +130,16 @@ export async function unpublishFromDataspace(
 	return response.json();
 }
 
-/** The URIs asked for, and those the dataspace connector confirmed publishing. */
-export type DataspacePublishResult = { requested: string[]; published: string[] };
+/**
+ * The URIs asked for, those the dataspace connector confirmed publishing, and for each one not
+ * published the backend's reason (`failed`, URI -> reason, backend B3.4a; e.g. "not found",
+ * "EDC publish failed"). An older backend leaves `failed` out.
+ */
+export type DataspacePublishResult = {
+	requested: string[];
+	published: string[];
+	failed?: Record<string, string>;
+};
 
 export async function publishToDataspace(
 	dataspaceUri: string,

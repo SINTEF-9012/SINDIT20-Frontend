@@ -39,6 +39,9 @@
 	let publishing = false;
 	let searchQuery = '';
 	let selected = new Set<string>();
+	// The nodes the last publish did not publish, each with the backend's reason (F8.7)
+	let failures: { uri: string; label: string; reason: string }[] = [];
+	const NO_REASON = 'not confirmed by the connector';
 
 	// Only assets and properties can be offered on a dataspace: never Connection nodes (their
 	// settings name credentials), dataspaces, the graph root or relationships (FE-35)
@@ -123,8 +126,9 @@
 		const scope = currentScope();
 		if (selected.size === 0 || publishing) return;
 		publishing = true;
+		failures = [];
 		try {
-			const { published, notPublished } = await dataspaceState.publishAssets(dataspaceId, [
+			const { published, notPublished, reasons } = await dataspaceState.publishAssets(dataspaceId, [
 				...selected
 			]);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
@@ -139,9 +143,15 @@
 			const done = new Set(published);
 			allNodes = allNodes.filter((n) => !done.has(n.uri ?? n.id ?? ''));
 			selected = new Set(notPublished);
+			const labels = new Map(allNodes.map((n) => [n.uri ?? n.id ?? '', n.label ?? n.name ?? '']));
+			failures = notPublished.map((uri) => ({
+				uri,
+				label: labels.get(uri) ?? '',
+				reason: reasons.get(uri) ?? NO_REASON
+			}));
 			toastState.add(
 				published.length > 0 ? 'Partly Published' : 'Not Published',
-				`The connector did not confirm publishing ${notPublished.length} of ${notPublished.length + published.length} node(s); they are still selected.`,
+				`${notPublished.length} of ${notPublished.length + published.length} node(s) not published; the reasons are listed in the dialog and the nodes are still selected.`,
 				'error'
 			);
 		} catch (err) {
@@ -218,6 +228,26 @@
 			</div>
 		{/if}
 	</div>
+
+	<!-- Nodes the last publish did not publish, with the backend's reasons (text only) -->
+	{#if failures.length > 0}
+		<div
+			data-testid="publish-failures"
+			class="px-6 py-3 border-b border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 flex-shrink-0 max-h-40 overflow-y-auto"
+		>
+			<p class="text-sm font-medium text-red-800 dark:text-red-300">
+				Not published ({failures.length})
+			</p>
+			<ul class="mt-1 space-y-1 text-xs text-red-800 dark:text-red-300">
+				{#each failures as failure (failure.uri)}
+					<li class="break-words">
+						{#if failure.label}<span class="font-medium">{failure.label}</span>{/if}
+						<span class="font-mono break-all">{failure.uri}</span>: {failure.reason}
+					</li>
+				{/each}
+			</ul>
+		</div>
+	{/if}
 
 	<!-- Node list -->
 	<div class="flex-1 overflow-y-auto px-6 py-3 min-h-0">
