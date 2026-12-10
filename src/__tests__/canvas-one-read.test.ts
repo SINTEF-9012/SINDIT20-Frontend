@@ -193,8 +193,12 @@ describe('a canvas load (F8.6)', () => {
 		expect(reads('kg/nodes')).toEqual(['kg/nodes skip=0']);
 		expect(reads('kg/relationship')).toEqual(['kg/relationship skip=0']);
 
+		// A refresh reads again, once each, and completes
 		kgRefreshTrigger.update((n) => n + 1);
-		await waitFor(() => expect(reads('kg/relationship')).toHaveLength(2));
+		const revision = get(kgRefreshTrigger);
+		await waitFor(() => expect(get(kgRefreshLoaded)).toBe(revision));
+		await new Promise((r) => setTimeout(r, 20));
 		expect(reads('kg/nodes')).toEqual(['kg/nodes skip=0', 'kg/nodes skip=0']);
+		expect(reads('kg/relationship')).toEqual(['kg/relationship skip=0', 'kg/relationship skip=0']);
 	});
 });

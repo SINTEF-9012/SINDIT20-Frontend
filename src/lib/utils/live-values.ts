@@ -45,8 +45,8 @@ function liveValueOf(node: BackendRecord): LiveValue {
 /**
  * Reads the values of the streaming properties `wanted` (node ids): one request for a page
  * of streaming properties; the next page only while a wanted property is still missing and
- * the last page was not empty (the backend may leave out a node it can't load, so a short page
- * is not the end, X-04). `isCurrent` is asked before each request: once it says no, nothing
+ * the last page was full (backend B3.10 fills every page but the last, so a short page is the
+ * end, F8.6, decision 26). `isCurrent` is asked before each request: once it says no, nothing
  * more is sent and the read gives null. Reaching `maxPages` with a wanted property still
  * missing is a failure, not a read.
  */
@@ -71,7 +71,7 @@ export async function fetchLiveValues(
 			values.byId.set(id, value);
 			values.byUri.set(node.uri, value);
 		}
-		if (nodes.length === 0 || values.byId.size >= wanted.size) return values;
+		if (nodes.length < pageSize || values.byId.size >= wanted.size) return values;
 	}
 	throw new Error(`Live values: more than ${maxPages} pages of streaming properties`);
 }
