@@ -213,6 +213,21 @@ describe('edit form payload (FE-18, FE-19)', () => {
 		expect(payload).toEqual({ uri: 'ws/level', propertyDescription: 'Tank level' });
 	});
 
+	it('clears a streaming path with null, and a changed path is sent (F8.4)', async () => {
+		await edit('ws/level');
+		expect(field('rp-stream-path').value).toBe('value');
+		await type('rp-stream-path', '');
+
+		const payload = await save();
+		// The backend removes a key sent as null; an empty text would be refused (422)
+		expect(payload).toEqual({ uri: 'ws/level', streamingPath: null });
+
+		backend.updateNode.mockClear();
+		await edit('ws/level');
+		await type('rp-stream-path', 'level/cm');
+		expect(await save()).toEqual({ uri: 'ws/level', streamingPath: 'level/cm' });
+	});
+
 	it('sends null for timeseries tags erased after an invalid entry', async () => {
 		await edit('ws/flow');
 		const tags = field<HTMLTextAreaElement>('rp-ts-tags');

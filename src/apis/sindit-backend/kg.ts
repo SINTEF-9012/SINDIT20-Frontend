@@ -263,7 +263,9 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 	return response.json();
 }
 
-// The create form requires a connection for streaming and timeseries properties
+// The create form requires a connection for streaming and timeseries properties. The path is
+// optional (a message that is a plain number is the value): an empty or blank one is left out,
+// as the backend refuses it
 export async function createStreamingPropertyNode(
 	newProperty: StreamingProperty & { propertyConnection: NodeUri }
 ) {
@@ -275,7 +277,7 @@ export async function createStreamingPropertyNode(
 		propertyName: string;
 		propertyDescription: string;
 		propertyConnection: { uri: string };
-		streamingPath: string;
+		streamingPath?: string;
 		streamingTopic: string;
 		propertyValue?: StoredValue;
 		propertyValueTimestamp?: string | number;
@@ -288,9 +290,9 @@ export async function createStreamingPropertyNode(
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description,
 		propertyConnection: { uri: getBackendUri(newProperty.propertyConnection.uri) },
-		streamingPath: newProperty.streamingPath,
 		streamingTopic: newProperty.streamingTopic
 	};
+	if (newProperty.streamingPath?.trim()) data.streamingPath = newProperty.streamingPath;
 	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
 	if (isPresent(newProperty.propertyValueTimestamp))
 		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;

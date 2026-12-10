@@ -523,9 +523,7 @@
 		if (!propertyName.trim()) return false;
 		if (selectedNodeType === 'StreamingProperty') {
 			return (
-				streamingTopic.trim().length > 0 &&
-				streamingPath.trim().length > 0 &&
-				(!requiresConnection || propertyConnectionId.length > 0)
+				streamingTopic.trim().length > 0 && (!requiresConnection || propertyConnectionId.length > 0)
 			);
 		}
 		if (selectedNodeType === 'TimeseriesProperty') {
@@ -1570,16 +1568,19 @@
 								/>
 							</div>
 							<div class="field">
-								<label for="rp-stream-path" class="field-label">
-									Streaming Path <span class="required">*</span>
-								</label>
+								<label for="rp-stream-path" class="field-label">Streaming Path</label>
 								<input
 									id="rp-stream-path"
 									type="text"
 									bind:value={streamingPath}
-									placeholder="$.value"
+									placeholder="sensor/value"
+									aria-describedby="rp-stream-path-help"
 									class="field-input"
 								/>
+								<p id="rp-stream-path-help" class="help-text">
+									Needed for JSON messages: the key, or a path such as sensor/readings/0/value.
+									Leave it empty when each message is a plain number.
+								</p>
 							</div>
 						{/if}
 
@@ -2169,6 +2170,16 @@
 
 	:global(.dark) .hint-text {
 		color: #fbbf24;
+	}
+
+	.help-text {
+		font-size: 12px;
+		color: #6b7280;
+		margin-top: 4px;
+	}
+
+	:global(.dark) .help-text {
+		color: #94a3b8;
 	}
 
 	.field-textarea {
