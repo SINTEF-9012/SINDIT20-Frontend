@@ -135,7 +135,10 @@ export async function getNodesByClass(
  * @returns Promise resolving to array of all nodes
  */
 export async function getAllNodes(depth: number = 1, pageSize: number = 100) {
-	return fetchAllPages((d, skip, limit) => getNodes(d, skip, limit), depth, pageSize);
+	// Backend B3.10 fills every page but the last (F8.6)
+	return fetchAllPages((d, skip, limit) => getNodes(d, skip, limit), depth, pageSize, {
+		shortPageEnds: true
+	});
 }
 
 /**
@@ -155,7 +158,8 @@ export async function getAllNodesByClass(
 	return fetchAllPages(
 		(d, skip, limit) => getNodesByClass(nodeClass, d, skip, limit),
 		depth,
-		pageSize
+		pageSize,
+		{ shortPageEnds: true }
 	);
 }
 
@@ -651,7 +655,8 @@ export async function getAllRelationships(pageSize: number = 100): Promise<Relat
 	const raw = await fetchAllPages(
 		(d, skip, limit) => getRelationships(skip, limit),
 		1, // depth is not used for relationships, pass dummy value
-		pageSize
+		pageSize,
+		{ shortPageEnds: true }
 	);
 	// Map backend fields (uri, class_uri) to frontend fields (id, nodeType)
 	return (raw as BackendRelationship[]).map((rel) => ({
