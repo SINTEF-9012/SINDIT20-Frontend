@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { env } from '$env/dynamic/public';
-	import { isBackendRunning } from '$lib/stores';
+	import { backendHealth, isBackendRunning } from '$lib/stores';
 	import { getBackendVersion } from '$apis/sindit-backend/connection';
 	import {
 		CONTACT_FIELD_LIMITS,
@@ -135,6 +135,13 @@
 						<div class="flex items-center gap-2 mb-1">
 							<span class="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse"></span>
 							<span class="font-semibold text-green-600 dark:text-green-400">Online</span>
+						</div>
+					{:else if $backendHealth === 'not-ready'}
+						<div class="flex items-center gap-2 mb-1">
+							<span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+							<span class="font-semibold text-amber-700 dark:text-amber-300"
+								>Not ready: database unavailable</span
+							>
 						</div>
 					{:else}
 						<div class="flex items-center gap-2 mb-1">

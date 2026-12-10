@@ -14,7 +14,12 @@
 	import { setLinksState, getLinksState } from '$lib/components/states/links-state.svelte';
 	import { setDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import type { ModalComponent } from '@skeletonlabs/skeleton';
-	import { isBackendRunning, isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
+	import {
+		backendHealth,
+		isBackendRunning,
+		isWorkspaceSelected,
+		selectedWorkspace
+	} from '$lib/stores';
 	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -406,6 +411,13 @@
 					>
 						<div class="w-2.5 h-2.5 bg-green-500 rounded-full"></div>
 						<span class="font-medium">Backend Healthy</span>
+					</div>
+				{:else if $backendHealth === 'not-ready'}
+					<div
+						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+					>
+						<div class="w-2.5 h-2.5 bg-amber-500 rounded-full"></div>
+						<span class="font-medium">Backend not ready: database unavailable</span>
 					</div>
 				{:else}
 					<div

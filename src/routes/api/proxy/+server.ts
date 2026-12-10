@@ -41,6 +41,7 @@ const API_BASE_URL = envPublic.PUBLIC_SINDIT_BACKEND_API;
 const BACKEND_TIMEOUT_MS = 60_000;
 const TOKEN_TIMEOUT_MS = 15_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+const HEALTH_HEADERS = { 'Cache-Control': 'no-store' };
 // Time limit for a request body to arrive: a write holds a switch of its user until it has
 // finished, so an upload that stalls must not hold it longer than this
 const BODY_TIMEOUT_MS = 15_000;
@@ -358,7 +359,8 @@ async function proxyToBackend({
 	body,
 	workspace,
 	timeoutMs = BACKEND_TIMEOUT_MS,
-	withSession = false
+	withSession = false,
+	statusOnly = false
 }: {
 	target: ProxyTarget;
 	method: string;
@@ -367,6 +369,8 @@ async function proxyToBackend({
 	workspace?: string;
 	timeoutMs?: number;
 	withSession?: boolean;
+	/** Only the status is used (health checks): the body is dropped unread */
+	statusOnly?: boolean;
 }) {
 	// The path is checked by resolveProxyTarget; the query goes on as the page encoded it,
 	// so values (e.g. node URIs with '?' or '&') reach the backend unchanged.
@@ -385,7 +389,12 @@ async function proxyToBackend({
 	// usernames, node URIs and search terms (FE-45).
 	console.log(`Proxying ${method} request to: ${API_BASE_URL}/${target.path}`);
 	// With a session, a 401 leads to a token renewal (or a failure) and its body is never used.
-	return fetchUpstream(url, options, timeoutMs, (status) => withSession && status === 401);
+	return fetchUpstream(
+		url,
+		options,
+		timeoutMs,
+		(status) => statusOnly || (withSession && status === 401)
+	);
 }
 
 // The backend's answer to an `X-Workspace` header that names none of the caller's workspaces
@@ -446,12 +455,16 @@ async function handleProxy({
 				method,
 				token: '',
 				body: undefined,
-				timeoutMs: HEALTH_TIMEOUT_MS
+				timeoutMs: HEALTH_TIMEOUT_MS,
+				statusOnly: true
 			});
-			// Health endpoint returns 204 No Content when healthy
-			return new Response(null, { status: backendRes.status });
-		} catch {
-			return new Response(null, { status: 503 });
+			// The backend's status alone, as soon as it arrives: 204 when healthy (ready: 503
+			// while its database is down). Never from a cache: each poll asks the backend.
+			return new Response(null, { status: backendRes.status, headers: HEALTH_HEADERS });
+		} catch (e) {
+			// Not reachable (502) or too slow (504): not the backend's own 503 (F8.5)
+			const timedOut = e instanceof UpstreamError && e.kind === 'timeout';
+			return new Response(null, { status: timedOut ? 504 : 502, headers: HEALTH_HEADERS });
 		}
 	}
 

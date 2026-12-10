@@ -14,19 +14,28 @@ export async function getBackendVersion(): Promise<string | null> {
 	}
 }
 
-export async function backendHealthCheck(): Promise<boolean> {
-	const url = `${API_BASE_URL}?endpoint=health/live`;
+/**
+ * The backend's state as the footer shows it (F8.5): `healthy` (it and its database answer),
+ * `not-ready` (it answers, but its database does not) or `unreachable` (no answer, or one the
+ * proxy could not get in time).
+ */
+export type BackendHealth = 'healthy' | 'not-ready' | 'unreachable';
+
+/**
+ * Reads `GET /health/ready` through the proxy: the backend answers 204 when GraphDB answers,
+ * else 503. The proxy answers 502 for a backend it cannot reach and 504 for one that is too
+ * slow; those, a network failure and any other status count as unreachable.
+ */
+export async function backendHealthCheck(): Promise<BackendHealth> {
+	const url = `${API_BASE_URL}?endpoint=health/ready`;
 	try {
 		const response = await fetch(url);
-		// Health endpoint returns 204 No Content when healthy
-		if (response.status === 204) {
-			return true;
-		} else {
-			return false;
-		}
+		if (response.status === 204) return 'healthy';
+		if (response.status === 503) return 'not-ready';
+		return 'unreachable';
 	} catch (error) {
 		console.error(error);
-		return false;
+		return 'unreachable';
 	}
 }
 
