@@ -5,7 +5,9 @@
  * data (its name, type, description and the other fields its label and tooltip show),
  * or the set of links (id, ends, label, weight). Counts are not compared. Positions
  * and pins (`position`, `fx`, `fy`), which the simulation writes back to the store
- * while it runs, are left out, so they never cause a redraw.
+ * while it runs, are left out, so they never cause a redraw. So are a property's value
+ * and its timestamp, which the live values update every few seconds: the graph doesn't
+ * draw them; the canvas reads them from the store when it shows them (tooltip, panel).
  */
 
 export interface RedrawNode {
@@ -33,21 +35,22 @@ export interface GraphSnapshot {
  */
 export type RedrawKind = 'none' | 'nodes' | 'content';
 
-const LAYOUT_FIELDS = new Set(['position', 'fx', 'fy']);
+// Fields of a node that are not drawn: positions and pins, and the live values
+const UNDRAWN_FIELDS = new Set(['position', 'fx', 'fy', 'propertyValue', 'propertyValueTimestamp']);
 
 // A node's data is serialised once per node object. Store writes replace a node object
 // whenever its data changes (`updateNode`, a reload; `updateNodePosition` copies it
 // too), so a position update serialises only the node that moved, and comparing two
 // snapshots compares cached strings. Changing a stored node's data in place would be
 // missed; only `position` is changed in place (`ensureNodePositions`), and it is not
-// part of the data.
+// part of the data (nor are the live values, which replace the node object too).
 const nodeDataCache = new WeakMap<object, string>();
 
 function nodeData(node: RedrawNode): string {
 	let data = nodeDataCache.get(node);
 	if (data === undefined) {
 		data = JSON.stringify(node, function (this: unknown, key: string, value: unknown) {
-			return this === node && LAYOUT_FIELDS.has(key) ? undefined : value;
+			return this === node && UNDRAWN_FIELDS.has(key) ? undefined : value;
 		});
 		nodeDataCache.set(node, data);
 	}

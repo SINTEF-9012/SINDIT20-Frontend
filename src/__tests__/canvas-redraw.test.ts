@@ -69,6 +69,21 @@ describe('graphSnapshot / redrawKind', () => {
 		expect(redrawKind(labelled('Uses'), labelled('Monitors'))).toBe('content');
 	});
 
+	it('does not redraw when only a property value or its timestamp changes (live values, F8.2)', () => {
+		const valued = (propertyValue: unknown, propertyValueTimestamp: string) => {
+			const property = {
+				id: 'p',
+				nodeType: 'StreamingProperty',
+				propertyName: 'Temperature',
+				propertyValue,
+				propertyValueTimestamp
+			};
+			return graphSnapshot([property], []);
+		};
+		expect(redrawKind(valued(21.5, 't1'), valued(22.1, 't2'))).toBe('none');
+		expect(redrawKind(valued({ a: 1 }, 't1'), valued(undefined, 't1'))).toBe('none');
+	});
+
 	it('does not redraw for the same nodes and links in another order or with new positions', () => {
 		const movedNodes = [
 			{ id: 'c', position: { x: 50, y: 60 } },

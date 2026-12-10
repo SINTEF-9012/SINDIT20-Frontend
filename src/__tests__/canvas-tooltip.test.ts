@@ -250,7 +250,7 @@ describe('canvas page', () => {
 			/renderTooltip\(\s*sel\.node\(\) as HTMLDivElement,\s*linkTooltipContent\(/
 		);
 		expect(source).toMatch(
-			/renderTooltip\(\s*sel\.node\(\) as HTMLDivElement,\s*nodeTooltipContent\(d\)/
+			/renderTooltip\(\s*sel\.node\(\) as HTMLDivElement,\s*nodeTooltipContent\(withStoredData\(d\)\)/
 		);
 	});
 });
