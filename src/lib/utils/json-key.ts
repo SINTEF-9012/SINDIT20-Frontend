@@ -80,3 +80,17 @@ export function sameJson(a: string, b: string): boolean {
 		return false;
 	}
 }
+
+/**
+ * The JSON text as it would be sent, without a blank key (see withoutBlankKey); '' when nothing is
+ * left. A text that isn't JSON is returned as it is.
+ */
+export function jsonWithoutBlankKey(json: string, key: string): string {
+	if (!json.trim()) return '';
+	try {
+		const value = withoutBlankKey(JSON.parse(json) as unknown, key);
+		return value === undefined ? '' : JSON.stringify(value);
+	} catch {
+		return json;
+	}
+}

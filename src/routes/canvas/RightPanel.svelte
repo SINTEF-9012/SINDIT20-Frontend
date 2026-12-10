@@ -37,7 +37,13 @@
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
 	import { focusOnMount } from '$lib/utils/focus';
-	import { sameJson, stringKeyOf, withStringKey, withoutBlankKey } from '$lib/utils/json-key';
+	import {
+		jsonWithoutBlankKey,
+		sameJson,
+		stringKeyOf,
+		withStringKey,
+		withoutBlankKey
+	} from '$lib/utils/json-key';
 	import { failureText } from '$lib/errors';
 	import type {
 		AbstractAssetProperty,
@@ -980,8 +986,13 @@
 						return;
 					}
 					put('query', 'dbQuery');
-					// Unchanged in another key order is unchanged; a blank org is left out (F8.8)
-					if (!sameJson(tsIdentifiersJson, initialForm.tsIdentifiersJson)) {
+					// Compared as sent: a blank org is left out, and another key order is no change (F8.8)
+					if (
+						!sameJson(
+							jsonWithoutBlankKey(tsIdentifiersJson, 'org'),
+							jsonWithoutBlankKey(initialForm.tsIdentifiersJson, 'org')
+						)
+					) {
 						put(
 							'timeseriesIdentifiers',
 							'tsIdentifiersJson',

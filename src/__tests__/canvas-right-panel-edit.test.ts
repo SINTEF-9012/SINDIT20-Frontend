@@ -82,6 +82,14 @@ const flow = {
 	timeseriesIdentifiers: { org: 'factory', bucket: 'plant', field: 'flow' },
 	timeseriesTags: { site: 'north' }
 };
+// A timeseries property whose identifiers name no organisation
+const volume = {
+	uri: uri('ws/volume'),
+	class_uri: nodeClasses.TimeseriesProperty,
+	label: 'volume',
+	propertyName: 'Volume',
+	timeseriesIdentifiers: { bucket: 'plant', field: 'volume' }
+};
 // A streaming property saved without a connection
 const level = {
 	uri: uri('ws/level'),
@@ -115,7 +123,7 @@ beforeEach(async () => {
 	rightPanelState.set({ type: null, mode: 'create' });
 	({ container } = render(RightPanelHarness, { props: { onStates: (s) => (states = s) } }));
 	await addNodesToStates(
-		[pump, speed, settings, running, flow, level, pressure],
+		[pump, speed, settings, running, flow, volume, level, pressure],
 		states.nodesState,
 		states.propertiesState,
 		states.connectionsState
@@ -263,6 +271,14 @@ describe('edit form payload (FE-18, FE-19)', () => {
 			uri: 'ws/flow',
 			timeseriesIdentifiers: { bucket: 'plant', field: 'flow' }
 		});
+	});
+
+	it('does not send identifiers that only gain a blank org (F8.8)', async () => {
+		await edit('ws/volume');
+		expect(field('rp-ts-org').value).toBe('');
+		await type('rp-ts-identifiers', '{"bucket": "plant", "field": "volume", "org": " "}');
+		await type('rp-prop-desc', 'Tank volume');
+		expect(await save()).toEqual({ uri: 'ws/volume', propertyDescription: 'Tank volume' });
 	});
 
 	it('cannot edit the organisation while the identifiers are invalid JSON (F8.8)', async () => {
