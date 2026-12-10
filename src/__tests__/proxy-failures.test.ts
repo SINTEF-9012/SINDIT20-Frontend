@@ -221,6 +221,36 @@ describe('proxy upstream failures (FE-09)', () => {
 		}
 	);
 
+	it('passes a 503 on without waiting for a body that never finishes', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init?: RequestInit) => stalledBodyResponse(503, init))
+		);
+		const cookies = { get: () => undefined, set: vi.fn() };
+
+		let res: Response | undefined;
+		void callProxy('GET', '/api/proxy?endpoint=health/ready', cookies as never).then(
+			(r) => (res = r)
+		);
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(res?.status).toBe(503);
+	});
+
+	it.each([
+		['health/ready', () => Promise.resolve(new Response(null, { status: 204 }))],
+		['health/ready', () => Promise.reject(new TypeError('fetch failed'))],
+		['health/live', () => Promise.resolve(new Response(null, { status: 204 }))]
+	])('answers %s with Cache-Control: no-store', async (path, answer) => {
+		vi.stubGlobal('fetch', vi.fn(answer));
+		const cookies = { get: () => undefined, set: vi.fn() };
+
+		const res = await callProxy('GET', `/api/proxy?endpoint=${path}`, cookies as never);
+
+		expect(res.headers.get('Cache-Control')).toBe('no-store');
+	});
+
 	it.each([204, 503])("passes the backend's %i to health/ready on", async (status) => {
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status })));
 		const cookies = { get: () => undefined, set: vi.fn() };
