@@ -171,9 +171,29 @@ describe('dataspace results (FE-16)', () => {
 
 		await waitFor(() => expect(titles()).toContain('Unpublish Not Confirmed'));
 		expect(titles()).not.toContain('Asset Unpublished');
+		expect(errors()[0].message).toContain(
+			'Not unpublished (no reason given): "http://sindit#ws-a/pump".'
+		);
 		expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([
 			{ uri: 'http://sindit#ws-a/pump' }
 		]);
+	});
+
+	it('names the nodes the connector did not confirm unpublishing, without a reason (F9.3)', async () => {
+		const valve = 'http://sindit#ws-a/valve';
+		api.unpublishFromDataspace.mockResolvedValue({
+			requested: ['http://sindit#ws-a/pump', valve],
+			unpublished: ['http://sindit#ws-a/pump']
+		});
+		await openDataspaces();
+
+		await fireEvent.click(container.querySelector('[title="Unpublish asset"]')!);
+
+		await waitFor(() => expect(titles()).toContain('Unpublish Not Confirmed'));
+		const message = errors().find((t) => t.title === 'Unpublish Not Confirmed')?.message;
+		expect(message).toContain(`Not unpublished (no reason given): "${valve}".`);
+		expect(message).not.toContain('pump');
+		expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([]);
 	});
 
 	it('removes an asset the connector confirmed unpublishing', async () => {
