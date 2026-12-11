@@ -24,20 +24,24 @@ let modalStore: ModalStore;
 let session: SessionState;
 let toastTitles: () => string[];
 let toastMessages: () => string[];
+let authState: { pinsSignIn: string | null };
+let unmount: () => void;
 
 function open() {
-	({ container } = render(SessionHarness, {
+	({ container, unmount } = render(SessionHarness, {
 		props: {
 			page: VaultPage,
 			onStates: (s: {
 				modalStore: ModalStore;
 				session: SessionState;
+				authState: { pinsSignIn: string | null };
 				toastState: {
 					toasts: import('svelte/store').Readable<Array<{ title: string; message: string }>>;
 				};
 			}) => {
 				modalStore = s.modalStore;
 				session = s.session;
+				authState = s.authState;
 				toastTitles = () => get(s.toastState.toasts).map((t) => t.title);
 				toastMessages = () => get(s.toastState.toasts).map((t) => t.message);
 			}
@@ -448,18 +452,93 @@ describe('vault page: delete a secret (F9.4)', () => {
 		expect(api.deleteSecret).not.toHaveBeenCalled();
 	});
 
-	it('offers no second delete of a path until the first has settled', async () => {
+	it('does not delete when confirmed after another tab signed in', async () => {
+		// The page's sign-in, as the browser holds it
+		localStorage.setItem('sindit_canvas_pins_signin', 'sign-in-1');
 		await openWith(['mqtt/broker']);
-		const done = deferred<{ result: boolean }>();
-		api.deleteSecret.mockReturnValue(done.promise);
+		authState.pinsSignIn = 'sign-in-1';
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		// Another tab signs in: the cookies the proxy sends are that sign-in's now
+		localStorage.setItem('sindit_canvas_pins_signin', 'sign-in-2');
+		modals()[0].response!(true);
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.deleteSecret).not.toHaveBeenCalled();
+		localStorage.removeItem('sindit_canvas_pins_signin');
+	});
+
+	it('sends no save while a delete runs, and no delete while a save runs', async () => {
+		await openWith(['mqtt/broker']);
+		const deleted = deferred<{ result: boolean }>();
+		api.deleteSecret.mockReturnValue(deleted.promise);
 
 		await fireEvent.click(deleteButton('mqtt/broker'));
 		await waitFor(() => expect(modals()).toHaveLength(1));
 		modals()[0].response!(true);
-		await waitFor(() => expect(deleteButton('mqtt/broker').disabled).toBe(true));
+		modalStore.close();
+		await waitFor(() => expect(api.deleteSecret).toHaveBeenCalledTimes(1));
+		await fillForm('mqtt/broker', 'made-up');
+		expect(button('Save Secret').disabled).toBe(true);
+		expect(deleteButton('mqtt/broker').disabled).toBe(true);
+		await fireEvent.click(button('Save Secret'));
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		deleted.resolve({ result: true });
+		await waitFor(() => expect(button('Save Secret').disabled).toBe(false));
 
-		done.resolve({ result: true });
-		await waitFor(() => expect(deleteButton('mqtt/broker').disabled).toBe(false));
+		// A delete confirmed in a dialog opened before a save started is not sent while it runs
+		api.listSecretPaths.mockResolvedValue({ secret_paths: [] });
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		const confirmDelete = modals()[0].response!;
+		modalStore.close();
+		const saved = deferred<{ result: boolean }>();
+		api.storeSecret.mockReturnValue(saved.promise);
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledTimes(1));
+		confirmDelete(true);
 		expect(api.deleteSecret).toHaveBeenCalledTimes(1);
+		expect(toastTitles()).toContain('Vault Busy');
+		saved.resolve({ result: true });
+	});
+
+	it('sends no save when a delete was confirmed during the path check', async () => {
+		await openWith(['mqtt/broker']);
+		const deleted = deferred<{ result: boolean }>();
+		api.deleteSecret.mockReturnValue(deleted.promise);
+		const check = deferred<{ secret_paths: string[] }>();
+		api.listSecretPaths.mockReturnValueOnce(check.promise);
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		const confirmDelete = modals()[0].response!;
+		modalStore.close();
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalledTimes(2));
+		confirmDelete(true);
+		await waitFor(() => expect(api.deleteSecret).toHaveBeenCalledTimes(1));
+		check.resolve({ secret_paths: ['mqtt/broker'] });
+		await waitFor(() => expect(toastTitles()).toContain('Vault Busy'));
+
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		deleted.resolve({ result: true });
+	});
+
+	it('reads no list after a delete that ends once the page is gone', async () => {
+		await openWith(['mqtt/broker']);
+		const deleted = deferred<{ result: boolean }>();
+		api.deleteSecret.mockReturnValue(deleted.promise);
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+		await waitFor(() => expect(api.deleteSecret).toHaveBeenCalledTimes(1));
+		unmount();
+		deleted.resolve({ result: true });
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.listSecretPaths).toHaveBeenCalledTimes(1);
 	});
 });

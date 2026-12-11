@@ -5,6 +5,8 @@
 	import LoadError from '$lib/components/load-error.svelte';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { confirmDialog } from '$lib/utils/confirm';
+	import { getAuthState } from '$lib/components/states/auth.svelte';
+	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { ApiError, AuthError, failureText, loadFailureText, isStaleResponse } from '$lib/errors';
 	import {
@@ -18,6 +20,7 @@
 
 	const toastState = getToastState();
 	const modalStore = getModalStore();
+	const authState = getAuthState();
 
 	let secretPaths: string[] = [];
 	let loading = false;
@@ -78,8 +81,20 @@
 		loadRuns++;
 		destroyed = true;
 	});
-	// A write was sent and hasn't settled: no second save until it has (Cancel doesn't end it)
+	// A write (a save or a delete) was sent and hasn't settled: no other write until it has
+	// (Cancel doesn't end it), so a save and a delete of one path never overlap (F9.4)
 	let writing = false;
+
+	/** Whether a write still runs; says so, for a write the user asked for that can't start. */
+	function writeRunning(): boolean {
+		if (!writing) return false;
+		toastState.add(
+			'Vault Busy',
+			'Another change to the vault is still running. Try again when it has finished.',
+			'warning'
+		);
+		return true;
+	}
 
 	async function handleStore() {
 		const path = newPath.trim();
@@ -110,6 +125,11 @@
 			return;
 		}
 		if (exists === false) {
+			// A delete was confirmed during the check
+			if (writeRunning()) {
+				submitting = false;
+				return;
+			}
 			await saveSecret(path, value, run);
 			return;
 		}
@@ -157,23 +177,24 @@
 		}
 	}
 
-	// Paths whose delete was sent and hasn't settled: no second delete of them until it has
-	let deletingPaths = new Set<string>();
-
 	// The backend deletes a secret even while connections, AI deployments or dataspaces use it;
 	// they stop working on their next restart (F9.4, backend B6.13), so the dialog says so.
 	function confirmDelete(path: string) {
 		const scope = currentScope();
+		// The browser's sign-in when the dialog opened: another tab's sign-in replaces the cookies
+		// the proxy sends with the delete, so it would reach another account's vault
+		const signIn = authState.pinsSignIn;
+		const sameSignIn = () => authState.pinsSignIn === signIn && storedPinsSignIn() === signIn;
 		modalStore.trigger(
 			confirmDialog(
 				'Delete secret?',
 				`Delete the secret at "${path}"? Connections, AI deployments or dataspaces that use it stop working on their next restart (they show as not connected) until a secret is stored at this path again.`,
 				'Delete',
 				() => {
-					// Not after a sign-out, a switch or leaving the page, and not twice at once
-					if (!destroyed && isCurrentScope(scope) && !deletingPaths.has(path)) {
-						removeSecret(path);
-					}
+					// Not after a sign-out, a switch, another tab's sign-in or leaving the page, nor
+					// while another write runs
+					if (destroyed || !isCurrentScope(scope) || !sameSignIn()) return;
+					if (!writeRunning()) removeSecret(path);
 				}
 			)
 		);
@@ -181,30 +202,25 @@
 
 	async function removeSecret(path: string) {
 		const scope = currentScope();
-		deletingPaths = new Set(deletingPaths).add(path);
+		writing = true;
 		try {
 			await deleteSecret(path);
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Secret Deleted', `Secret at "${path}" has been deleted.`, 'info');
-			await loadPaths();
+			// No list to read again once the page is gone
+			if (!destroyed) await loadPaths();
 		} catch (err) {
 			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
 			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
 			if (err instanceof ApiError && err.statusCode === 404) {
 				// Deleted meanwhile (another tab) or never stored: the list is read again
-				toastState.add(
-					'Secret Not Found',
-					`No secret is stored at "${path}". The list has been reloaded.`,
-					'warning'
-				);
-				await loadPaths();
+				toastState.add('Secret Not Found', `No secret is stored at "${path}".`, 'warning');
+				if (!destroyed) await loadPaths();
 				return;
 			}
 			toastState.add('Error', `Failed to delete secret: ${failureText(err)}`, 'error');
 		} finally {
-			const rest = new Set(deletingPaths);
-			rest.delete(path);
-			deletingPaths = rest;
+			writing = false;
 		}
 	}
 
@@ -366,7 +382,7 @@
 						</button>
 						<button
 							class="px-6 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-							disabled={!newPath.trim() || !newValue || submitting}
+							disabled={!newPath.trim() || !newValue || submitting || writing}
 							on:click={handleStore}
 						>
 							{#if submitting}
@@ -449,7 +465,7 @@
 								<button
 									class="flex items-center gap-1 px-3 py-1.5 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
 									on:click={() => confirmDelete(path)}
-									disabled={deletingPaths.has(path)}
+									disabled={writing}
 									title="Delete this secret"
 									aria-label={`Delete the secret at ${path}`}
 								>
