@@ -91,6 +91,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 	selectedWorkspace.set('');
 	isWorkspaceSelected.set(false);
 });
@@ -242,6 +243,43 @@ describe('update needs a callback key path (FE-34)', () => {
 		await waitFor(() => expect(titles()).toContain('Error'));
 		expect(titles()).not.toContain('Dataspace Updated');
 		expect(modals()).toHaveLength(1);
+	});
+
+	// F9.2 (backend B6.10): the edit's overwrite never replaces a node of another class. The
+	// dataspace client runs; the backend's answer is stubbed.
+	async function saveAnswered(answer: Response): Promise<string | undefined> {
+		const client = await vi.importActual<typeof import('$apis/sindit-backend/dataspace')>(
+			'$apis/sindit-backend/dataspace'
+		);
+		api.createDataspaceManagement.mockImplementation(client.createDataspaceManagement);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => answer)
+		);
+		await openUpdate('callback/key');
+
+		await fireEvent.click(button('Save Changes')!);
+
+		await waitFor(() => expect(titles()).toContain('Error'));
+		expect(titles()).not.toContain('Dataspace Updated');
+		expect(modals()).toHaveLength(1);
+		return get(states.toastState.toasts).find((t) => t.title === 'Error')?.message;
+	}
+
+	it("a 409 over a node of another class shows the backend's reason (F9.2)", async () => {
+		const detail = 'It is a node of another class: choose another URI.';
+		const message = await saveAnswered(
+			new Response(JSON.stringify({ detail }), {
+				status: 409,
+				headers: { 'Content-Type': 'application/json' }
+			})
+		);
+		expect(message).toBe(`Failed to update dataspace: ${detail}`);
+	});
+
+	it('a 409 without a detail shows its status (F9.2)', async () => {
+		const message = await saveAnswered(new Response('{}', { status: 409, statusText: 'Conflict' }));
+		expect(message).toBe('Failed to update dataspace: The request failed (409 Conflict)');
 	});
 });
 
