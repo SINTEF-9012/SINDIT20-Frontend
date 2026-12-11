@@ -222,16 +222,19 @@
 		const key = `${dataspace.id}::${assetUri}`;
 		unpublishingIds = new Set(unpublishingIds).add(key);
 		try {
-			const removed = await dataspaceState.unpublishAsset(dataspace.id, assetUri);
+			const notUnpublished = await dataspaceState.unpublishAsset(dataspace.id, assetUri);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
-			if (removed) {
+			if (notUnpublished.length === 0) {
 				toastState.add('Asset Unpublished', `Asset removed from "${dataspace.endpoint}".`, 'info');
 			} else {
-				// The connector didn't confirm it: partners may still be offered the asset (FE-16)
+				// The connector didn't confirm them: partners may still be offered them (FE-16); the
+				// backend gives no reasons (F9.3)
+				const names = notUnpublished.map((u) => `"${u}"`).join(', ');
+				const them = notUnpublished.length === 1 ? 'it' : 'them';
 				toastState.add(
 					'Unpublish Not Confirmed',
-					`The connector at "${dataspace.endpoint}" did not confirm removing the asset; partners may still see it. Unpublish it again, or use Push once the connector is reachable.`,
+					`Not unpublished (no reason given): ${names}. The connector at "${dataspace.endpoint}" did not confirm removing ${them}; partners may still see ${them}. Unpublish again any still listed, or use Push once the connector is reachable.`,
 					'error'
 				);
 			}

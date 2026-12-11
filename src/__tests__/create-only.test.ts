@@ -176,4 +176,29 @@ describe('dataspace create and edit (X-01)', () => {
 		expect(requests[0].path).toBe('dataspace/management');
 		expect(requests[0].query.get('overwrite')).toBe('true');
 	});
+
+	// F9.2 (backend B6.10): overwrite never replaces a node of another class (replaceable=false)
+	it("the edit's 409 over a node of another class says the backend's reason", async () => {
+		const detail = 'It is a node of another class: choose another URI.';
+		api.authenticatedFetch.mockResolvedValueOnce(json({ detail }, 409));
+
+		const error = await createDataspaceManagement({ uri: TAKEN, label: 'EDC' }, true).catch(
+			(e) => e
+		);
+		expect(error.message).toBe(detail);
+		expect(error.statusCode).toBe(409);
+	});
+
+	it('a 409 without a detail says its status (F9.2)', async () => {
+		api.authenticatedFetch.mockResolvedValueOnce(
+			new Response('{}', { status: 409, statusText: 'Conflict' })
+		);
+
+		const error = await createDataspaceManagement({ uri: TAKEN, label: 'EDC' }, true).catch(
+			(e) => e
+		);
+		expect(error).not.toBeInstanceOf(NodeExistsError);
+		expect(error.message).toBe('The request failed (409 Conflict)');
+		expect(error.statusCode).toBe(409);
+	});
 });
