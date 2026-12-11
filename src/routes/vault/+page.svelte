@@ -1,16 +1,26 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { listSecretPaths, storeSecret } from '$apis/sindit-backend/vault';
+	import { deleteSecret, listSecretPaths, storeSecret } from '$apis/sindit-backend/vault';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { confirmDialog } from '$lib/utils/confirm';
+	import { getAuthState } from '$lib/components/states/auth.svelte';
+	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
-	import { AuthError, failureText, loadFailureText, isStaleResponse } from '$lib/errors';
-	import { KeyIcon, PlusIcon, RefreshCwIcon, EyeIcon, EyeOffIcon } from 'svelte-feather-icons';
+	import { ApiError, AuthError, failureText, loadFailureText, isStaleResponse } from '$lib/errors';
+	import {
+		KeyIcon,
+		PlusIcon,
+		RefreshCwIcon,
+		EyeIcon,
+		EyeOffIcon,
+		Trash2Icon
+	} from 'svelte-feather-icons';
 
 	const toastState = getToastState();
 	const modalStore = getModalStore();
+	const authState = getAuthState();
 
 	let secretPaths: string[] = [];
 	let loading = false;
@@ -64,12 +74,27 @@
 	// Save attempts are numbered: Cancel and leaving the page end the running one, so a lookup
 	// that answers later neither writes nor asks.
 	let storeRuns = 0;
+	// The page is gone: a delete confirmed afterwards is not sent
+	let destroyed = false;
 	onDestroy(() => {
 		storeRuns++;
 		loadRuns++;
+		destroyed = true;
 	});
-	// A write was sent and hasn't settled: no second save until it has (Cancel doesn't end it)
+	// A write (a save or a delete) was sent and hasn't settled: no other write until it has
+	// (Cancel doesn't end it), so a save and a delete of one path never overlap (F9.4)
 	let writing = false;
+
+	/** Whether a write still runs; says so, for a write the user asked for that can't start. */
+	function writeRunning(): boolean {
+		if (!writing) return false;
+		toastState.add(
+			'Vault Busy',
+			'Another change to the vault is still running. Try again when it has finished.',
+			'warning'
+		);
+		return true;
+	}
 
 	async function handleStore() {
 		const path = newPath.trim();
@@ -100,6 +125,11 @@
 			return;
 		}
 		if (exists === false) {
+			// A delete was confirmed during the check
+			if (writeRunning()) {
+				submitting = false;
+				return;
+			}
 			await saveSecret(path, value, run);
 			return;
 		}
@@ -113,7 +143,7 @@
 					: `Could not check whether a secret is stored at "${path}". If one is, saving replaces its value.`,
 				'Save',
 				() => {
-					if (current() && !writing) saveSecret(path, value, run);
+					if (current() && !writeRunning()) saveSecret(path, value, run);
 				}
 			)
 		);
@@ -144,6 +174,63 @@
 		} finally {
 			writing = false;
 			submitting = false;
+		}
+	}
+
+	// The backend deletes a secret even while connections, AI deployments or dataspaces use it;
+	// they stop working on their next restart (F9.4, backend B6.13), so the dialog says so.
+	function confirmDelete(path: string) {
+		const scope = currentScope();
+		// The browser's sign-in when the dialog opened: another tab's sign-in replaces the cookies
+		// the proxy sends with the delete, so it would reach another account's vault. Without a
+		// marker (browser storage not writable) a change can't be told, so nothing is sent.
+		const signIn = authState.pinsSignIn;
+		const sameSignIn = () =>
+			signIn !== null && authState.pinsSignIn === signIn && storedPinsSignIn() === signIn;
+		modalStore.trigger(
+			confirmDialog(
+				'Delete secret?',
+				`Delete the secret at "${path}"? Connections, AI deployments or dataspaces that use it stop working on their next restart (they show as not connected) until a secret is stored at this path again.`,
+				'Delete',
+				() => {
+					// Not after a sign-out, a switch, another tab's sign-in or leaving the page, nor
+					// while another write runs
+					if (destroyed || !isCurrentScope(scope)) return;
+					if (!sameSignIn()) {
+						toastState.add(
+							'Secret Not Deleted',
+							"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.",
+							'warning'
+						);
+						return;
+					}
+					if (!writeRunning()) removeSecret(path);
+				}
+			)
+		);
+	}
+
+	async function removeSecret(path: string) {
+		const scope = currentScope();
+		writing = true;
+		try {
+			await deleteSecret(path);
+			if (!isCurrentScope(scope)) return;
+			toastState.add('Secret Deleted', `Secret at "${path}" has been deleted.`, 'info');
+			// No list to read again once the page is gone
+			if (!destroyed) await loadPaths();
+		} catch (err) {
+			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
+			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			if (err instanceof ApiError && err.statusCode === 404) {
+				// Deleted meanwhile (another tab) or never stored: the list is read again
+				toastState.add('Secret Not Found', `No secret is stored at "${path}".`, 'warning');
+				if (!destroyed) await loadPaths();
+				return;
+			}
+			toastState.add('Error', `Failed to delete secret: ${failureText(err)}`, 'error');
+		} finally {
+			writing = false;
 		}
 	}
 
@@ -305,7 +392,7 @@
 						</button>
 						<button
 							class="px-6 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-							disabled={!newPath.trim() || !newValue || submitting}
+							disabled={!newPath.trim() || !newValue || submitting || writing}
 							on:click={handleStore}
 						>
 							{#if submitting}
@@ -382,9 +469,19 @@
 								>
 									<KeyIcon size="16" class="text-amber-600 dark:text-amber-400" />
 								</div>
-								<span class="font-mono text-sm text-slate-800 dark:text-slate-200 break-all">
+								<span class="flex-1 font-mono text-sm text-slate-800 dark:text-slate-200 break-all">
 									{path}
 								</span>
+								<button
+									class="flex items-center gap-1 px-3 py-1.5 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+									on:click={() => confirmDelete(path)}
+									disabled={writing}
+									title="Delete this secret"
+									aria-label={`Delete the secret at ${path}`}
+								>
+									<Trash2Icon size="14" />
+									Delete
+								</button>
 							</li>
 						{/each}
 					</ul>
