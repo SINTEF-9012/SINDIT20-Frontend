@@ -369,11 +369,18 @@ describe('vault page: delete a secret (F9.4)', () => {
 			`button[aria-label="Delete the secret at ${path}"]`
 		) as HTMLButtonElement;
 
-	async function openWith(paths: string[]) {
+	// The browser's sign-in, as a signed-in tab holds it (made up)
+	async function openWith(paths: string[], signIn: string | null = 'sign-in-1') {
+		if (signIn) localStorage.setItem('sindit_canvas_pins_signin', signIn);
 		api.listSecretPaths.mockResolvedValue({ secret_paths: paths });
 		open();
+		authState.pinsSignIn = signIn;
 		await waitFor(() => expect(container.textContent).toContain(paths[0]));
 	}
+
+	afterEach(() => {
+		localStorage.removeItem('sindit_canvas_pins_signin');
+	});
 
 	it('asks first, naming the path and what stops working, and deletes only when confirmed', async () => {
 		await openWith(['mqtt/broker', 'opcua/server']);
@@ -453,10 +460,7 @@ describe('vault page: delete a secret (F9.4)', () => {
 	});
 
 	it('does not delete when confirmed after another tab signed in', async () => {
-		// The page's sign-in, as the browser holds it
-		localStorage.setItem('sindit_canvas_pins_signin', 'sign-in-1');
 		await openWith(['mqtt/broker']);
-		authState.pinsSignIn = 'sign-in-1';
 
 		await fireEvent.click(deleteButton('mqtt/broker'));
 		await waitFor(() => expect(modals()).toHaveLength(1));
@@ -466,7 +470,19 @@ describe('vault page: delete a secret (F9.4)', () => {
 		await new Promise((r) => setTimeout(r, 0));
 
 		expect(api.deleteSecret).not.toHaveBeenCalled();
-		localStorage.removeItem('sindit_canvas_pins_signin');
+		expect(toastTitles()).toEqual(['Secret Not Deleted']);
+	});
+
+	it('does not delete when the browser holds no sign-in marker to check', async () => {
+		await openWith(['mqtt/broker'], null);
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.deleteSecret).not.toHaveBeenCalled();
+		expect(toastTitles()).toEqual(['Secret Not Deleted']);
 	});
 
 	it('sends no save while a delete runs, and no delete while a save runs', async () => {

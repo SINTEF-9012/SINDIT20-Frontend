@@ -143,7 +143,7 @@
 					: `Could not check whether a secret is stored at "${path}". If one is, saving replaces its value.`,
 				'Save',
 				() => {
-					if (current() && !writing) saveSecret(path, value, run);
+					if (current() && !writeRunning()) saveSecret(path, value, run);
 				}
 			)
 		);
@@ -182,9 +182,11 @@
 	function confirmDelete(path: string) {
 		const scope = currentScope();
 		// The browser's sign-in when the dialog opened: another tab's sign-in replaces the cookies
-		// the proxy sends with the delete, so it would reach another account's vault
+		// the proxy sends with the delete, so it would reach another account's vault. Without a
+		// marker (browser storage not writable) a change can't be told, so nothing is sent.
 		const signIn = authState.pinsSignIn;
-		const sameSignIn = () => authState.pinsSignIn === signIn && storedPinsSignIn() === signIn;
+		const sameSignIn = () =>
+			signIn !== null && authState.pinsSignIn === signIn && storedPinsSignIn() === signIn;
 		modalStore.trigger(
 			confirmDialog(
 				'Delete secret?',
@@ -193,7 +195,15 @@
 				() => {
 					// Not after a sign-out, a switch, another tab's sign-in or leaving the page, nor
 					// while another write runs
-					if (destroyed || !isCurrentScope(scope) || !sameSignIn()) return;
+					if (destroyed || !isCurrentScope(scope)) return;
+					if (!sameSignIn()) {
+						toastState.add(
+							'Secret Not Deleted',
+							"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.",
+							'warning'
+						);
+						return;
+					}
 					if (!writeRunning()) removeSecret(path);
 				}
 			)
