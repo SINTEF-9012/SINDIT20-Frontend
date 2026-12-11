@@ -13,8 +13,8 @@
 	role="alert"
 >
 	<p class="flex-1 text-sm">
-		{message}{#if reason}
-			{reason}{/if}
+		<!-- The space is in the expression: Svelte trims it at the start of an {#if} block (F9.5) -->
+		{message}{reason ? ` ${reason}` : ''}
 	</p>
 	{#if retry}
 		<button
