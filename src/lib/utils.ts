@@ -22,10 +22,11 @@ import {
 	currentScope,
 	isCurrentOrTabScope,
 	isCurrentScope,
+	sessionScope,
 	setWorkspaceUnconfirmed
 } from '$lib/session-state';
 import { fitsHeader, setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
-import { writable, type Readable } from 'svelte/store';
+import { derived, writable, type Readable } from 'svelte/store';
 
 // Re-export URI utilities for backward compatibility
 export {
@@ -161,12 +162,17 @@ const lookupRunning = writable(false);
 /** Whether a lookup of the active workspace is running (until the latest one settles). */
 export const workspaceLookupRunning: Readable<boolean> = { subscribe: lookupRunning.subscribe };
 
-const lookupFailure = writable('');
+// The reason with the session scope it was found in: a new scope (sign-out, workspace switch)
+// has not failed yet
+const lookupFailure = writable({ scope: -1, reason: '' });
 /**
- * Why the latest lookup of the active workspace failed (F9.1); '' when it answered, also when
- * the answer named no workspace.
+ * Why the latest lookup of the active workspace in this session scope failed (F9.1); '' when it
+ * answered (also when the answer named no workspace), or none ran since the scope began.
  */
-export const workspaceLookupFailure: Readable<string> = { subscribe: lookupFailure.subscribe };
+export const workspaceLookupFailure: Readable<string> = derived(
+	[lookupFailure, sessionScope],
+	([failure, scope]) => (failure.scope === scope ? failure.reason : '')
+);
 
 async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 	const scope = currentScope();
@@ -178,7 +184,7 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 		if (!isCurrentOrTabScope(scope)) return { name: '', uri: '' };
 		// A later lookup speaks for the stores (it never rejects)
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
-		lookupFailure.set('');
+		lookupFailure.set({ scope: currentScope(), reason: '' });
 
 		// A workspace object with name and uri, or the legacy format with workspace_uri
 		const named =
@@ -212,7 +218,7 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 		if (!isCurrentOrTabScope(scope)) return { name: '', uri: '' };
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
 		logger.error('Failed to get current workspace', error);
-		lookupFailure.set(loadFailureText(error));
+		lookupFailure.set({ scope: currentScope(), reason: loadFailureText(error) });
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
 		return { name: '', uri: '' };

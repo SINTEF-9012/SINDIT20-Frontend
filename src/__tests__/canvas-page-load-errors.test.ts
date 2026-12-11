@@ -66,6 +66,7 @@ vi.mock('$lib/stores', async (importOriginal) => {
 
 import CanvasPageHarness from './harness/CanvasPageHarness.svelte';
 import { readFailed, SERVICE_UNAVAILABLE_MESSAGE } from '$apis/sindit-backend/failure';
+import { resetSessionState, type SessionStates } from '$lib/session-state';
 
 const BASE = process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI ?? 'http://';
 const uri = (id: string) => `${BASE}${id}`;
@@ -464,6 +465,15 @@ describe('a load that fails says why (F9.1)', () => {
 
 		await waitFor(() => expect(alertText()).toContain(SERVICE_UNAVAILABLE_MESSAGE));
 		expect(alertText()).toContain('active workspace could not be found');
+
+		// The failed lookup settled; a sign-out ends its scope, and its reason with it
+		const lookups = workspaceApi.getWorkspace.mock.calls.length;
+		resetSessionState(states as unknown as SessionStates, 'sign-out');
+		await tick();
+
+		expect(alertText()).toContain('active workspace could not be found');
+		expect(alertText()).not.toContain(SERVICE_UNAVAILABLE_MESSAGE);
+		expect(workspaceApi.getWorkspace.mock.calls.length).toBe(lookups);
 	});
 
 	it('a runtime error shows no internal text', async () => {
