@@ -2,6 +2,8 @@
 	// A load that failed (FE-26): said as an error, with a way to try again, instead of the
 	// page's "nothing here yet" state.
 	export let message: string;
+	// Why it failed (F9.1): the backend's reason, that it is unavailable, or the status
+	export let reason = '';
 	export let retry: (() => void) | null = null;
 	export let retrying = false;
 </script>
@@ -10,7 +12,10 @@
 	class="flex flex-col sm:flex-row items-center gap-3 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3 text-red-800 dark:text-red-200 shadow"
 	role="alert"
 >
-	<p class="flex-1 text-sm">{message}</p>
+	<p class="flex-1 text-sm">
+		{message}{#if reason}
+			{reason}{/if}
+	</p>
 	{#if retry}
 		<button
 			type="button"

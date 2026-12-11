@@ -15,7 +15,13 @@
 		sessionScope,
 		setWorkspaceUnconfirmed
 	} from '$lib/session-state';
-	import { AuthError, failureText, isStaleResponse } from '$lib/errors';
+	import {
+		AuthError,
+		UNEXPECTED_ERROR_MESSAGE,
+		failureText,
+		loadFailureText,
+		isStaleResponse
+	} from '$lib/errors';
 	import { get } from 'svelte/store';
 	import { onMount } from 'svelte';
 	import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
@@ -280,6 +286,8 @@
 	// stays (FE-26)
 	let listLoaded = false;
 	let loadFailed = false;
+	// Why the last load failed (F9.1)
+	let loadReason = '';
 	let loading = false;
 	let loadRuns = 0;
 
@@ -300,13 +308,19 @@
 				if (run === loadRuns) loadFailed = false;
 			} else {
 				console.error('Unexpected workspace response format:', workspaceList);
-				if (run === loadRuns) loadFailed = true;
+				if (run === loadRuns) {
+					loadFailed = true;
+					loadReason = UNEXPECTED_ERROR_MESSAGE;
+				}
 			}
 		} catch (err) {
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			if (run === loadRuns) loadFailed = true;
+			if (run === loadRuns) {
+				loadFailed = true;
+				loadReason = loadFailureText(err);
+			}
 			if (err) console.error('Error listing workspaces:', err);
-			toastState.add('Error', 'Failed to load workspaces.', 'error');
+			toastState.add('Error', `Failed to load workspaces: ${loadFailureText(err)}`, 'error');
 			return;
 		} finally {
 			if (run === loadRuns) loading = false;
@@ -415,6 +429,7 @@
 				<div class="mb-6">
 					<LoadError
 						message="The workspaces could not be loaded."
+						reason={loadReason}
 						retry={getWorkspaces}
 						retrying={loading}
 					/>

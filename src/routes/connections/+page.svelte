@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ApiError, RefreshRunningError, failureText, isStaleResponse } from '$lib/errors';
+	import {
+		ApiError,
+		RefreshRunningError,
+		failureText,
+		loadFailureText,
+		isStaleResponse
+	} from '$lib/errors';
 	import {
 		currentScope,
 		isCurrentScope,
@@ -58,6 +64,8 @@
 	// the list loaded before stays (FE-26)
 	let listLoaded = false;
 	let loadFailed = false;
+	// Why the last load failed (F9.1)
+	let loadReason = '';
 	let loading = false;
 	let loadRuns = 0;
 	/** Loads the list; false if it failed (shown on the page) or belongs to an ended scope. */
@@ -82,7 +90,10 @@
 		} catch (err) {
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return false;
 			console.error('Error loading connections:', err);
-			if (run === loadRuns) loadFailed = true;
+			if (run === loadRuns) {
+				loadFailed = true;
+				loadReason = loadFailureText(err);
+			}
 			return false;
 		} finally {
 			if (run === loadRuns) loading = false;
@@ -335,6 +346,7 @@
 				<div class="mb-6">
 					<LoadError
 						message="The connections could not be loaded."
+						reason={loadReason}
 						retry={loadConnections}
 						retrying={loading}
 					/>

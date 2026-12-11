@@ -85,9 +85,9 @@ describe('metamodel client (FE-13)', () => {
 	it('still throws when the request fails', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ detail: 'x' }, 500)));
 
-		await expect(searchUnits('kelvin')).rejects.toThrow(/Error performing GET request/);
-		await expect(getAllUnits()).rejects.toThrow(/Error performing GET request/);
-		await expect(getAllDataTypes()).rejects.toThrow(/Error performing GET request/);
+		await expect(searchUnits('kelvin')).rejects.toMatchObject({ message: 'x', statusCode: 500 });
+		await expect(getAllUnits()).rejects.toMatchObject({ message: 'x', statusCode: 500 });
+		await expect(getAllDataTypes()).rejects.toMatchObject({ message: 'x', statusCode: 500 });
 	});
 
 	it.each([

@@ -29,6 +29,7 @@
 		getNodeIdFromBackendUri,
 		addNodesToStates,
 		getCurrentWorkspace,
+		workspaceLookupFailure,
 		workspaceLookupRunning
 	} from '$lib/utils';
 	import { isVisualizablePropertyType } from '$lib/utils/validators';
@@ -37,7 +38,7 @@
 		getAllRelationships,
 		getNodesByClass
 	} from '$apis/sindit-backend/kg';
-	import { AuthError, StaleResponseError } from '$lib/errors';
+	import { AuthError, StaleResponseError, loadFailureText } from '$lib/errors';
 	import {
 		backendDataWithLiveValues,
 		createLivePoller,
@@ -726,7 +727,7 @@
 			if (!current()) return;
 			// The stored graph is replaced only once the new one is ready; the relationships
 			// stay until theirs have arrived (nothing is redrawn while the stores fill)
-			const { failedProperties } = await addNodesToStates(
+			const { failedProperties, failureReason } = await addNodesToStates(
 				nodes,
 				nodesState,
 				propertiesState,
@@ -775,10 +776,12 @@
 			// Fetch relationships after nodes are loaded
 			let relationships: Awaited<ReturnType<typeof getAllRelationships>> = [];
 			let relationshipsLoaded = true;
+			let relationshipsReason = '';
 			try {
 				relationships = (await getAllRelationships()) || [];
 			} catch (relError) {
 				relationshipsLoaded = false;
+				relationshipsReason = loadFailureText(relError);
 				if (current()) {
 					console.warn('Error loading relationships:', relError);
 				}
@@ -799,10 +802,12 @@
 			// doesn't load it again; not if a part failed to load, so the next visit (or a
 			// refresh) loads it again
 			const missing = [
-				failedProperties > 0 ? 'Some properties could not be loaded.' : '',
+				failedProperties > 0
+					? `Some properties could not be loaded. ${failureReason ?? ''}`.trim()
+					: '',
 				relationshipsLoaded
 					? ''
-					: 'The relationships could not be loaded; links may be missing or out of date.'
+					: `The relationships could not be loaded; links may be missing or out of date. ${relationshipsReason}`
 			].filter(Boolean);
 			if (missing.length > 0) {
 				loadError = missing.join(' ');
@@ -820,10 +825,11 @@
 					refresh ? 'Error refreshing workspace data:' : 'Error loading canvas data:',
 					error
 				);
-				loadError =
-					get(nodesState.visualizableNodes).length > 0
-						? 'The knowledge graph could not be loaded. The graph shown is from the last load that succeeded.'
-						: 'The knowledge graph could not be loaded.';
+				// Why it failed (F9.1): the backend's reason, that it is unavailable, or the status
+				loadError = `The knowledge graph could not be loaded. ${loadFailureText(error)}`;
+				if (get(nodesState.visualizableNodes).length > 0) {
+					loadError += ' The graph shown is from the last load that succeeded.';
+				}
 			}
 		}
 	}
@@ -2607,6 +2613,7 @@
 						<div class="load-error-overlay">
 							<LoadError
 								message="The active workspace could not be found. Try again, or choose one on the Workspaces page."
+								reason={$workspaceLookupFailure}
 								retry={() => void getCurrentWorkspace()}
 							/>
 						</div>

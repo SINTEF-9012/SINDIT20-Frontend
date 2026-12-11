@@ -65,6 +65,8 @@ vi.mock('$lib/stores', async (importOriginal) => {
 });
 
 import CanvasPageHarness from './harness/CanvasPageHarness.svelte';
+import { readFailed, SERVICE_UNAVAILABLE_MESSAGE } from '$apis/sindit-backend/failure';
+import { resetSessionState, type SessionStates } from '$lib/session-state';
 
 const BASE = process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI ?? 'http://';
 const uri = (id: string) => `${BASE}${id}`;
@@ -392,5 +394,93 @@ describe('the JSON inspector (FE-27)', () => {
 		await waitFor(() => expect(get(canvasDataLoadedForWorkspace)).toBe('ws'));
 		await waitFor(() => expect(inspector()).toEqual([]));
 		expect(get(backendNodesData)).toEqual([]);
+	});
+});
+
+// F9.1: the error says why the load failed, as the API client words it (`readFailed`)
+describe('a load that fails says why (F9.1)', () => {
+	const answer = (body: string, status: number, statusText: string) =>
+		readFailed(
+			new Response(body, { status, statusText, headers: { 'Content-Type': 'application/json' } }),
+			'/api/proxy?endpoint=kg/nodes'
+		);
+
+	it('a 503 says the service is unavailable', async () => {
+		backend.getAllNodes.mockRejectedValue(
+			await answer('{"detail":"GraphDB is down"}', 503, 'Service Unavailable')
+		);
+		await openCanvas();
+
+		await waitFor(() => expect(alertText()).toContain('could not be loaded'));
+		expect(alertText()).toContain(SERVICE_UNAVAILABLE_MESSAGE);
+		expect(alertText()).not.toContain('GraphDB is down');
+	});
+
+	it('a text detail is shown', async () => {
+		backend.getAllNodes.mockRejectedValue(
+			await answer('{"detail":"Workspace not found"}', 404, 'Not Found')
+		);
+		await openCanvas();
+
+		await waitFor(() => expect(alertText()).toContain('Workspace not found'));
+		expect(alertText()).not.toContain('api/proxy');
+	});
+
+	it('without a reason, the status is shown', async () => {
+		backend.getAllNodes.mockRejectedValue(await answer('', 500, 'Internal Server Error'));
+		await openCanvas();
+
+		await waitFor(() =>
+			expect(alertText()).toContain('The request failed (500 Internal Server Error)')
+		);
+	});
+
+	it('a failed relationships read says why', async () => {
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a')]);
+		backend.getAllRelationships.mockRejectedValue(await answer('{}', 503, 'Service Unavailable'));
+		await openCanvas();
+
+		await waitFor(() => expect(alertText()).toContain('relationships could not be loaded'));
+		expect(alertText()).toContain(SERVICE_UNAVAILABLE_MESSAGE);
+	});
+
+	it('a property that fails says why, and the graph keeps the nodes that loaded', async () => {
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a', ['ws/p']), backendAsset('ws/b')]);
+		backend.getNode.mockRejectedValue(await answer('{}', 503, 'Service Unavailable'));
+		await openCanvas();
+
+		await waitFor(() => expect(alertText()).toContain('Some properties could not be loaded'));
+		expect(alertText()).toContain(SERVICE_UNAVAILABLE_MESSAGE);
+		expect(storedIds()).toEqual(['ws/a', 'ws/b']);
+	});
+
+	it('a failed lookup of the active workspace says why', async () => {
+		await openCanvas('');
+		await waitFor(() => expect(alertText()).toContain('active workspace could not be found'));
+
+		workspaceApi.getWorkspace.mockRejectedValue(
+			await answer('{"detail":"GraphDB is down"}', 503, 'Service Unavailable')
+		);
+		await fireEvent.click(container.querySelector('[role="alert"] button')!);
+
+		await waitFor(() => expect(alertText()).toContain(SERVICE_UNAVAILABLE_MESSAGE));
+		expect(alertText()).toContain('active workspace could not be found');
+
+		// The failed lookup settled; a sign-out ends its scope, and its reason with it
+		const lookups = workspaceApi.getWorkspace.mock.calls.length;
+		resetSessionState(states as unknown as SessionStates, 'sign-out');
+		await tick();
+
+		expect(alertText()).toContain('active workspace could not be found');
+		expect(alertText()).not.toContain(SERVICE_UNAVAILABLE_MESSAGE);
+		expect(workspaceApi.getWorkspace.mock.calls.length).toBe(lookups);
+	});
+
+	it('a runtime error shows no internal text', async () => {
+		backend.getAllNodes.mockRejectedValue(new TypeError('x.map is not a function'));
+		await openCanvas();
+
+		await waitFor(() => expect(alertText()).toContain('could not be loaded'));
+		expect(alertText()).not.toContain('x.map');
 	});
 });

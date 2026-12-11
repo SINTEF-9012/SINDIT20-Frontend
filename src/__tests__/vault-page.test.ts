@@ -336,4 +336,19 @@ describe('vault page', () => {
 		expect(toastTitles()).toEqual([]);
 		expect(container.textContent).not.toContain('could not be loaded');
 	});
+
+	it('reports no failed load whose answer arrives after the sign-in ended (F9.1)', async () => {
+		let fail!: (err: unknown) => void;
+		api.listSecretPaths.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+		open();
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalled());
+
+		// The scope ends while the failure's reason is read; the answer is the previous account's
+		session.reset('sign-out');
+		fail(new ApiError('Secret store of another account is unavailable', 500));
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(toastTitles()).toEqual([]);
+		expect(container.textContent).not.toContain('could not be loaded');
+	});
 });

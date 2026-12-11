@@ -20,7 +20,7 @@ import {
 import { authenticatedFetch } from '$lib/api-client';
 import { fetchAllPages } from '$lib/pagination';
 import { nodeExistsError } from '$apis/sindit-backend/create-only';
-import { requestFailed } from '$apis/sindit-backend/failure';
+import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=kg`;
@@ -46,7 +46,7 @@ export async function getNodes(depth: number = 1, skip: number = 0, limit: numbe
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?depth=${depth}&skip=${skip}&limit=${limit}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -57,7 +57,7 @@ export async function getNode(nodeId: string, depth: number = 1) {
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?node_uri=${encodeURIComponent(uri)}&depth=${depth}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -121,7 +121,7 @@ export async function getNodesByClass(
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?type_uri=${encodeURIComponent(nodeClass)}&depth=${depth}&skip=${skip}&limit=${limit}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -639,7 +639,7 @@ export async function getRelationships(skip: number = 0, limit: number = 10) {
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?skip=${skip}&limit=${limit}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -678,7 +678,7 @@ export async function getRelationshipsByNode(nodeId: string): Promise<Relationsh
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?node_uri=${encodeURIComponent(uri)}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
