@@ -1,7 +1,5 @@
 // Frontend specifics
 
-
-
 export type Workspace = {
 	name: string;
 	uri: string;
@@ -18,25 +16,47 @@ export type Toast = {
 
 export type LogLevel = 'debug' | 'info' | 'warning' | 'error';
 
-
 // 3D Model
 
-export type GLTFModel = {name: string, path: string};
-
+export type GLTFModel = { name: string; path: string };
 
 // Backend node types
 export type AssetNodeType = 'AbstractAsset';
 export type ConnectionNodeType = 'Connection';
-export type PropertyNodeType = 'Property' | 'AbstractAssetProperty' | 'DatabaseProperty' | 'StreamingProperty' | 'TimeseriesProperty' | 'S3ObjectProperty' | 'PropertyCollection';
+export type PropertyNodeType =
+	| 'Property'
+	| 'AbstractAssetProperty'
+	| 'DatabaseProperty'
+	| 'StreamingProperty'
+	| 'TimeseriesProperty'
+	| 'S3ObjectProperty'
+	| 'PropertyCollection';
 export type KGNodeType = 'SINDITKG';
-export type RelationshipNodeType = 'AbstractRelationship' | 'ConsistOfRelationship' | 'PartOfRelationship' | 'ConnectedToRelationship' | 'DependsOnRelationship' | 'DerivedFromRelationship' | 'MonitorsRelationship' | 'ControlsRelationship' | 'SimulatesRelationship' | 'UsesRelationship' | 'CommunicatesWithRelationship' | 'IsTypeOfRelationship';
-export type AllBackendNodeTypes = AssetNodeType | ConnectionNodeType | PropertyNodeType | KGNodeType | RelationshipNodeType;
+export type RelationshipNodeType =
+	| 'AbstractRelationship'
+	| 'ConsistOfRelationship'
+	| 'PartOfRelationship'
+	| 'ConnectedToRelationship'
+	| 'DependsOnRelationship'
+	| 'DerivedFromRelationship'
+	| 'MonitorsRelationship'
+	| 'ControlsRelationship'
+	| 'SimulatesRelationship'
+	| 'UsesRelationship'
+	| 'CommunicatesWithRelationship'
+	| 'IsTypeOfRelationship';
+export type AllBackendNodeTypes =
+	| AssetNodeType
+	| ConnectionNodeType
+	| PropertyNodeType
+	| KGNodeType
+	| RelationshipNodeType;
 
 // Connection types
 export type ConnectionType = 'MQTT' | 'InfluxDB' | 'S3' | 'PostgreSQL';
 
 // Backend node uris
-export type NodeUri = { uri: string }
+export type NodeUri = { uri: string };
 
 // Internal position type
 type Position = {
@@ -52,12 +72,15 @@ export interface Node {
 	position: Position;
 }
 
-
 export interface AbstractAsset extends Node {
 	assetProperties?: NodeUri[];
 	assetType?: string;
 	nodeType: 'AbstractAsset';
 }
+
+// A stored property value as the backend returns it: text, a number, a boolean, or a JSON
+// record or list
+export type StoredValue = string | number | boolean | Record<string, unknown> | unknown[];
 
 export interface Property {
 	id: string;
@@ -67,43 +90,41 @@ export interface Property {
 	propertyDataType?: NodeUri;
 	propertyUnit?: NodeUri;
 	propertySemanticID?: NodeUri | string;
-	propertyValue?: string;
-	propertyValueTimestamp?: string;
+	propertyValue?: StoredValue;
+	propertyValueTimestamp?: string | number;
 	propertyConnection?: NodeUri;
 	position?: Position; // Add position for visualization
 }
 
 export interface AbstractAssetProperty extends Property {
 	nodeType: 'AbstractAssetProperty';
-	propertyValue: string;
+	propertyValue: StoredValue;
 }
 
+// A property's connection is optional in the backend; loaded properties may have none.
 export interface DatabaseProperty extends Property {
 	nodeType: 'DatabaseProperty';
-	propertyConnection: NodeUri;
 	query?: string;
-	propertyIdentifiers?: Record<string, any>;
+	propertyIdentifiers?: Record<string, unknown>;
 }
 
 export interface StreamingProperty extends Property {
 	nodeType: 'StreamingProperty';
 	streamingTopic: string;
-  	streamingPath: string;
-	propertyConnection: NodeUri;
+	streamingPath: string;
 	position?: Position; // Add position for visualization
 }
 
-export interface TimeseriesProperty extends DatabaseProperty {
+export interface TimeseriesProperty extends Omit<DatabaseProperty, 'nodeType'> {
 	nodeType: 'TimeseriesProperty';
-	timeseriesIdentifiers?: Record<string, any>;
+	timeseriesIdentifiers?: Record<string, unknown>;
 	timeseriesRetrievalMethod?: string;
-	timeseriesTags?: Record<string, any>;
+	timeseriesTags?: Record<string, unknown>;
 	position?: Position; // Add position for visualization
 }
 
 export interface S3ObjectProperty extends Property {
 	nodeType: 'S3ObjectProperty';
-	propertyConnection: NodeUri;
 	bucket: string;
 	key: string;
 	urlMode?: string; // "upload" or "download"
@@ -127,16 +148,26 @@ export interface SINDITKG {
 }
 
 // Union type for all visualizable nodes (excludes Connection)
-export type VisualizableNode = AbstractAsset | AbstractAssetProperty | StreamingProperty | TimeseriesProperty | S3ObjectProperty | PropertyCollection | SINDITKG;
+export type VisualizableNode =
+	| AbstractAsset
+	| AbstractAssetProperty
+	| DatabaseProperty
+	| StreamingProperty
+	| TimeseriesProperty
+	| S3ObjectProperty
+	| PropertyCollection
+	| SINDITKG;
 
 export interface Connection {
 	id: string;
-	nodeType: 'Connection'
+	nodeType: 'Connection';
 	connectionName: string;
 	description: string;
 	host: string;
 	port: number;
-	connectionType: ConnectionType;
+	// As the backend stores it: one of the ConnectionTypes the forms offer, or another type
+	// (or '') a connection was stored with, kept so the connection stays listed
+	connectionType: string;
 	isConnected: boolean;
 	username?: string;
 	passwordPath?: string;
@@ -177,7 +208,7 @@ export interface AbstractRelationship {
 	nodeType: RelationshipNodeType;
 	relationshipType: string;
 	relationshipDescription?: string;
-	relationshipValue?: any;
+	relationshipValue?: unknown;
 	relationshipUnit?: NodeUri;
 	relationshipSemanticID?: NodeUri | string;
 	relationshipSource: NodeUri;
@@ -239,8 +270,19 @@ export interface IsTypeOfRelationship extends AbstractRelationship {
 	relationshipType: 'isTypeOf';
 }
 
-export type Relationship = AbstractRelationship | ConsistOfRelationship | PartOfRelationship | ConnectedToRelationship | DependsOnRelationship | DerivedFromRelationship | MonitorsRelationship | ControlsRelationship | SimulatesRelationship | UsesRelationship | CommunicatesWithRelationship | IsTypeOfRelationship;
-
+export type Relationship =
+	| AbstractRelationship
+	| ConsistOfRelationship
+	| PartOfRelationship
+	| ConnectedToRelationship
+	| DependsOnRelationship
+	| DerivedFromRelationship
+	| MonitorsRelationship
+	| ControlsRelationship
+	| SimulatesRelationship
+	| UsesRelationship
+	| CommunicatesWithRelationship
+	| IsTypeOfRelationship;
 
 // APIs
 
@@ -249,19 +291,19 @@ export type Relationship = AbstractRelationship | ConsistOfRelationship | PartOf
 // APIs // sindit-backend // metamodel
 
 export type ReturnedDataTypeAllUnits = {
-	uri: string,
-	prefName: string,
-	code: string
-}
+	uri: string;
+	prefName: string;
+	code: string;
+};
 
 export type ReturnedDataTypeSearchUnits = {
-	uri: string,
-	prefName: string,
-	symbol: string,
-	code: string
-}
+	uri: string;
+	prefName: string;
+	symbol: string;
+	code: string;
+};
 
 export type ReturnedDataTypeAllDataTypes = {
-	uri: string,
-	label: string
-}
+	uri: string;
+	label: string;
+};

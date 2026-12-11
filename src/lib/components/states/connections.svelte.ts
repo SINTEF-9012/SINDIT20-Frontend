@@ -3,10 +3,14 @@ import { writable, get } from 'svelte/store';
 import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { nodeClasses } from '$lib/stores';
+import { currentScope, isCurrentScope, throwIfStale } from '$lib/session-state';
+import { isStaleResponse, StaleResponseError } from '$lib/errors';
 import {
 	getAllNodesByClass as getAllNodesByClassQuery,
 	createConnectionNode as createConnectionNodeQuery
 } from '$apis/sindit-backend/kg';
+import { getBackendUri, getNodeDisplayName } from '$lib/utils/uri';
+import { readConnectionFields } from '$lib/utils/validators';
 
 export class Connections {
 	connections = writable<Connection[]>([]); // ConnectionNodes
@@ -26,7 +30,7 @@ export class Connections {
 		description: string,
 		host: string,
 		port: number,
-		connectionType: ConnectionType,
+		connectionType: string,
 		isConnected: boolean,
 		id?: string | null,
 		username?: string,
@@ -77,25 +81,24 @@ export class Connections {
 	async updateConnectionsFromBackend() {
 		const connections_node_class = nodeClasses['Connection'];
 		// Fetch ALL connections using pagination to ensure we get every connection
+		const scope = currentScope();
 		const backendNodes = await getAllNodesByClassQuery(connections_node_class);
+		// Signed out or switched workspace meanwhile: the list belongs to the earlier one
+		if (!isCurrentScope(scope)) return;
 
 		// Clear existing connections first
 		this.deleteAllConnections();
 
 		// Process each backend node and add to connections state
 		// This ensures proper transformation of backend data to Connection interface
-		backendNodes.forEach((node: any) => {
+		(backendNodes as BackendConnectionNode[]).forEach((node) => {
 			if (node.uri) {
 				const nodeId = node.uri;
-				const description = node.connectionDescription || '';
-				const host = node.host || '';
-				const port = node.port || 0;
-				const type = node.type || '';
-				const isConnected = node.isConnected || false;
+				const { description, host, port, type, isConnected } = readConnectionFields(node);
 
 				this.addConnectionNode(
 					nodeId,
-					node.label,
+					getNodeDisplayName(node),
 					description,
 					host,
 					port,
@@ -128,7 +131,7 @@ export class Connections {
 		description: string,
 		host: string,
 		port: number,
-		connectionType: ConnectionType,
+		connectionType: string,
 		isConnected: boolean,
 		username?: string,
 		passwordPath?: string,
@@ -171,6 +174,7 @@ export class Connections {
 		tokenPath?: string,
 		configuration?: Record<string, unknown>
 	) {
+		// Known by its full URI from the start, as the loaders will read it back (FE-29)
 		const newNode = this.connectionNodeObject(
 			nodeName,
 			description,
@@ -178,8 +182,13 @@ export class Connections {
 			port,
 			connectionType,
 			false,
-			id ?? null
+			getBackendUri(id || crypto.randomUUID()),
+			username,
+			passwordPath,
+			tokenPath,
+			configuration
 		);
+		const scope = currentScope();
 		try {
 			await createConnectionNodeQuery(
 				newNode.id,
@@ -193,21 +202,31 @@ export class Connections {
 				tokenPath,
 				configuration
 			);
+			throwIfStale(scope, 'connection create');
 			this.addConnection(newNode);
-		} catch (error: any) {
-			this.deleteConnection(newNode.id);
-			if (error instanceof Error && error.message === 'NOT_AUTHENTICATED') {
-				this.toastState.add(
-					'Authentication Required',
-					'You must sign in to create a connection.',
-					'error'
-				);
-			} else {
-				this.toastState.add('Error creating Connection', error?.message || String(error), 'error');
+			return newNode;
+		} catch (error) {
+			// Signed out (also by this request's 401) or switched meanwhile: the caller shows
+			// and sends nothing more (FE-05)
+			if (isStaleResponse(error) || !isCurrentScope(scope)) {
+				throw isStaleResponse(error) ? error : new StaleResponseError('connection create');
 			}
+			// Nothing was added before the request succeeded, so nothing to roll back (an
+			// existing connection with the same URI stays). The caller reports the failure; it
+			// must not announce a connection not created
+			throw error;
 		}
 	}
 }
+
+// A connection node as the backend sends it; it leaves out fields that have no value
+type BackendConnectionNode = Record<string, unknown> & {
+	uri: string;
+	username?: string;
+	passwordPath?: string;
+	tokenPath?: string;
+	configuration?: Record<string, unknown>;
+};
 
 // Unique key to store the state in the Svelte context
 const KEY = Symbol('Connections');

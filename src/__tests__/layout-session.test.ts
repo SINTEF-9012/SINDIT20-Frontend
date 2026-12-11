@@ -1,0 +1,485 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
+import { get } from 'svelte/store';
+import {
+	backendHealth,
+	backendNodesData,
+	canvasDataLoadedForWorkspace,
+	isBackendRunning,
+	isWorkspaceSelected,
+	rightPanelState,
+	selectedNodes,
+	selectedWorkspace
+} from '$lib/stores';
+import { authenticatedFetch } from '$lib/api-client';
+import { checkBackendRunningStatus } from '$lib/utils';
+import { env } from '$env/dynamic/public';
+import type { SessionStates } from '$lib/session-state';
+import { WorkspaceSwitchRunningError } from '$lib/errors';
+import type { AbstractAsset, DataspaceManagement, Relationship } from '$lib/types';
+
+// Sign-out in the root layout (FE-04): the forced sign-out after a 401 clears every user- and
+// workspace-scoped state, as the Log Out button does, so whoever signs in next in the tab
+// sees none of it. Transient failures keep the session (F1.4b). The proxy is mocked.
+
+vi.mock('$app/environment', () => ({ browser: true }));
+
+import LayoutHarness from './harness/LayoutHarness.svelte';
+
+const STORAGE_KEY = 'sindit_auth_user';
+let states!: SessionStates;
+let container: HTMLElement;
+// The workspace the proxy reports as active
+let activeWorkspace = 'ws-a';
+let fetchMock: ReturnType<typeof vi.fn>;
+// The answer to `kg/slow`, settled by the test
+let slowAnswer: Promise<Response> | null = null;
+// Whether the lookup of the active workspace fails (502)
+let lookupFails = false;
+// The answer to the readiness check (F8.5)
+let readiness: () => Response = () => new Response(null, { status: 204 });
+
+function jsonResponse(body: unknown, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { 'Content-Type': 'application/json' }
+	});
+}
+
+function proxy(url: string): Response {
+	if (url.includes('endpoint=health/ready')) return readiness();
+	if (url.includes('endpoint=ws/get')) {
+		if (lookupFails) return jsonResponse({ error: 'Bad Gateway' }, 502);
+		return jsonResponse({ name: activeWorkspace, uri: `http://sindit#${activeWorkspace}` });
+	}
+	if (url.includes('endpoint=login')) return jsonResponse({ success: true });
+	if (url.includes('endpoint=users/me')) return jsonResponse({});
+	if (url.includes('endpoint=logout')) return jsonResponse({ success: true });
+	if (url.includes('endpoint=kg/unavailable')) return jsonResponse({ error: 'Bad Gateway' }, 502);
+	return jsonResponse({});
+}
+
+/** Signs in through the layout's form. */
+async function signInAs(username: string, password: string) {
+	await fireEvent.click(button('Sign in')!);
+	const doc = container.ownerDocument;
+	const user = doc.querySelector<HTMLInputElement>('#sign-in-username')!;
+	const pass = doc.querySelector<HTMLInputElement>('#sign-in-password')!;
+	await fireEvent.input(user, { target: { value: username } });
+	await fireEvent.input(pass, { target: { value: password } });
+	await fireEvent.submit(user.form!);
+	await waitFor(() => expect(button('Account')).not.toBeNull());
+}
+
+const calls = (endpoint: string) =>
+	fetchMock.mock.calls.filter(([url]) => String(url).includes(`endpoint=${endpoint}`));
+const toastTitles = () => get(states.toastState.toasts).map((t) => t.title);
+const button = (label: string) =>
+	container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+/** Opens the app for a user whose session cookie is still valid. */
+async function openSignedIn() {
+	localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+	({ container } = render(LayoutHarness, {
+		props: { onStates: (s: SessionStates) => (states = s) }
+	}));
+	await waitFor(() => expect(button('Account')).not.toBeNull());
+	await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
+}
+
+/** What user A has on screen in workspace A. */
+function fillSession() {
+	states.nodesState.addVisualizableNode({
+		id: 'ws-a/pump',
+		nodeType: 'AbstractAsset',
+		nodeName: 'Pump',
+		description: '',
+		assetProperties: [],
+		position: { x: 1, y: 1 }
+	} as AbstractAsset);
+	states.propertiesState.addAbstractAssetProperty('ws-a/flow', 'Flow', '', '', '');
+	states.connectionsState.addConnectionNode('ws-a/broker', 'Broker', '', 'h', 1883, 'MQTT', false);
+	states.linksState.setRelationships([{ id: 'rel-a' } as Relationship]);
+	states.dataspacesState.addDataspace({ id: 'ds-a' } as DataspaceManagement);
+	backendNodesData.set([{ uri: 'http://sindit#ws-a/pump' }]);
+	canvasDataLoadedForWorkspace.set('ws-a');
+	selectedNodes.set(['ws-a/pump']);
+	rightPanelState.set({ type: 'node', mode: 'update', data: { id: 'ws-a/pump' } });
+	states.toastState.add('Node Created', 'AbstractAsset "Pump" has been created.');
+}
+
+function expectNothingOfTheSession() {
+	expect(get(states.nodesState.visualizableNodes)).toEqual([]);
+	expect(get(states.propertiesState.properties)).toEqual([]);
+	expect(get(states.connectionsState.connections)).toEqual([]);
+	expect(get(states.linksState.relationships)).toEqual([]);
+	expect(get(states.dataspacesState.dataspaces)).toEqual([]);
+	expect(get(backendNodesData)).toEqual([]);
+	expect(get(canvasDataLoadedForWorkspace)).toBe('');
+	expect(get(selectedNodes)).toEqual([]);
+	expect(get(rightPanelState)).toEqual({ type: null, mode: 'create' });
+	expect(get(selectedWorkspace)).toBe('');
+	expect(get(isWorkspaceSelected)).toBe(false);
+	expect(toastTitles()).not.toContain('Node Created');
+	expect(container.textContent).not.toContain('ws-a');
+}
+
+beforeEach(() => {
+	localStorage.clear();
+	sessionStorage.clear();
+	lookupFails = false;
+	readiness = () => new Response(null, { status: 204 });
+	backendHealth.set('unreachable');
+	isBackendRunning.set(false);
+	activeWorkspace = 'ws-a';
+	selectedWorkspace.set('');
+	isWorkspaceSelected.set(false);
+	slowAnswer = null;
+	fetchMock = vi.fn(async (url: string | URL) =>
+		String(url).includes('endpoint=kg/slow') && slowAnswer ? slowAnswer : proxy(String(url))
+	);
+	vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+	localStorage.clear();
+	rightPanelState.set({ type: null, mode: 'create' });
+	selectedNodes.set([]);
+	canvasDataLoadedForWorkspace.set('');
+	backendNodesData.set([]);
+});
+
+describe('navigation (FE-44)', () => {
+	const publicEnv = env as Record<string, string | undefined>;
+	afterEach(() => {
+		delete publicEnv.PUBLIC_ENABLE_PROTOTYPES;
+	});
+
+	// The prototypes are reached by URL only, also with PUBLIC_ENABLE_PROTOTYPES=true
+	for (const flag of [undefined, 'true']) {
+		it(`links neither prototype page with the flag ${flag ?? 'unset'}`, async () => {
+			if (flag) publicEnv.PUBLIC_ENABLE_PROTOTYPES = flag;
+			await openSignedIn();
+			const links = Array.from(container.querySelectorAll<HTMLAnchorElement>('nav a'), (a) =>
+				a.getAttribute('href')
+			);
+			expect(links).toContain('/canvas');
+			expect(links.filter((href) => /^\/(3d|dashboards)\b/.test(href ?? ''))).toEqual([]);
+		});
+	}
+});
+
+describe('backend status in the footer (F8.5)', () => {
+	const footer = () => container.querySelector('footer')?.textContent ?? '';
+
+	it.each([
+		['204', 'Backend Healthy', () => new Response(null, { status: 204 })],
+		['503', 'Backend not ready: database unavailable', () => new Response(null, { status: 503 })],
+		['502', 'Backend offline', () => new Response(null, { status: 502 })]
+	])('shows a readiness check answered %s as "%s"', async (_, text, answer) => {
+		readiness = answer;
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+
+		await waitFor(() => expect(calls('health/ready').length).toBeGreaterThan(0));
+		await waitFor(() => expect(footer()).toContain(text));
+		expect(calls('health/live')).toEqual([]);
+	});
+
+	it('shows a readiness check without an answer as offline', async () => {
+		readiness = () => {
+			throw new TypeError('Failed to fetch');
+		};
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+
+		await waitFor(() => expect(calls('health/ready').length).toBeGreaterThan(0));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(footer()).toContain('Backend offline');
+		expect(footer()).not.toContain('not ready');
+	});
+
+	it('loads the workspace only once the backend is ready', async () => {
+		readiness = () => new Response(null, { status: 503 });
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(footer()).toContain('Backend not ready'));
+		await waitFor(() => expect(button('Account')).not.toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(get(selectedWorkspace)).toBe('');
+
+		readiness = () => new Response(null, { status: 204 });
+		checkBackendRunningStatus();
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
+		expect(footer()).toContain('Backend Healthy');
+	});
+});
+
+describe('sign-in dialog (F6.2)', () => {
+	const dialog = () => container.ownerDocument.querySelector<HTMLElement>('[role="dialog"]');
+
+	async function openSignIn() {
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		(container.ownerDocument.activeElement as HTMLElement | null)?.blur(); // a click may not focus it (Safari)
+		await fireEvent.click(button('Sign in')!);
+		expect(dialog()).not.toBeNull();
+	}
+
+	it('is a labelled modal dialog that starts in the username field', async () => {
+		await openSignIn();
+		expect(dialog()!.getAttribute('aria-modal')).toBe('true');
+		const title = container.ownerDocument.getElementById(
+			dialog()!.getAttribute('aria-labelledby')!
+		);
+		expect(title?.textContent?.trim()).toBe('Sign In');
+		expect(container.ownerDocument.activeElement?.id).toBe('sign-in-username');
+	});
+
+	it('closes with Escape as with a click outside it', async () => {
+		await openSignIn();
+		await fireEvent.keyDown(container.ownerDocument.activeElement!, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+
+		await fireEvent.click(button('Sign in')!);
+		await fireEvent.click(dialog()!.parentElement!); // the backdrop
+		expect(dialog()).toBeNull();
+	});
+
+	it('keeps the focus inside it and gives it back to the Sign in button', async () => {
+		await openSignIn();
+		const doc = container.ownerDocument;
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		const submit = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+		close.focus();
+		await fireEvent.keyDown(close, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc.activeElement).toBe(submit);
+		await fireEvent.keyDown(submit, { key: 'Tab', code: 'Tab' });
+		expect(doc.activeElement).toBe(close);
+
+		await fireEvent.keyDown(close, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc.activeElement).toBe(button('Sign in'));
+
+		await fireEvent.click(button('Sign in')!);
+		await fireEvent.click(dialog()!.parentElement!);
+		expect(doc.activeElement).toBe(button('Sign in'));
+	});
+
+	it('stays open for clicks and other keys inside it', async () => {
+		await openSignIn();
+		const user = container.ownerDocument.querySelector<HTMLInputElement>('#sign-in-username')!;
+		await fireEvent.click(user);
+		await fireEvent.click(dialog()!);
+		await fireEvent.keyDown(user, { key: 'Enter' });
+		expect(dialog()).not.toBeNull();
+	});
+});
+
+describe('sign-in failures (X-03)', () => {
+	const publicEnv = env as Record<string, string | undefined>;
+	afterEach(() => {
+		delete publicEnv.PUBLIC_USE_KEYCLOAK;
+	});
+
+	async function signInAnswered(status: number, error: string) {
+		fetchMock.mockImplementation(async (url: string | URL) =>
+			String(url).includes('endpoint=login') ? jsonResponse({ error }, status) : proxy(String(url))
+		);
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		await fireEvent.click(button('Sign in')!);
+		const doc = container.ownerDocument;
+		const user = doc.querySelector<HTMLInputElement>('#sign-in-username')!;
+		await fireEvent.input(user, { target: { value: 'user-a' } });
+		await fireEvent.input(doc.querySelector<HTMLInputElement>('#sign-in-password')!, {
+			target: { value: 'not-a-real-password' }
+		});
+		await fireEvent.submit(user.form!);
+	}
+	const shown = () => container.ownerDocument.body.textContent ?? '';
+
+	for (const keycloak of [false, true]) {
+		const mode = keycloak ? 'with Keycloak' : 'without Keycloak';
+		it(`shows that the sign-in service is unavailable for a 503 ${mode}`, async () => {
+			if (keycloak) publicEnv.PUBLIC_USE_KEYCLOAK = 'true';
+			await signInAnswered(503, 'The sign-in service is not available. Please try again later.');
+			await waitFor(() => expect(shown()).toContain('The sign-in service is not available'));
+			expect(shown()).not.toMatch(/Invalid username or password/);
+		});
+	}
+
+	it('still shows the Keycloak hint for a refused password', async () => {
+		publicEnv.PUBLIC_USE_KEYCLOAK = 'true';
+		await signInAnswered(401, 'Invalid username or password');
+		await waitFor(() =>
+			expect(shown()).toContain('If you forgot your password, use the "Manage account" link below.')
+		);
+	});
+});
+
+describe('forced sign-out (FE-04)', () => {
+	it('clears everything of the session when an API call gets a 401', async () => {
+		await openSignedIn();
+		fillSession();
+
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		expectNothingOfTheSession();
+		await waitFor(() => expect(calls('logout')).toHaveLength(1));
+		await waitFor(() => expect(toastTitles()).toEqual(['Signed out']));
+	});
+
+	it('loads the workspace of whoever signs in next', async () => {
+		await openSignedIn();
+		fillSession();
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+
+		// Another user signs in in the same tab; their active workspace is B
+		activeWorkspace = 'ws-b';
+		await signInAs('user-b', 'not-a-real-password');
+
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		expect(get(states.nodesState.visualizableNodes)).toEqual([]);
+	});
+
+	it('offers the next user an empty sign-in form', async () => {
+		await openSignedIn();
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		await signInAs('user-b', 'not-a-real-password');
+
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		await fireEvent.click(button('Sign in')!);
+
+		const doc = container.ownerDocument;
+		expect(doc.querySelector<HTMLInputElement>('#sign-in-username')!.value).toBe('');
+		expect(doc.querySelector<HTMLInputElement>('#sign-in-password')!.value).toBe('');
+	});
+
+	it('does not sign the next user out for a 401 to the previous sign-in', async () => {
+		await openSignedIn();
+		let answer!: (r: Response) => void;
+		slowAnswer = new Promise<Response>((r) => (answer = r));
+		const request = authenticatedFetch('/api/proxy?endpoint=kg/slow').catch((e) => e);
+
+		// User A is signed out and user B signs in before A's request is answered
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		activeWorkspace = 'ws-b';
+		await signInAs('user-b', 'not-a-real-password');
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		fillSession();
+		answer(new Response(null, { status: 401 }));
+		await request;
+		await new Promise((r) => setTimeout(r, 10));
+
+		expect(button('Account')).not.toBeNull();
+		expect(get(selectedWorkspace)).toBe('ws-b');
+		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
+		expect(calls('logout')).toHaveLength(1);
+	});
+
+	it('keeps the session when the backend is only unreachable (502)', async () => {
+		await openSignedIn();
+		fillSession();
+
+		const response = await authenticatedFetch('/api/proxy?endpoint=kg/unavailable');
+
+		expect(response.status).toBe(502);
+		expect(button('Account')).not.toBeNull();
+		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect(calls('logout')).toHaveLength(0);
+	});
+
+	it('stops listening for forced sign-outs when the layout is destroyed', async () => {
+		await openSignedIn();
+		cleanup();
+
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await new Promise((r) => setTimeout(r, 10));
+
+		expect(calls('logout')).toHaveLength(0);
+	});
+});
+
+describe('Log Out (FE-04)', () => {
+	it('clears everything of the session', async () => {
+		await openSignedIn();
+		fillSession();
+
+		await fireEvent.click(button('Account')!);
+		const logOut = Array.from(container.ownerDocument.querySelectorAll('button')).find(
+			(b) => b.textContent?.trim() === 'Log Out'
+		)!;
+		await fireEvent.click(logOut);
+
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		expectNothingOfTheSession();
+		await waitFor(() => expect(toastTitles()).toEqual(['Signed out']));
+	});
+});
+
+describe('writes in a new session (FE-05)', () => {
+	const write = () => authenticatedFetch('/api/proxy?endpoint=kg/node', { method: 'POST' });
+
+	it('refuses writes in a restored session until a lookup names the workspace', async () => {
+		// Reloaded with no saved marker (e.g. during a switch); the lookup fails
+		lookupFails = true;
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Account')).not.toBeNull());
+		await waitFor(() => expect(calls('ws/get')).toHaveLength(2));
+		await new Promise((r) => setTimeout(r, 0));
+
+		await expect(write()).rejects.toBeInstanceOf(WorkspaceSwitchRunningError);
+		expect(calls('kg/node')).toHaveLength(0);
+		expect(get(selectedWorkspace)).toBe('');
+	});
+
+	it('allows writes once the lookup names the workspace, also after a new sign-in', async () => {
+		await openSignedIn();
+		await write();
+		expect(calls('kg/node')).toHaveLength(1);
+
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		activeWorkspace = 'ws-b';
+		await signInAs('user-b', 'not-a-real-password');
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+
+		await write();
+		expect(calls('kg/node')).toHaveLength(2);
+	});
+
+	it('refuses writes after a sign-in whose lookup failed', async () => {
+		await openSignedIn();
+		window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		lookupFails = true;
+		const lookups = calls('ws/get').length;
+		await signInAs('user-b', 'not-a-real-password');
+		await waitFor(() => expect(calls('ws/get').length).toBeGreaterThan(lookups));
+		await new Promise((r) => setTimeout(r, 0));
+
+		await expect(write()).rejects.toBeInstanceOf(WorkspaceSwitchRunningError);
+		expect(calls('kg/node')).toHaveLength(0);
+	});
+});

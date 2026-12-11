@@ -23,6 +23,15 @@ export class ToastState {
 		this.toastToTimoutMap.clear();
 	}
 
+	/** Removes every message shown, with its timer (on sign-out). */
+	clear() {
+		for (const timeout of this.toastToTimoutMap.values()) {
+			clearTimeout(timeout);
+		}
+		this.toastToTimoutMap.clear();
+		this.toasts.set([]);
+	}
+
 	add(title: string, message: string, logLevel: LogLevel = 'info', durationMs: number = 15000) {
 		const id = crypto.randomUUID();
 		const newToast: Toast = { id, title, message, logLevel };

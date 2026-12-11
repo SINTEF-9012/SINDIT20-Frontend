@@ -1,13 +1,45 @@
-import { writable, get } from 'svelte/store';
+import { writable } from 'svelte/store';
 import { setContext, getContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
+import { restoreLogin, startLogin } from '$lib/session-state';
+import {
+	clearStoredPins,
+	ensurePinsSignIn,
+	startPinsSignIn,
+	storedPinsSignIn
+} from '$lib/utils/canvas-pins';
 
+// Profile data only. The access token stays in the proxy's HTTP-only cookie and
+// is never kept in the page (FE-07).
 export interface AuthUser {
 	username: string;
-	token: string;
 	email?: string;
 	full_name?: string;
+}
+
+const STORAGE_KEY = 'sindit_auth_user';
+
+// Keep only the profile fields, so nothing else (such as a token saved by an
+// earlier version) is restored or written back.
+function toProfile(value: unknown): AuthUser | null {
+	if (!value || typeof value !== 'object') return null;
+	const { username, email, full_name } = value as Record<string, unknown>;
+	if (typeof username !== 'string' || !username) return null;
+	const user: AuthUser = { username };
+	if (typeof email === 'string' && email) user.email = email;
+	if (typeof full_name === 'string' && full_name) user.full_name = full_name;
+	return user;
+}
+
+/** The username of the sign-in this browser holds (shared by its tabs), or null. */
+export function storedProfileUsername(): string | null {
+	try {
+		const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem(STORAGE_KEY);
+		return saved ? (toProfile(JSON.parse(saved))?.username ?? null) : null;
+	} catch {
+		return null;
+	}
 }
 
 export class AuthState {
@@ -15,20 +47,47 @@ export class AuthState {
 	isAuthenticated = writable<boolean>(false);
 	loading = writable<boolean>(false);
 	error = writable<string | null>(null);
+	/** The last sign-in failed because the username or password was refused (not an outage). */
+	credentialsRefused = writable<boolean>(false);
 	private toastState: ReturnType<typeof getToastState>;
+	// Counts successful sign-ins and sign-outs, so a session check that started before
+	// one of them does not change the state afterwards.
+	private sessionChanges = 0;
+	/** The browser sign-in this tab's session belongs to; the canvas stores pins only while it is current */
+	pinsSignIn: string | null = null;
 
 	constructor() {
 		this.toastState = getToastState();
-		// Restore session from localStorage if available
+		// Restore the profile from localStorage if available
 		if (browser) {
-			const savedUser = localStorage.getItem('sindit_auth_user');
+			const savedUser = localStorage.getItem(STORAGE_KEY);
 			if (savedUser) {
+				let user: AuthUser | null = null;
 				try {
-					const user = JSON.parse(savedUser);
+					user = toProfile(JSON.parse(savedUser));
+				} catch {
+					// Not valid JSON: the entry is removed below
+				}
+				if (user) {
+					const profile = JSON.stringify(user);
+					if (profile !== savedUser) {
+						// Rewrite the entry so a token saved by an earlier version is dropped
+						try {
+							localStorage.setItem(STORAGE_KEY, profile);
+						} catch {
+							// Storage not writable: remove the old entry; the profile stays in memory
+							localStorage.removeItem(STORAGE_KEY);
+						}
+					}
 					this.user.set(user);
-					// Validate token before setting authenticated
+					this.pinsSignIn = ensurePinsSignIn();
+					// No write until a lookup names the active workspace
+					restoreLogin();
+					// Validate the session cookie before setting authenticated
 					this.validateSession();
-				} catch {}
+				} else {
+					localStorage.removeItem(STORAGE_KEY);
+				}
 			}
 		}
 	}
@@ -36,6 +95,7 @@ export class AuthState {
 	async signIn(username: string, password: string) {
 		this.loading.set(true);
 		this.error.set(null);
+		this.credentialsRefused.set(false);
 		try {
 			// Call backend API for authentication (login endpoint)
 			const res = await fetch('/api/proxy?endpoint=login', {
@@ -44,13 +104,26 @@ export class AuthState {
 				body: JSON.stringify({ username, password })
 			});
 			if (!res.ok) {
-				const data = await res.json();
-				throw new Error(data.error || 'Sign-in failed');
+				const data = await res.json().catch(() => null);
+				// Only a 401 means the password was refused; anything else is the service
+				this.credentialsRefused.set(res.status === 401);
+				throw new Error(
+					data?.error ||
+						(res.status === 401
+							? 'Sign-in failed'
+							: 'The sign-in service is not available. Please try again later.')
+				);
 			}
-			const data = await res.json();
-			const token = data.access_token || data.token;
-			if (!token) throw new Error('No token received');
-			const user: AuthUser = { username, token };
+			// Accept only the proxy's acknowledgement, not any 2xx page
+			const data = await res.json().catch(() => null);
+			if (data?.success !== true) throw new Error('Sign-in failed');
+			// A new session exists from here on (a failed attempt changes nothing)
+			this.sessionChanges++;
+			// A 401 to a request of an earlier sign-in no longer signs this one out; writes
+			// wait until a lookup names the active workspace
+			startLogin();
+			// The proxy keeps the token in an HTTP-only cookie; the page stores only the profile.
+			const user: AuthUser = { username };
 			// Fetch full user profile; ignore failures (fields are optional)
 			try {
 				const meRes = await fetch('/api/proxy?endpoint=users/me');
@@ -59,15 +132,18 @@ export class AuthState {
 					if (me.email) user.email = me.email;
 					if (me.full_name) user.full_name = me.full_name;
 				}
-			} catch {}
+			} catch {
+				// The email and full name are optional; sign in without them
+			}
 			this.user.set(user);
 			this.isAuthenticated.set(true);
 			if (browser) {
-				localStorage.setItem('sindit_auth_user', JSON.stringify(user));
+				this.pinsSignIn = startPinsSignIn();
+				localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
-		} catch (err: any) {
-			this.error.set(err.message || 'Sign-in failed');
+		} catch (err) {
+			this.error.set((err as Error).message || 'Sign-in failed');
 			this.isAuthenticated.set(false);
 		} finally {
 			this.loading.set(false);
@@ -75,38 +151,53 @@ export class AuthState {
 	}
 
 	async validateSession() {
+		const startedAt = this.sessionChanges;
+		// The browser's sign-in when the check started (another tab may sign in meanwhile)
+		const signInAt = browser ? storedPinsSignIn() : null;
+		let status: number | null = null;
 		try {
-			// Call a lightweight endpoint to verify the token is still valid
+			// Call a lightweight endpoint to verify the session is still valid
 			const res = await fetch('/api/proxy?endpoint=ws/get', {
 				method: 'GET'
 			});
-			if (res.ok) {
-				this.isAuthenticated.set(true);
-			} else {
-				throw new Error('Session invalid');
-			}
+			status = res.status;
 		} catch {
-			// Token invalid, clear state
+			// No answer (network error): the session could not be checked
+		}
+		// Signed in or out while the check was running: its answer is out of date
+		if (this.sessionChanges !== startedAt) return;
+		if (status === 401) {
+			// The proxy or the backend rejected the session: clear state
 			this.user.set(null);
 			this.isAuthenticated.set(false);
-			if (browser) {
-				localStorage.removeItem('sindit_auth_user');
+			// The browser's profile and pins only if no tab signed in again since the check started
+			if (browser && storedPinsSignIn() === signInAt) {
+				localStorage.removeItem(STORAGE_KEY);
+				clearStoredPins(); // as a sign-out does
 			}
+			return;
 		}
+		// Valid, or not checkable right now (backend or token service down, 5xx,
+		// timeout): keep the session. Only a 401 signs out (FE-10); a later API call
+		// that gets one signs out through authenticatedFetch.
+		this.isAuthenticated.set(true);
 	}
 
 	async signOut() {
+		this.sessionChanges++;
+		this.pinsSignIn = null;
 		this.user.set(null);
 		this.isAuthenticated.set(false);
 		if (browser) {
-			localStorage.removeItem('sindit_auth_user');
+			localStorage.removeItem(STORAGE_KEY);
+			clearStoredPins();
 		}
 		try {
 			await fetch('/api/proxy?endpoint=logout', {
 				method: 'POST',
 				credentials: 'same-origin'
 			});
-		} catch (e) {
+		} catch {
 			// Ignore errors, just clear local state
 		}
 		this.toastState.add('Signed out', 'You have been signed out.', 'info');

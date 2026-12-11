@@ -1,6 +1,8 @@
 <script lang="ts">
-	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
+	import { get } from 'svelte/store';
+	import { failureText, isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
@@ -9,7 +11,10 @@
 	import { env } from '$env/dynamic/public';
 	import { DATASPACE_AUTH_TYPES } from '$lib/dataspace-auth';
 
-	export let parent: SvelteComponent;
+	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
+	export let parent: { buttonTextCancel: string };
+
+	let saving = false;
 
 	const modalStore = getModalStore();
 	const toastState = getToastState();
@@ -54,8 +59,8 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ??
-				(workspaceResponse as any)?.workspace_uri ??
+				(workspaceResponse as { uri?: string } | null)?.uri ??
+				workspaceResponse?.workspace_uri ??
 				'';
 			if (wsUri) {
 				form.sinditWorkspaceUri = wsUri;
@@ -90,10 +95,16 @@
 		form.sinditCallbackKeyPath.trim().length > 0;
 
 	async function handleCreate() {
-		if (!isFormValid) return;
+		const scope = currentScope();
+		if (!isFormValid || saving) return;
+		const settings = $modalStore[0];
+		// One save at a time: a second click would save (and restart the connector) again
+		saving = true;
 		try {
 			await dataspaceState.create({
-				...(form.uri.trim() ? { uri: form.uri.trim() } : {}),			label: form.label.trim(),				endpoint: form.endpoint.trim(),
+				...(form.uri.trim() ? { uri: form.uri.trim() } : {}),
+				label: form.label.trim(),
+				endpoint: form.endpoint.trim(),
 				dataspaceDescription: form.dataspaceDescription.trim() || undefined,
 				authenticationType: form.authenticationType.trim() || undefined,
 				authenticationKeyPath: form.authenticationKeyPath.trim() || undefined,
@@ -101,13 +112,17 @@
 				sinditWorkspaceUri: form.sinditWorkspaceUri.trim() || undefined,
 				sinditCallbackKeyPath: form.sinditCallbackKeyPath.trim() || undefined
 			});
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Created', `Dataspace "${form.endpoint}" has been created.`, 'info');
-			modalStore.close();
-			try {
-				await dataspaceState.updateDataspacesFromBackend();
-			} catch (_) { /* non-critical */ }
+			// Not another dialog opened meanwhile (this one cancelled)
+			if (get(modalStore)[0] === settings) modalStore.close();
 		} catch (err) {
-			toastState.add('Error', `Failed to create dataspace: ${err instanceof Error ? err.message : err}`, 'error');
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			toastState.add('Error', `Failed to create dataspace: ${failureText(err)}`, 'error');
+		} finally {
+			saving = false;
 		}
 	}
 
@@ -117,13 +132,18 @@
 </script>
 
 {#if $modalStore[0]}
-	<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto">
+	<div
+		class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto"
+	>
 		<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">New Dataspace</h2>
 
 		<div class="space-y-4">
 			<!-- Label -->
 			<div>
-				<label for="ds-label" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-label"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Label <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -139,7 +159,10 @@
 
 			<!-- Node URI -->
 			<div>
-				<label for="ds-uri" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-uri"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Node URI <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -155,7 +178,10 @@
 
 			<!-- Endpoint -->
 			<div>
-				<label for="ds-endpoint" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-endpoint"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Endpoint <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -170,7 +196,10 @@
 
 			<!-- Description -->
 			<div>
-				<label for="ds-description" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-description"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Description
 				</label>
 				<input
@@ -185,7 +214,10 @@
 
 			<!-- Authentication Type -->
 			<div>
-				<label for="ds-auth-type" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-auth-type"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Authentication Type
 				</label>
 				<select
@@ -208,7 +240,10 @@
 
 			<!-- Auth Key Path -->
 			<div>
-				<label for="ds-auth-key" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-auth-key"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Authentication Key Path
 				</label>
 				{#if vaultPaths.length > 0}
@@ -237,7 +272,10 @@
 
 			<!-- SINDIT API Base URL -->
 			<div>
-				<label for="ds-sindit-url" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-sindit-url"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					SINDIT API Base URL <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -252,7 +290,10 @@
 
 			<!-- SINDIT Workspace URI -->
 			<div>
-				<label for="ds-workspace-uri" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-workspace-uri"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					SINDIT Workspace URI
 				</label>
 				<input
@@ -267,7 +308,10 @@
 
 			<!-- Callback Key Path -->
 			<div>
-				<label for="ds-callback-key" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="ds-callback-key"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					SINDIT Callback Key Path <span class="text-red-500">*</span>
 				</label>
 				{#if vaultPaths.length > 0}
@@ -301,11 +345,11 @@
 				class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-all duration-200 font-medium"
 				on:click={handleCancel}
 			>
-				Cancel
+				{parent.buttonTextCancel}
 			</button>
 			<button
 				class="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-				disabled={!isFormValid}
+				disabled={!isFormValid || saving}
 				on:click={handleCreate}
 			>
 				Create

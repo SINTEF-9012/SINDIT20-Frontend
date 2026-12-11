@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { PaginationState } from '$lib/pagination';
-	import { ChevronLeftIcon, ChevronRightIcon } from 'svelte-feather-icons';
+	import { ChevronRightIcon } from 'svelte-feather-icons';
 
 	export let state: PaginationState;
 	export let onLoadMore: () => Promise<void>;
@@ -68,8 +68,7 @@
 								stroke="currentColor"
 								stroke-width="4"
 							></circle>
-							<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"
-							></path>
+							<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
 						</svg>
 					{:else}
 						<ChevronRightIcon size="16" />
@@ -98,19 +97,10 @@
 									stroke="currentColor"
 									stroke-width="4"
 								></circle>
-								<path
-									class="opacity-75"
-									fill="currentColor"
-									d="M4 12a8 8 0 018-8v8H4z"
-								></path>
+								<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
 							</svg>
 						{:else}
-							<svg
-								class="w-4 h-4"
-								fill="none"
-								stroke="currentColor"
-								viewBox="0 0 24 24"
-							>
+							<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 								<path
 									stroke-linecap="round"
 									stroke-linejoin="round"

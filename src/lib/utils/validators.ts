@@ -3,7 +3,6 @@ import type {
 	ConnectionNodeType,
 	PropertyNodeType,
 	KGNodeType,
-	AllBackendNodeTypes,
 	NodeUri
 } from '$lib/types';
 
@@ -57,26 +56,37 @@ export function isKGNodeType(nodeType: string): nodeType is KGNodeType {
 }
 
 /**
+ * Property types the canvas draws as nodes. One list for loading, the implicit links, names
+ * and the right panel's choices, so a type the panel can create also survives a reload.
+ */
+export const VISUALIZABLE_PROPERTY_TYPES = [
+	'AbstractAssetProperty',
+	'DatabaseProperty',
+	'StreamingProperty',
+	'TimeseriesProperty',
+	'S3ObjectProperty',
+	'PropertyCollection'
+] as const satisfies readonly PropertyNodeType[];
+
+export type VisualizablePropertyType = (typeof VISUALIZABLE_PROPERTY_TYPES)[number];
+
+/**
  * Type guard to check if a node type is visualizable (can be displayed on canvas)
  */
-export function isVisualizablePropertyType(nodeType: string): boolean {
-	const visualizableTypes = [
-		'AbstractAssetProperty',
-		'StreamingProperty',
-		'TimeseriesProperty',
-		'S3ObjectProperty',
-		'PropertyCollection'
-	];
-	return visualizableTypes.includes(nodeType);
+export function isVisualizablePropertyType(
+	nodeType: unknown
+): nodeType is VisualizablePropertyType {
+	return (VISUALIZABLE_PROPERTY_TYPES as readonly unknown[]).includes(nodeType);
 }
 
 /**
- * Type guard for backend node with required fields
+ * Type guard for backend node with required fields. The label is optional: the backend leaves
+ * out fields that are None (FE-14).
  */
 export interface BackendNode {
 	uri: string;
 	class_uri: string;
-	label: string;
+	label?: string | null;
 	[key: string]: unknown;
 }
 
@@ -89,11 +99,45 @@ export function isBackendNode(value: unknown): value is BackendNode {
 		value !== null &&
 		'uri' in value &&
 		'class_uri' in value &&
-		'label' in value &&
 		typeof (value as BackendNode).uri === 'string' &&
 		typeof (value as BackendNode).class_uri === 'string' &&
-		typeof (value as BackendNode).label === 'string'
+		((value as BackendNode).label == null || typeof (value as BackendNode).label === 'string')
 	);
+}
+
+/** A connection's fields as both connection loaders keep them */
+export interface ConnectionFields {
+	description: string;
+	host: string;
+	port: number;
+	type: string;
+	isConnected: boolean;
+}
+
+function readPort(value: unknown): number {
+	if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+	if (typeof value === 'string' && value.trim() !== '') {
+		const port = Number(value);
+		return Number.isFinite(port) ? port : 0;
+	}
+	return 0;
+}
+
+/**
+ * Reads a connection's fields from a backend node. A field of the wrong kind gets its default
+ * (text '', port 0, isConnected false); a port given as numeric text is read as a number; valid
+ * 0 and false are kept. A type the forms don't offer is kept as the backend stored it, so the
+ * connection stays listed with its type shown; a missing type is ''.
+ */
+export function readConnectionFields(node: Record<string, unknown>): ConnectionFields {
+	const text = (value: unknown) => (typeof value === 'string' ? value : '');
+	return {
+		description: text(node.connectionDescription),
+		host: text(node.host),
+		port: readPort(node.port),
+		type: text(node.type),
+		isConnected: typeof node.isConnected === 'boolean' ? node.isConnected : false
+	};
 }
 
 /**
@@ -102,9 +146,7 @@ export function isBackendNode(value: unknown): value is BackendNode {
 export function isValidUri(uri: string): boolean {
 	try {
 		// Check if it's a valid URL or URN
-		return uri.startsWith('http://') ||
-		       uri.startsWith('https://') ||
-		       uri.startsWith('urn:');
+		return uri.startsWith('http://') || uri.startsWith('https://') || uri.startsWith('urn:');
 	} catch {
 		return false;
 	}
@@ -113,7 +155,10 @@ export function isValidUri(uri: string): boolean {
 /**
  * Assert that a value is defined (not null or undefined)
  */
-export function assertDefined<T>(value: T | null | undefined, message?: string): asserts value is T {
+export function assertDefined<T>(
+	value: T | null | undefined,
+	message?: string
+): asserts value is T {
 	if (value === null || value === undefined) {
 		throw new Error(message || 'Value is null or undefined');
 	}

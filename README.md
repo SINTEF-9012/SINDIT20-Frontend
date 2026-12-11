@@ -28,7 +28,51 @@ PUBLIC_SINDIT_BACKEND_API_BASE_URI=http://
 
 Where `192.168.1.222` is the IP address of the machine running the backend. If the backend runs on the same machine as the frontend, that's fine. If the backend runs in a Docker container, you must specificy the IP address of the host. **You cannot use `0.0.0.0` or `127.0.0.1`!**
 
+### Prototype pages
+
+`/dashboards` and `/3d` are unfinished prototypes. They are off by default: the routes answer `404`. Set `PUBLIC_ENABLE_PROTOTYPES=true` to serve them (see `.env.example`); they are reached by URL only, the navigation doesn't link them.
+
+### Contact form
+
+The contact form on the About page (`POST /api/contact`) sends mail through Gmail SMTP. It needs three server-side variables (see `.env.example`):
+
+- `GMAIL_USER` and `GMAIL_APP_PASSWORD`: the sending account.
+- `CONTACT_RECIPIENTS`: comma-separated addresses that receive the messages. There is no built-in recipient: while this or the account is not set, the endpoint answers `503` and sends nothing.
+
+Limits (constants in `src/lib/contact-form.ts` and `src/lib/server/contact.ts`): name 100, email 254 and message 5000 characters (`400` above that), request body 64 KiB (`413`), and 5 messages per client address per 10 minutes (`429` with `Retry-After`). The rate limit is kept in memory: each server process counts on its own and a restart resets it. The client address is what SvelteKit's `getClientAddress()` reports. Behind a reverse proxy, set adapter-node's `ADDRESS_HEADER` (for example `X-Forwarded-For`, with `XFF_DEPTH` equal to the number of trusted proxies in front of the frontend), or every client shares the proxy's address and one limit. Only do so when the frontend is reachable through those proxies alone and the outermost one sets or cleans the forwarded-address header; otherwise a caller can choose the address it is counted under.
+
+## Sign-in
+
+The frontend's proxy (`/api/proxy`) sends the password to the backend's `/token` once, at sign-in, and keeps only the access token and the refresh token, in `httpOnly`, `secure`, `sameSite=strict` cookies of that sign-in (`api_token_<id>`, `refresh_token_<id>`, with `session_id` holding the sign-in's random id). The cookies last as long as the refresh token (`refresh_expires_in`; `expires_in` for a sign-in without one), so the proxy can tell whose requests they are when the access token has expired. When the backend refuses the access token, the proxy gets a new pair from `/token/refresh` and sends the request once more; a refused refresh token signs the user out, while a sign-in service that is down, slow or failing answers 503, 502 or 504 and keeps the sign-in. Sign-out ends the sign-in at the backend (`/token/logout`) and removes the token cookies, also when that call fails. Tokens go in JSON bodies and cookies only, never in URLs or logs. Design and details: [docs/auth-refresh-tokens.md](docs/auth-refresh-tokens.md).
+
+- **Backend:** needs a backend with `/token/refresh` and `/token/logout` (sindit `develop` from 6ece5f2); deploy the backend first. A backend that answers `/token` without a refresh token still works, but its users are signed out when their access token expires.
+- **Upgrading:** sessions from before (the password cookie) are signed out once, and their old cookies removed.
+- **One refresh at a time:** the backend ends the whole sign-in when a spent refresh token is sent again, so the proxy sends one refresh at a time per sign-in, and requests that still carry the token it has just spent get the new pair instead. It keeps this in its own process (for each sign-in: its user, the newest pair until its refresh token expires, and a hash of each token it spent), so run one frontend container per backend (see [Run frontend in docker](#run-frontend-in-docker)); with several, a sign-in whose requests reach two of them can be ended by the backend.
+
+## Workspace of a tab
+
+Each browser tab works in its own workspace (decision 12 as changed 2026-12-08; backend B5.5): the page holds the workspace's URI and sends it with every backend request as the `X-Workspace` header, percent-encoded (`encodeURIComponent`) if it is not printable ASCII. To survive a reload, the URI is put in the tab's `sessionStorage` (`sindit_tab_workspace`) when the page is left and taken out when it loads, so a tab copied from an open one (duplicated, or opened by a script) starts at the default. A new tab starts at the account's default workspace (`GET /ws/get` without the header), which becomes the tab's; answers to requests it sent before that are dropped. Switching on the Workspaces page changes the tab's workspace and sets the default for new tabs (`POST /ws/switch`, sent without the header); other open tabs keep reading and writing their own. When the backend refuses the tab's workspace (403 with its _unknown workspace_ text: deleted, or another account signed in), the tab says so, clears what it showed and falls back to the default; if the browser's sign-in changed meanwhile (another tab signed in or out), the page is loaded again instead. Signing in or out forgets the tab's workspace. The proxy forwards `X-Workspace` (printable ASCII, at most 2048 characters, else 400) and no other header of the page, and marks the backend's refusal with `x-sindit-workspace-refused`; other 403s pass unmarked. Code: `src/lib/tab-workspace.ts`.
+
+## Live values on the canvas
+
+While the canvas is open and the browser tab visible, it reads the streaming properties' values again every 5 s (decision 25): one request through the proxy with the tab's workspace (`GET /kg/nodes_by_type` for `StreamingProperty`, depth 0, 1000 per page; a further page only while a property on the canvas is still missing and the last page was not empty). The values go into the canvas's tooltip, the open node panel (a value field the user has edited keeps the edit) and the Data Inspector in place; nothing is reloaded and no node moves. Reading stops when the canvas closes or the tab is hidden (and reads at once when it is visible again); answers of an earlier workspace, load or sign-in (also one replaced in another tab) are dropped. A failed read shows a quiet notice and is tried again; a 401 signs out as any request's does. Code: `src/lib/utils/live-values.ts`.
+
+## Vault
+
+The Vault page lists the secret paths of the signed-in user's own vault (never the values), stores a secret (`POST /vault/secret`, asking before it replaces a stored path) and deletes one (`DELETE /vault/secret`, backend B6.13). Both send the path in the JSON body, never in the URL; the proxy allows DELETE for exactly `vault/secret` and logs only the path. A delete asks first, naming the path: the backend deletes a secret even while connections, AI deployments or dataspaces use it, and those stop working on their next restart (shown as not connected) until a secret is stored at the path again. One save or delete runs at a time, and a delete confirmed after another tab signed in is not sent. After a delete, also when no secret was stored there (404), the list is read again; any other failure shows the backend's reason (for example a path it refuses, 400, or the vault being unreachable, 503).
+
+## Data kept in the browser
+
+Canvas pins (a node fixed by Shift-drag or double-click) are kept in the browser's `localStorage`, so they survive a reload; nothing is sent to the backend. One entry per user and workspace (node ids repeat across workspaces):
+
+- key: `sindit_canvas_pins:<username>:<workspace>` (the name of the tab's workspace), both parts URI-encoded;
+- value: `{"version":1,"pins":{"<node id>":{"fx":<number>,"fy":<number>}}}`, the canvas coordinates of each pinned node.
+
+The entry is rewritten when the user pins, unpins or moves a pinned node, and when the workspace's graph loads (pins of nodes that no longer exist are dropped, once the graph loaded in full); a workspace without pins has no entry. A fixed layout (tree, grid, ...) applied again after a load or a change leaves pinned nodes where they were pinned; choosing a layout places every node. Signing out (also a forced sign-out, or a session found expired when the page loads) removes every user's entries; `sindit_canvas_pins_signin` holds a random id for the browser's current sign-in. Each sign-in sets a new one, and a sign-out removes it with the pins. A tab stores pins only while the id is the one its session started with, so a tab left open across a sign-out and a new sign-in in another tab (even as the same user) stores nothing more. A session check that ends in a 401 after another tab has signed in again leaves that sign-in's profile and pins alone. Storage that is disabled, full or holds another shape counts as no stored pins. Code: `src/lib/utils/canvas-pins.ts`.
+
 ## Developing
+
+Use Node.js 22, as the Docker image does (20.9 or newer works; CI uses 23): `.npmrc` sets `engine-strict`, so `npm install` stops on an older version.
 
 Install dependencies with `npm install`, and start a development server:
 
@@ -41,6 +85,15 @@ Run tests:
 
 ```bash
 npm run test
+```
+
+The tests need no `.env`: `vitest-setup.js` sets the two backend variables to fixed test values (a local `.env` or shell variables don't change them).
+
+Check types and lint (the CI `check` job runs both, and fails on an error in either):
+
+```bash
+npm run check
+npm run lint
 ```
 
 ### Run using vscode Run & Debug launcher
@@ -75,6 +128,8 @@ docker run --env-file .env -d -p 5173:3000 --name sindit-frontend sindit-fronten
 ```
 
 In this mode, the frontend is also available at http://localhost:5173.
+
+Run one frontend container per backend (also for token refreshes, see [Sign-in](#sign-in)): for requests without `X-Workspace` (see [Workspace of a tab](#workspace-of-a-tab); requests that name their workspace are not affected by a switch), the frontend's proxy (`/api/proxy`) holds a user's workspace switch until that user's writes it is still handling have finished; while the switch runs, that user's reads wait for it and new writes are refused (409). This covers only requests that overlap the switch in the proxy: a tab that still shows the previous workspace after the switch has finished is not protected by it (the page in which the switch ran clears its data, and a page loaded afterwards looks up the active workspace before it writes). It keeps track of this in its own process, so the guarantee does not hold across several frontend replicas serving the same user.
 
 ## Run docker image from Container registry
 

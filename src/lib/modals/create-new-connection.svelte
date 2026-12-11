@@ -1,6 +1,7 @@
 <script lang="ts">
-	import type { SvelteComponent } from 'svelte';
 	import { onMount } from 'svelte';
+	import { failureText, isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getConnectionsState } from '$lib/components/states/connections.svelte';
@@ -8,10 +9,11 @@
 	import type { ConnectionType } from '$lib/types';
 	import { getApiBaseUri } from '$lib/utils/uri';
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
-	import { refreshConnectionByUri } from '$apis/sindit-backend/connection';
+	import { testAfterSave } from '$lib/utils/connection-refresh';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
 
-	export let parent: SvelteComponent;
+	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
+	export let parent: { buttonTextCancel: string };
 
 	const modalStore = getModalStore();
 	const toastState = getToastState();
@@ -27,7 +29,8 @@
 		username: '',
 		passwordPath: '',
 		tokenPath: '',
-		configuration: ''
+		configuration: '',
+		org: ''
 	};
 
 	let configJsonError = '';
@@ -59,8 +62,8 @@
 		try {
 			const workspaceResponse = await getWorkspace();
 			const wsUri: string =
-				(workspaceResponse as any)?.uri ??
-				(workspaceResponse as any)?.workspace_uri ??
+				(workspaceResponse as { uri?: string } | null)?.uri ??
+				workspaceResponse?.workspace_uri ??
 				'';
 			if (wsUri) {
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
@@ -72,7 +75,9 @@
 			try {
 				uriPrefix = getApiBaseUri();
 				form.uri = `${uriPrefix}connection`;
-			} catch (_) {}
+			} catch (_) {
+				// No base URI configured either: the URI field stays empty
+			}
 		}
 
 		try {
@@ -89,16 +94,32 @@
 	}
 
 	function validateConfigJson(value: string): boolean {
-		if (!value.trim()) return true;
-		try { JSON.parse(value); configJsonError = ''; return true; }
-		catch { configJsonError = 'Invalid JSON'; return false; }
+		// An erased (optional) configuration is valid again (FE-39)
+		if (!value.trim()) {
+			configJsonError = '';
+			return true;
+		}
+		try {
+			JSON.parse(value);
+			configJsonError = '';
+			return true;
+		} catch {
+			configJsonError = 'Invalid JSON';
+			return false;
+		}
 	}
 
-	$: if (form.configuration !== undefined) validateConfigJson(form.configuration);
+	// Checked only while the chosen type shows it (FE-38)
+	$: if (showsConfiguration) validateConfigJson(form.configuration);
+	else configJsonError = '';
 
 	const configExamples: Record<string, { placeholder: string; hint: string; required: boolean }> = {
 		MQTT: { placeholder: '', hint: 'No extra configuration needed for MQTT.', required: false },
-		InfluxDB: { placeholder: '', hint: 'No extra configuration needed. Org and bucket are set per property.', required: false },
+		InfluxDB: {
+			placeholder: '',
+			hint: "For the properties that don't name their own organisation (InfluxDB 2 needs one of them).",
+			required: false
+		},
 		S3: {
 			placeholder: '{\n  "region_name": "eu-west-1",\n  "secure": "True",\n  "expiration": 3600\n}',
 			hint: 'Optional. Keys: region_name (string), secure ("True"/"False"), expiration (seconds, default 3600).',
@@ -111,7 +132,16 @@
 		}
 	};
 
-	$: configMeta = configExamples[form.connectionType as string] ?? { placeholder: '{"key": "value"}', hint: '', required: false };
+	$: configMeta = configExamples[form.connectionType as string] ?? {
+		placeholder: '{"key": "value"}',
+		hint: '',
+		required: false
+	};
+
+	// The fields the selected type shows; a hidden one is neither checked nor sent (FE-38)
+	$: showsTokenPath = form.connectionType === 'InfluxDB';
+	$: showsOrg = form.connectionType === 'InfluxDB';
+	$: showsConfiguration = form.connectionType !== 'MQTT' && form.connectionType !== 'InfluxDB';
 
 	$: isConfigRequiredAndMissing = configMeta.required && !form.configuration.trim();
 
@@ -121,18 +151,24 @@
 		form.host.trim().length > 0 &&
 		isValidPort(form.port) &&
 		form.connectionType !== '' &&
-		!configJsonError &&
-		!isConfigRequiredAndMissing;
+		(!showsConfiguration || (!configJsonError && !isConfigRequiredAndMissing));
 
 	async function handleCreate() {
 		if (!isFormValid) return;
 		const fullUri = form.uri.trim();
 		let parsedConfig: Record<string, unknown> | undefined;
-		if (form.configuration.trim()) {
-			try { parsedConfig = JSON.parse(form.configuration); } catch { return; }
+		if (showsConfiguration && form.configuration.trim()) {
+			try {
+				parsedConfig = JSON.parse(form.configuration);
+			} catch {
+				return;
+			}
 		}
+		// InfluxDB's configuration is its organisation only; an empty one is left out (F8.8)
+		if (showsOrg && form.org.trim()) parsedConfig = { org: form.org.trim() };
+		const scope = currentScope();
 		try {
-			await connectionsState.createConnectionNode(
+			const created = await connectionsState.createConnectionNode(
 				form.label.trim(),
 				form.description.trim(),
 				form.host.trim(),
@@ -141,19 +177,24 @@
 				fullUri,
 				form.username.trim() || undefined,
 				form.passwordPath.trim() || undefined,
-				form.tokenPath.trim() || undefined,
+				(showsTokenPath && form.tokenPath.trim()) || undefined,
 				parsedConfig
 			);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Connection Created', `Connection "${form.label}" has been created.`, 'info');
 			modalStore.close();
 			// Trigger backend refresh for this specific connection so isConnected is populated
-			try {
-				await refreshConnectionByUri(form.uri.trim());
-				await new Promise(resolve => setTimeout(resolve, 1500));
-				await connectionsState.updateConnectionsFromBackend();
-			} catch (_) { /* non-critical */ }
+			// The save is done and the dialog closed: the test's outcome comes as a message
+			await testAfterSave(created.id, form.label.trim(), false, {
+				stop: () => !isCurrentScope(scope),
+				reload: () => connectionsState.updateConnectionsFromBackend(),
+				notify: (message) => toastState.add(...message)
+			});
 		} catch (err) {
-			toastState.add('Error', `Failed to create connection: ${err instanceof Error ? err.message : err}`, 'error');
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			toastState.add('Error', `Failed to create connection: ${failureText(err)}`, 'error');
 		}
 	}
 
@@ -163,13 +204,18 @@
 </script>
 
 {#if $modalStore[0]}
-	<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto">
+	<div
+		class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-lg mx-auto"
+	>
 		<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">New Connection</h2>
 
 		<div class="space-y-4">
 			<!-- Label -->
 			<div>
-				<label for="conn-label" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-label"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Label <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -185,7 +231,10 @@
 
 			<!-- Node URI -->
 			<div>
-				<label for="conn-uri" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-uri"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Node URI <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -201,7 +250,10 @@
 
 			<!-- Connection Type -->
 			<div>
-				<label for="conn-type" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-type"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Connection Type <span class="text-red-500">*</span>
 				</label>
 				<select
@@ -219,7 +271,10 @@
 
 			<!-- Host -->
 			<div>
-				<label for="conn-host" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-host"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Host <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -234,7 +289,10 @@
 
 			<!-- Port -->
 			<div>
-				<label for="conn-port" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-port"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Port <span class="text-red-500">*</span>
 				</label>
 				<input
@@ -245,7 +303,10 @@
 					placeholder="1883"
 					min="1"
 					max="65535"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 {form.port && !isValidPort(form.port) ? 'border-red-400 dark:border-red-500' : 'border-slate-200 dark:border-slate-600'}"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 {form.port &&
+					!isValidPort(form.port)
+						? 'border-red-400 dark:border-red-500'
+						: 'border-slate-200 dark:border-slate-600'}"
 				/>
 				{#if form.port && !isValidPort(form.port)}
 					<p class="mt-1 text-xs text-red-500">Port must be between 1 and 65535.</p>
@@ -254,7 +315,10 @@
 
 			<!-- Description -->
 			<div>
-				<label for="conn-description" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-description"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Description
 				</label>
 				<input
@@ -269,7 +333,10 @@
 
 			<!-- Username -->
 			<div>
-				<label for="conn-username" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-username"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Username
 				</label>
 				<input
@@ -284,7 +351,10 @@
 
 			<!-- Password Path -->
 			<div>
-				<label for="conn-password-path" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+				<label
+					for="conn-password-path"
+					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+				>
 					Password Path
 					<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
 				</label>
@@ -313,59 +383,94 @@
 			</div>
 
 			<!-- Token Path -->
-			{#if form.connectionType === 'InfluxDB'}
-			<div>
-				<label for="conn-token-path" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-					Token Path
-					<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
-				</label>
-				{#if vaultPaths.length > 0}
-					<select
-						id="conn-token-path"
-						name="conn-token-path"
-						bind:value={form.tokenPath}
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+			{#if showsTokenPath}
+				<div>
+					<label
+						for="conn-token-path"
+						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
-						<option value="">— none —</option>
-						{#each vaultPaths as path}
-							<option value={path}>{path}</option>
-						{/each}
-					</select>
-				{:else}
+						Token Path
+						<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
+					</label>
+					{#if vaultPaths.length > 0}
+						<select
+							id="conn-token-path"
+							name="conn-token-path"
+							bind:value={form.tokenPath}
+							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						>
+							<option value="">— none —</option>
+							{#each vaultPaths as path}
+								<option value={path}>{path}</option>
+							{/each}
+						</select>
+					{:else}
+						<input
+							id="conn-token-path"
+							name="conn-token-path"
+							type="text"
+							bind:value={form.tokenPath}
+							placeholder="e.g. my_influx_token"
+							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						/>
+					{/if}
+				</div>
+			{/if}
+
+			<!-- Organisation (InfluxDB only), sent as configuration.org (F8.8) -->
+			{#if showsOrg}
+				<div>
+					<label
+						for="conn-org"
+						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+					>
+						Organisation
+						<span class="ml-1 text-xs font-normal text-slate-400">(optional)</span>
+					</label>
 					<input
-						id="conn-token-path"
-						name="conn-token-path"
+						id="conn-org"
+						name="conn-org"
 						type="text"
-						bind:value={form.tokenPath}
-						placeholder="e.g. my_influx_token"
+						bind:value={form.org}
+						aria-describedby="conn-org-help"
+						placeholder="e.g. my-org"
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 					/>
-				{/if}
-			</div>
+					<p id="conn-org-help" class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+						{configMeta.hint}
+					</p>
+				</div>
 			{/if}
 
 			<!-- Configuration -->
-			{#if !form.connectionType || (form.connectionType !== 'MQTT' && form.connectionType !== 'InfluxDB')}
-			<div>
-				<label for="conn-configuration" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-					Configuration
-					{#if configMeta.required}<span class="text-red-500">*</span>{:else}<span class="ml-1 text-xs font-normal text-slate-400">(optional JSON)</span>{/if}
-				</label>
-				<textarea
-					id="conn-configuration"
-					name="conn-configuration"
-					bind:value={form.configuration}
-					placeholder={configMeta.placeholder || '{"key": "value"}'}
-					rows="4"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm resize-none {configJsonError ? 'border-red-400 dark:border-red-500' : 'border-slate-200 dark:border-slate-600'}"
-				></textarea>
-				{#if configMeta.hint}
-					<p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{configMeta.hint}</p>
-				{/if}
-				{#if configJsonError}
-					<p class="mt-1 text-xs text-red-500">{configJsonError}</p>
-				{/if}
-			</div>
+			{#if showsConfiguration}
+				<div>
+					<label
+						for="conn-configuration"
+						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+					>
+						Configuration
+						{#if configMeta.required}<span class="text-red-500">*</span>{:else}<span
+								class="ml-1 text-xs font-normal text-slate-400">(optional JSON)</span
+							>{/if}
+					</label>
+					<textarea
+						id="conn-configuration"
+						name="conn-configuration"
+						bind:value={form.configuration}
+						placeholder={configMeta.placeholder || '{"key": "value"}'}
+						rows="4"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm resize-none {configJsonError
+							? 'border-red-400 dark:border-red-500'
+							: 'border-slate-200 dark:border-slate-600'}"
+					></textarea>
+					{#if configMeta.hint}
+						<p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{configMeta.hint}</p>
+					{/if}
+					{#if configJsonError}
+						<p class="mt-1 text-xs text-red-500">{configJsonError}</p>
+					{/if}
+				</div>
 			{/if}
 		</div>
 
@@ -375,7 +480,7 @@
 				class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-all duration-200 font-medium"
 				on:click={handleCancel}
 			>
-				Cancel
+				{parent.buttonTextCancel}
 			</button>
 			<button
 				class="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"

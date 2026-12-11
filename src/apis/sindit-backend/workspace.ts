@@ -1,5 +1,5 @@
-import { env } from '$env/dynamic/public';
 import { authenticatedFetch } from '$lib/api-client';
+import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = '/api/proxy';
@@ -10,7 +10,7 @@ export async function getWorkspace(): Promise<{ workspace_uri: string }> {
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -20,7 +20,7 @@ export async function listWorkspaces() {
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -29,14 +29,19 @@ export async function switchWorkspace(workspaceUri: string) {
 	const endpoint = 'switch';
 	const base_url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const url = `${base_url}?workspace_name=${encodeURIComponent(workspaceUri)}`;
-	const response = await authenticatedFetch(url, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json'
-		}
-	});
+	// The switch itself is the one write sent while a switch runs
+	const response = await authenticatedFetch(
+		url,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json'
+			}
+		},
+		true
+	);
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${url}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }

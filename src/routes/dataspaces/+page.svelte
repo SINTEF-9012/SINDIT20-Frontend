@@ -1,10 +1,23 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { failureText, loadFailureText, isStaleResponse } from '$lib/errors';
+	import { currentScope, isCurrentScope } from '$lib/session-state';
+	import { sessionScope, workspaceSwitching } from '$lib/session-state';
+	import { selectedWorkspace } from '$lib/stores';
+	import { get } from 'svelte/store';
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import type { DataspaceManagement } from '$lib/types';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
-	import { RefreshCwIcon, CheckCircleIcon, XCircleIcon, Trash2Icon, Edit2Icon } from 'svelte-feather-icons';
+	import LoadError from '$lib/components/load-error.svelte';
+	import { confirmDialog } from '$lib/utils/confirm';
+	import {
+		RefreshCwIcon,
+		CheckCircleIcon,
+		XCircleIcon,
+		Trash2Icon,
+		Edit2Icon
+	} from 'svelte-feather-icons';
 
 	const modalStore = getModalStore();
 	const dataspaceState = getDataspacesState();
@@ -14,7 +27,7 @@
 	let searchQuery = '';
 	let filteredDataspaces: DataspaceManagement[] = [];
 	let testingIds = new Set<string>();
-	let syncingIds = new Set<string>();
+	let pushingIds = new Set<string>();
 	let unpublishingIds = new Set<string>(); // key: `${dataspaceId}::${assetUri}`
 
 	$: {
@@ -30,17 +43,59 @@
 		}
 	}
 
-	onMount(async () => {
+	// Load the dataspaces when the page opens, and again when the session scope or workspace
+	// changes while it is open (a switch that finishes meanwhile): the reset cleared the list
+	// and dropped the earlier answer (FE-04, FE-05)
+	let loadedFor: string | null = null;
+	// Whether a load for this session scope and workspace succeeded (until then the empty
+	// state isn't shown), and whether the last one failed: said instead of the empty state,
+	// the list loaded before stays (FE-26)
+	let listLoaded = false;
+	let loadFailed = false;
+	// Why the last load failed (F9.1)
+	let loadReason = '';
+	let loading = false;
+	let loadRuns = 0;
+	onMount(loadDataspaces);
+	$: if (
+		loadedFor !== null &&
+		!$workspaceSwitching &&
+		$selectedWorkspace &&
+		`${$sessionScope}\n${$selectedWorkspace}` !== loadedFor
+	) {
+		loadDataspaces();
+	}
+
+	async function loadDataspaces() {
+		const run = ++loadRuns;
+		const scope = currentScope();
+		const key = `${get(sessionScope)}\n${get(selectedWorkspace)}`;
+		if (key !== loadedFor) {
+			loadFailed = false;
+			listLoaded = false;
+		}
+		loadedFor = key;
+		loading = true;
 		try {
 			await dataspaceState.updateDataspacesFromBackend();
-		} catch (err) {
-			if (err instanceof Error && err.message === 'NOT_AUTHENTICATED') {
-				toastState.add('Authentication Required', 'You must sign in to load dataspaces.', 'error');
-			} else {
-				toastState.add('Error', 'Failed to load dataspaces.', 'error');
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
+			if (run === loadRuns) {
+				loadFailed = false;
+				listLoaded = true;
 			}
+		} catch (err) {
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			if (run === loadRuns) {
+				loadFailed = true;
+				loadReason = loadFailureText(err);
+			}
+			toastState.add('Error', `Failed to load dataspaces: ${loadFailureText(err)}`, 'error');
+		} finally {
+			if (run === loadRuns) loading = false;
 		}
-	});
+	}
 
 	function onCreateDataspace() {
 		modalStore.trigger({
@@ -50,13 +105,31 @@
 	}
 
 	async function onTestConnection(dataspace: DataspaceManagement) {
+		const scope = currentScope();
 		testingIds = new Set(testingIds).add(dataspace.id);
 		testingIds = testingIds; // trigger reactivity
 		try {
-			await dataspaceState.testConnection(dataspace.id);
-			toastState.add('Connection Tested', `Connection to "${dataspace.endpoint}" tested successfully.`, 'info');
+			const { healthy, reason } = await dataspaceState.testConnection(dataspace.id);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
+			if (healthy) {
+				toastState.add(
+					'Connection Tested',
+					`The connector at "${dataspace.endpoint}" is reachable.`,
+					'info'
+				);
+			} else {
+				// The backend answers a failed test with healthy: false (FE-16)
+				toastState.add(
+					'Test Failed',
+					`The connector at "${dataspace.endpoint}" is not reachable${reason ? `: ${reason}` : ''}.`,
+					'error'
+				);
+			}
 		} catch (err) {
-			toastState.add('Test Failed', `Failed to test connection: ${err instanceof Error ? err.message : err}`, 'error');
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			toastState.add('Test Failed', `Failed to test connection: ${failureText(err)}`, 'error');
 		} finally {
 			const next = new Set(testingIds);
 			next.delete(dataspace.id);
@@ -64,32 +137,71 @@
 		}
 	}
 
-	async function onSync(dataspace: DataspaceManagement) {
-		syncingIds = new Set(syncingIds).add(dataspace.id);
-		syncingIds = syncingIds;
+	// Push, not a pull (FE-51): the backend offers the dataspace's published nodes on its
+	// connector again and removes the connector's offers the dataspace no longer lists
+	async function onPush(dataspace: DataspaceManagement) {
+		const scope = currentScope();
+		pushingIds = new Set(pushingIds).add(dataspace.id);
 		try {
-			await dataspaceState.sync(dataspace.id);
-			toastState.add('Sync Triggered', `Sync started for "${dataspace.endpoint}".`, 'info');
+			const result = await dataspaceState.push(dataspace.id);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
+			if (!result) {
+				toastState.add(
+					'Push Not Confirmed',
+					`The backend did not say what the push to "${dataspace.endpoint}" did; check the dataspace's offers.`,
+					'error'
+				);
+				return;
+			}
+			const counts = `${result.published} of ${result.local} published node(s) offered again; the connector held ${result.remote} offer(s), ${result.removed} no longer listed removed`;
+			// Offers the connector held beyond the nodes listed, at least: fewer removed means some are left
+			const unlisted = Math.max(0, result.remote - result.local);
+			if (result.published < result.local || result.removed < unlisted) {
+				toastState.add('Push Incomplete', `"${dataspace.endpoint}": ${counts}.`, 'error');
+				return;
+			}
+			// The counts don't show whether every offer left is listed: no claim that all is in order
+			toastState.add('Push Finished', `"${dataspace.endpoint}": ${counts}.`, 'info');
 		} catch (err) {
-			toastState.add('Sync Failed', `Failed to sync: ${err instanceof Error ? err.message : err}`, 'error');
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			toastState.add('Push Failed', `Failed to push: ${failureText(err)}`, 'error');
 		} finally {
-			const next = new Set(syncingIds);
+			const next = new Set(pushingIds);
 			next.delete(dataspace.id);
-			syncingIds = next;
+			pushingIds = next;
 		}
 	}
 
-	async function onDelete(dataspace: DataspaceManagement) {
+	// A delete runs only after the user confirmed it (FE-37)
+	function onDelete(dataspace: DataspaceManagement) {
+		modalStore.trigger(
+			confirmDialog(
+				'Delete dataspace',
+				`Delete the dataspace "${dataspace.label || dataspace.endpoint}"? This cannot be undone.`,
+				'Delete',
+				() => deleteDataspace(dataspace)
+			)
+		);
+	}
+
+	async function deleteDataspace(dataspace: DataspaceManagement) {
+		const scope = currentScope();
 		try {
 			await dataspaceState.delete(dataspace.id);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
 			toastState.add('Dataspace Deleted', `"${dataspace.endpoint}" has been removed.`, 'info');
 		} catch (err) {
-			toastState.add('Error', `Failed to delete dataspace: ${err instanceof Error ? err.message : err}`, 'error');
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			toastState.add('Error', `Failed to delete dataspace: ${failureText(err)}`, 'error');
 		}
 	}
 
-	function getAssetUri(asset: any): string {
-		return asset?.uri ?? String(asset);
+	function getAssetUri(asset: unknown): string {
+		return (asset as { uri?: string } | null | undefined)?.uri ?? String(asset);
 	}
 
 	function onUpdateDataspace(dataspace: DataspaceManagement) {
@@ -106,13 +218,30 @@
 	}
 
 	async function onUnpublishAsset(dataspace: DataspaceManagement, assetUri: string) {
+		const scope = currentScope();
 		const key = `${dataspace.id}::${assetUri}`;
 		unpublishingIds = new Set(unpublishingIds).add(key);
 		try {
-			await dataspaceState.unpublishAsset(dataspace.id, assetUri);
-			toastState.add('Asset Unpublished', `Asset removed from "${dataspace.endpoint}".`, 'info');
+			const notUnpublished = await dataspaceState.unpublishAsset(dataspace.id, assetUri);
+			// Signed out or switched workspace meanwhile: nothing more to show or send
+			if (!isCurrentScope(scope)) return;
+			if (notUnpublished.length === 0) {
+				toastState.add('Asset Unpublished', `Asset removed from "${dataspace.endpoint}".`, 'info');
+			} else {
+				// The connector didn't confirm them: partners may still be offered them (FE-16); the
+				// backend gives no reasons (F9.3)
+				const names = notUnpublished.map((u) => `"${u}"`).join(', ');
+				const them = notUnpublished.length === 1 ? 'it' : 'them';
+				toastState.add(
+					'Unpublish Not Confirmed',
+					`Not unpublished (no reason given): ${names}. The connector at "${dataspace.endpoint}" did not confirm removing ${them}; partners may still see ${them}. Unpublish again any still listed, or use Push once the connector is reachable.`,
+					'error'
+				);
+			}
 		} catch (err) {
-			toastState.add('Error', `Failed to unpublish asset: ${err instanceof Error ? err.message : err}`, 'error');
+			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
+			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			toastState.add('Error', `Failed to unpublish asset: ${failureText(err)}`, 'error');
 		} finally {
 			const next = new Set(unpublishingIds);
 			next.delete(key);
@@ -125,23 +254,37 @@
 	<div class="container mx-auto px-6 py-12">
 		<!-- Header -->
 		<div class="text-center mb-12">
-			<h1 class="text-3xl font-bold bg-gradient-to-r from-cyan-600 via-teal-600 to-sky-600 bg-clip-text text-transparent mb-4">
+			<h1
+				class="text-3xl font-bold bg-gradient-to-r from-cyan-600 via-teal-600 to-sky-600 bg-clip-text text-transparent mb-4"
+			>
 				Dataspaces
 			</h1>
 			<p class="text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
-				Manage dataspace integrations — connect, sync, and monitor remote SINDIT instances.
+				Manage dataspace integrations — connect, publish to, and monitor remote SINDIT instances.
 			</p>
 		</div>
 
 		<!-- Search and Actions Bar -->
 		<div class="max-w-4xl mx-auto mb-8">
-			<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6">
+			<div
+				class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6"
+			>
 				<div class="flex flex-col sm:flex-row gap-4 items-center">
 					<!-- Search -->
 					<div class="relative flex-1 w-full">
 						<div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-							<svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21 21-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+							<svg
+								class="w-5 h-5 text-slate-400"
+								fill="none"
+								stroke="currentColor"
+								viewBox="0 0 24 24"
+							>
+								<path
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									stroke-width="2"
+									d="m21 21-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+								/>
 							</svg>
 						</div>
 						<input
@@ -160,7 +303,12 @@
 						on:click={onCreateDataspace}
 					>
 						<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+							<path
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								stroke-width="2"
+								d="M12 4v16m8-8H4"
+							/>
 						</svg>
 						Add Dataspace
 					</button>
@@ -170,19 +318,47 @@
 
 		<!-- Dataspaces Grid -->
 		<div class="max-w-6xl mx-auto">
-			{#if filteredDataspaces.length === 0}
+			{#if loadFailed}
+				<div class="mb-6">
+					<LoadError
+						message="The dataspaces could not be loaded."
+						reason={loadReason}
+						retry={loadDataspaces}
+						retrying={loading}
+					/>
+				</div>
+			{/if}
+			{#if filteredDataspaces.length === 0 && !loadFailed && !listLoaded}
+				<p class="text-center py-16 text-slate-500 dark:text-slate-400">Loading dataspaces...</p>
+			{:else if filteredDataspaces.length === 0 && !loadFailed}
 				<div class="text-center py-16">
-					<div class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto">
-						<div class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4">
-							<svg class="w-8 h-8 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9" />
+					<div
+						class="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-12 max-w-md mx-auto"
+					>
+						<div
+							class="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-4"
+						>
+							<svg
+								class="w-8 h-8 text-slate-400"
+								fill="none"
+								stroke="currentColor"
+								viewBox="0 0 24 24"
+							>
+								<path
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									stroke-width="2"
+									d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9"
+								/>
 							</svg>
 						</div>
 						<h3 class="text-xl font-semibold text-slate-700 dark:text-slate-300 mb-2">
 							{searchQuery ? 'No matching dataspaces' : 'No dataspaces yet'}
 						</h3>
 						<p class="text-slate-500 dark:text-slate-400 mb-6">
-							{searchQuery ? 'Try adjusting your search terms.' : 'Add your first dataspace to get started.'}
+							{searchQuery
+								? 'Try adjusting your search terms.'
+								: 'Add your first dataspace to get started.'}
 						</p>
 						{#if !searchQuery}
 							<button
@@ -194,34 +370,52 @@
 						{/if}
 					</div>
 				</div>
-			{:else}
+			{:else if filteredDataspaces.length > 0}
 				<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
 					{#each filteredDataspaces as dataspace (dataspace.id)}
-						<div class="group relative bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6 transition-all duration-300 hover:shadow-xl hover:-translate-y-1 transform">
+						<div
+							class="group relative bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-700 p-6 transition-all duration-300 hover:shadow-xl hover:-translate-y-1 transform"
+						>
 							<!-- Header -->
 							<div class="flex items-start justify-between mb-4">
 								<div class="flex items-center gap-3 min-w-0">
-									<div class="w-10 h-10 bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/30 dark:to-indigo-900/30 rounded-xl flex items-center justify-center flex-shrink-0">
-										<svg class="w-5 h-5 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-											<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9" />
+									<div
+										class="w-10 h-10 bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/30 dark:to-indigo-900/30 rounded-xl flex items-center justify-center flex-shrink-0"
+									>
+										<svg
+											class="w-5 h-5 text-blue-600 dark:text-blue-400"
+											fill="none"
+											stroke="currentColor"
+											viewBox="0 0 24 24"
+										>
+											<path
+												stroke-linecap="round"
+												stroke-linejoin="round"
+												stroke-width="2"
+												d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9"
+											/>
 										</svg>
 									</div>
 									<div class="min-w-0">
-									<h3 class="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-										{dataspace.label || dataspace.id}
-									</h3>
+										<h3 class="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+											{dataspace.label || dataspace.id}
+										</h3>
 									</div>
 								</div>
 
 								<!-- Status badge -->
 								<div class="flex-shrink-0 ml-2">
 									{#if dataspace.isActive}
-										<div class="flex items-center gap-1 px-2 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 text-xs font-medium rounded-full">
+										<div
+											class="flex items-center gap-1 px-2 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 text-xs font-medium rounded-full"
+										>
 											<CheckCircleIcon size="12" />
 											Active
 										</div>
 									{:else}
-										<div class="flex items-center gap-1 px-2 py-1 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 text-xs font-medium rounded-full">
+										<div
+											class="flex items-center gap-1 px-2 py-1 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 text-xs font-medium rounded-full"
+										>
 											<XCircleIcon size="12" />
 											Inactive
 										</div>
@@ -230,69 +424,95 @@
 							</div>
 
 							<!-- Details -->
-						<div class="bg-slate-50 dark:bg-slate-700/50 rounded-lg p-3 mb-4 space-y-2 text-xs">
-							<!-- URI -->
-							<div class="flex flex-col gap-0.5">
-								<span class="text-slate-500 dark:text-slate-400">URI</span>
-								<span class="font-mono font-medium text-slate-700 dark:text-slate-300 break-all">{dataspace.id}</span>
-							</div>
-							{#if dataspace.dataspaceDescription}
+							<div class="bg-slate-50 dark:bg-slate-700/50 rounded-lg p-3 mb-4 space-y-2 text-xs">
+								<!-- URI -->
 								<div class="flex flex-col gap-0.5">
-									<span class="text-slate-500 dark:text-slate-400">Description</span>
-									<span class="font-medium text-slate-700 dark:text-slate-300">{dataspace.dataspaceDescription}</span>
+									<span class="text-slate-500 dark:text-slate-400">URI</span>
+									<span class="font-mono font-medium text-slate-700 dark:text-slate-300 break-all"
+										>{dataspace.id}</span
+									>
 								</div>
-							{/if}								<div class="flex flex-col gap-0.5">
+								{#if dataspace.dataspaceDescription}
+									<div class="flex flex-col gap-0.5">
+										<span class="text-slate-500 dark:text-slate-400">Description</span>
+										<span class="font-medium text-slate-700 dark:text-slate-300"
+											>{dataspace.dataspaceDescription}</span
+										>
+									</div>
+								{/if}
+								<div class="flex flex-col gap-0.5">
 									<span class="text-slate-500 dark:text-slate-400">Endpoint</span>
-									<span class="font-medium text-slate-700 dark:text-slate-300 break-all">{dataspace.endpoint}</span>
+									<span class="font-medium text-slate-700 dark:text-slate-300 break-all"
+										>{dataspace.endpoint}</span
+									>
 								</div>
 								{#if dataspace.authenticationType}
 									<div class="flex justify-between">
 										<span class="text-slate-500 dark:text-slate-400">Auth Type</span>
-										<span class="font-medium text-slate-700 dark:text-slate-300">{dataspace.authenticationType}</span>
+										<span class="font-medium text-slate-700 dark:text-slate-300"
+											>{dataspace.authenticationType}</span
+										>
 									</div>
 								{/if}
 								{#if dataspace.sinditApiBaseUrl}
 									<div class="flex flex-col gap-0.5">
 										<span class="text-slate-500 dark:text-slate-400">SINDIT API</span>
-									<span class="font-medium text-slate-700 dark:text-slate-300 break-all">
-										{dataspace.sinditApiBaseUrl}
-									</span>
-								</div>
-							{/if}
-							{#if dataspace.sinditWorkspaceUri}
-								<div class="flex flex-col gap-0.5">
-									<span class="text-slate-500 dark:text-slate-400">Workspace URI</span>
-									<span class="font-medium text-slate-700 dark:text-slate-300 break-all">
+										<span class="font-medium text-slate-700 dark:text-slate-300 break-all">
+											{dataspace.sinditApiBaseUrl}
+										</span>
+									</div>
+								{/if}
+								{#if dataspace.sinditWorkspaceUri}
+									<div class="flex flex-col gap-0.5">
+										<span class="text-slate-500 dark:text-slate-400">Workspace URI</span>
+										<span class="font-medium text-slate-700 dark:text-slate-300 break-all">
 											{dataspace.sinditWorkspaceUri}
 										</span>
 									</div>
 								{/if}
 								{#if dataspace.dataspaceAssets && dataspace.dataspaceAssets.length > 0}
-								<div class="flex flex-col gap-1">
-									<span class="text-slate-500 dark:text-slate-400">Published Assets ({dataspace.dataspaceAssets.length})</span>
-									<ul class="space-y-1 mt-1">
-										{#each dataspace.dataspaceAssets as asset}
-											{@const assetUri = getAssetUri(asset)}
-											{@const key = `${dataspace.id}::${assetUri}`}
-											<li class="flex items-center justify-between gap-2 bg-white dark:bg-slate-800 rounded px-2 py-1">
-												<span class="font-mono break-all text-slate-700 dark:text-slate-300 flex-1">{assetUri}</span>
-												<button
-													class="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded text-red-500 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-													disabled={unpublishingIds.has(key)}
-													title="Unpublish asset"
-													on:click={() => onUnpublishAsset(dataspace, assetUri)}
+									<div class="flex flex-col gap-1">
+										<span class="text-slate-500 dark:text-slate-400"
+											>Published Assets ({dataspace.dataspaceAssets.length})</span
+										>
+										<ul class="space-y-1 mt-1">
+											{#each dataspace.dataspaceAssets as asset}
+												{@const assetUri = getAssetUri(asset)}
+												{@const key = `${dataspace.id}::${assetUri}`}
+												<li
+													class="flex items-center justify-between gap-2 bg-white dark:bg-slate-800 rounded px-2 py-1"
 												>
-													{#if unpublishingIds.has(key)}
-														<RefreshCwIcon size="12" class="animate-spin" />
-													{:else}
-														<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-															<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-														</svg>
-													{/if}
-												</button>
-											</li>
-										{/each}
-									</ul>
+													<span
+														class="font-mono break-all text-slate-700 dark:text-slate-300 flex-1"
+														>{assetUri}</span
+													>
+													<button
+														class="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded text-red-500 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+														disabled={unpublishingIds.has(key)}
+														title="Unpublish asset"
+														on:click={() => onUnpublishAsset(dataspace, assetUri)}
+													>
+														{#if unpublishingIds.has(key)}
+															<RefreshCwIcon size="12" class="animate-spin" />
+														{:else}
+															<svg
+																class="w-3.5 h-3.5"
+																fill="none"
+																stroke="currentColor"
+																viewBox="0 0 24 24"
+															>
+																<path
+																	stroke-linecap="round"
+																	stroke-linejoin="round"
+																	stroke-width="2"
+																	d="M6 18L18 6M6 6l12 12"
+																/>
+															</svg>
+														{/if}
+													</button>
+												</li>
+											{/each}
+										</ul>
 									</div>
 								{/if}
 							</div>
@@ -302,10 +522,15 @@
 								<button
 									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 hover:bg-green-200 dark:hover:bg-green-900/50 font-medium rounded-lg transition-all duration-200 text-sm"
 									on:click={() => onPublish(dataspace)}
-								title="Select data assets to publish to this dataspace"
+									title="Select data assets to publish to this dataspace"
 								>
 									<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-										<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+										<path
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											stroke-width="2"
+											d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"
+										/>
 									</svg>
 									Publish
 								</button>
@@ -314,13 +539,18 @@
 									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-900/50 font-medium rounded-lg transition-all duration-200 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
 									disabled={testingIds.has(dataspace.id)}
 									on:click={() => onTestConnection(dataspace)}
-								title="Test the connection to the dataspace endpoint"
+									title="Test the connection to the dataspace endpoint"
 								>
 									{#if testingIds.has(dataspace.id)}
 										<RefreshCwIcon size="14" class="animate-spin" />
 									{:else}
 										<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-											<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+											<path
+												stroke-linecap="round"
+												stroke-linejoin="round"
+												stroke-width="2"
+												d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+											/>
 										</svg>
 									{/if}
 									Test
@@ -328,22 +558,22 @@
 
 								<button
 									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-900/50 font-medium rounded-lg transition-all duration-200 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
-									disabled={syncingIds.has(dataspace.id)}
-									on:click={() => onSync(dataspace)}
-								title="Pull/sync data assets from this dataspace"
+									disabled={pushingIds.has(dataspace.id)}
+									on:click={() => onPush(dataspace)}
+									title="Push to the connector: offer this dataspace's published nodes again and remove offers it no longer lists"
 								>
-									{#if syncingIds.has(dataspace.id)}
+									{#if pushingIds.has(dataspace.id)}
 										<RefreshCwIcon size="14" class="animate-spin" />
 									{:else}
 										<RefreshCwIcon size="14" />
 									{/if}
-									Sync
+									Push
 								</button>
 
 								<button
 									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-900/50 font-medium rounded-lg transition-all duration-200 text-sm"
 									on:click={() => onUpdateDataspace(dataspace)}
-								title="Edit this dataspace"
+									title="Edit this dataspace"
 								>
 									<Edit2Icon size="14" />
 									Update
@@ -352,7 +582,7 @@
 								<button
 									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm"
 									on:click={() => onDelete(dataspace)}
-								title="Remove this dataspace node"
+									title="Remove this dataspace node"
 								>
 									<Trash2Icon size="14" />
 									Delete

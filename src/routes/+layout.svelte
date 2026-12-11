@@ -1,28 +1,47 @@
 <script lang="ts">
 	import '../app.postcss';
 	import { Avatar } from '@skeletonlabs/skeleton';
-	import { LightSwitch } from '@skeletonlabs/skeleton';
-	import { AlertTriangleIcon } from 'svelte-feather-icons';
-	import { initializeStores, Drawer, getDrawerStore, Modal } from '@skeletonlabs/skeleton';
+	import { LightSwitch, focusTrap } from '@skeletonlabs/skeleton';
+	import { initializeStores, getDrawerStore, getModalStore, Modal } from '@skeletonlabs/skeleton';
 	import Toaster from '$lib/components/toaster.svelte';
 	import { setToastState, getToastState } from '$lib/components/states/toast-state.svelte';
 	import { setNodesState, getNodesState } from '$lib/components/states/nodes-state.svelte';
-	import { setConnectionsState, getConnectionsState } from '$lib/components/states/connections.svelte';
+	import {
+		setConnectionsState,
+		getConnectionsState
+	} from '$lib/components/states/connections.svelte';
 	import { setPropertiesState, getPropertiesState } from '$lib/components/states/properties.svelte';
 	import { setLinksState, getLinksState } from '$lib/components/states/links-state.svelte';
-	import { setDataspacesState, getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
-	import Navigation from '$lib/components/navigation.svelte';
-	import Toolbox from '$lib/components/toolbox.svelte';
-	import InfoDrawerNode from '$lib/components/info-drawer-node.svelte';
-	import InfoDrawerLink from '$lib/components/info-drawer-link.svelte';
+	import { setDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import type { ModalComponent } from '@skeletonlabs/skeleton';
-	import { isBackendRunning, selectedWorkspace, isWorkspaceSelected, backendNodesData } from '$lib/stores';
-	import { getAllNodes as getNodesBackendQuery, getAllRelationships } from '$apis/sindit-backend/kg';
-	import { addNodesToStates, getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
+	import {
+		backendHealth,
+		isBackendRunning,
+		isWorkspaceSelected,
+		selectedWorkspace
+	} from '$lib/stores';
+	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte.ts';
-	import { BriefcaseIcon, LinkIcon, Share2Icon, InfoIcon, GlobeIcon, KeyIcon } from 'svelte-feather-icons';
+	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte';
+	import {
+		setSessionState,
+		currentScope,
+		isCurrentScope,
+		setWorkspaceUnconfirmed
+	} from '$lib/session-state';
+	import { clearTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
+	import { reloadPage } from '$lib/reload-page';
+	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
+	import { get } from 'svelte/store';
+	import {
+		BriefcaseIcon,
+		LinkIcon,
+		Share2Icon,
+		InfoIcon,
+		GlobeIcon,
+		KeyIcon
+	} from 'svelte-feather-icons';
 	import { page } from '$app/stores';
 	import { env } from '$env/dynamic/public';
 
@@ -60,57 +79,110 @@
 	const linksState = getLinksState();
 
 	// Initialize Dataspaces State
-	setDataspacesState();
+	const dataspacesState = setDataspacesState();
 
 	// Initialize Auth State
 	setAuthState();
 	const authState = getAuthState();
 
 	// Svelte store references for reactivity
-	import { derived } from 'svelte/store';
 	const authUser = authState.user;
 	const isAuthenticated = authState.isAuthenticated;
-	const authLoading = authState.loading;
 	const authError = authState.error;
+	const credentialsRefused = authState.credentialsRefused;
 
 	// Get Drawer Store
 	const drawerStore = getDrawerStore();
+	const modalStore = getModalStore();
 
-	// Open Drawer
-	function openNavDrawer() {
-		drawerStore.open({id: 'navigation'});
-	}
+	// Sign-out and workspace switch clear every user- and workspace-scoped state (FE-04)
+	const session = setSessionState(
+		{ nodesState, propertiesState, connectionsState, linksState, dataspacesState, toastState },
+		() => {
+			// Drawers and modals may show or act on the previous session's or workspace's data
+			drawerStore.close();
+			modalStore.clear();
+		}
+	);
 
 	// Modals
-	import CreateNewNode from '$lib/modals/create-new-node.svelte';
-	import CreateNewNodeProperty from '$lib/modals/create-new-node-property.svelte';
 	import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
 	import UpdateConnection from '$lib/modals/update-connection.svelte';
 	import CreateNewDataspace from '$lib/modals/create-new-dataspace.svelte';
 	import UpdateDataspace from '$lib/modals/update-dataspace.svelte';
-	import CreateNewLink from '$lib/modals/create-new-link.svelte';
 	import CreateNew from '$lib/modals/create-new.svelte';
+	import { returnFocusOnDestroy } from '$lib/utils/focus';
 	import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
 
 	const modalRegistry: Record<string, ModalComponent> = {
-		createNewNode: { ref: CreateNewNode },
-		createNewNodeProperty: { ref: CreateNewNodeProperty },
 		createNewConnection: { ref: CreateNewConnection },
 		updateConnection: { ref: UpdateConnection },
 		createNewDataspace: { ref: CreateNewDataspace },
 		updateDataspace: { ref: UpdateDataspace },
-		createNewLink: { ref: CreateNewLink },
 		createNew: { ref: CreateNew },
-		publishToDataspace: { ref: PublishToDataspace },
+		publishToDataspace: { ref: PublishToDataspace }
 	};
 
 	let hasLoadedWorkspace = false;
 
 	// Reactive statement: Load workspace info when backend is ready and authenticated
 	$: if ($isBackendRunning && $isAuthenticated && !hasLoadedWorkspace) {
-		getCurrentWorkspace().then(() => {
-			hasLoadedWorkspace = true;
+		const scope = currentScope();
+		getCurrentWorkspace().then((workspace) => {
+			// Not if the session ended meanwhile: the next one loads its own workspace (a lookup
+			// that gave the tab its first workspace starts a new scope itself)
+			if (isCurrentScope(scope) || workspace.name) hasLoadedWorkspace = true;
 		});
+	}
+
+	// Forced sign-out when an API call gets a 401 (e.g. after a backend restart). Transient
+	// failures (502, 504, network) don't come here and keep the session (F1.4b).
+	function handleUnauthorized() {
+		endSession();
+		authState.signOut();
+	}
+
+	// The backend refused the tab's workspace (X-Workspace): it was deleted, or another account
+	// signed in in this browser. The tab falls back to the account's default workspace: its
+	// data is cleared and writes wait until the lookup names the default (X-06).
+	function handleWorkspaceRefused(event: Event) {
+		const uri = (event as CustomEvent<{ uri?: string }>).detail?.uri;
+		// Only once per workspace: other requests refused with it come here too
+		if (!uri || tabWorkspaceUri() !== uri) return;
+		// The browser's sign-in is no longer the one this tab started with (another tab signed
+		// in or out): what the tab shows, also on its own pages, belongs to that earlier sign-in,
+		// so it is loaded again for the current one, starting at its default workspace
+		if (authState.pinsSignIn !== storedPinsSignIn()) {
+			clearTabWorkspace();
+			session.reset('workspace');
+			reloadPage();
+			return;
+		}
+		const name = get(selectedWorkspace);
+		clearTabWorkspace();
+		session.reset('workspace');
+		selectedWorkspace.set('');
+		isWorkspaceSelected.set(false);
+		setWorkspaceUnconfirmed(true);
+		toastState.add(
+			'Workspace not available',
+			`${name ? `The workspace "${name}"` : 'The workspace of this tab'} is no longer available (deleted, or another account signed in). This tab now uses your default workspace.`,
+			'error'
+		);
+		getCurrentWorkspace();
+	}
+
+	// Clears the previous session's data, so whoever signs in next starts empty; that
+	// includes the sign-in form, which must not offer the previous account's credentials
+	function endSession() {
+		session.reset('sign-out');
+		hasLoadedWorkspace = false;
+		signInEmail = '';
+		signInPassword = '';
+		signInError = '';
+		signInLoading = false;
+		showSignInModal = false;
+		showLogoutModal = false;
 	}
 
 	onMount(async () => {
@@ -122,16 +194,18 @@
 			checkBackendRunningStatus();
 		}, 10000); // Check every 10 seconds
 
-		// Force sign-out when any API call gets a 401 (e.g. after backend restart)
-		window.addEventListener('sindit:unauthorized', () => {
-			authState.signOut();
-		});
+		window.addEventListener('sindit:unauthorized', handleUnauthorized);
+		window.addEventListener('sindit:workspace-refused', handleWorkspaceRefused);
 	});
 
 	onDestroy(() => {
 		// Clear health check interval
 		if (healthCheckInterval) {
 			clearInterval(healthCheckInterval);
+		}
+		if (typeof window !== 'undefined') {
+			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
+			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
 		}
 		toastState.destroy();
 		nodesState.destroy();
@@ -141,6 +215,8 @@
 	});
 
 	let showSignInModal = false;
+	// The button that opened the sign-in dialog; it gets the focus back when the dialog closes
+	let signInOpener: HTMLElement | null = null;
 	let showLogoutModal = false;
 	let signInEmail = '';
 	let signInPassword = '';
@@ -156,32 +232,29 @@
 		authState.signIn(signInEmail, signInPassword).then(() => {
 			signInLoading = false;
 			if ($isAuthenticated) {
+				// The password is not kept once it has been used
+				signInPassword = '';
 				showSignInModal = false;
 				goto('/workspaces');
 			} else {
 				// Auth failed - check the error from the store
 				let errorMessage = $authError || 'Sign-in failed';
-				
-				// Add helpful guidance when using Keycloak for any authentication error
-				if (useKeycloak) {
-					errorMessage = 'Invalid username or password. If you forgot your password, use the "Manage account" link below.';
+
+				// Add helpful guidance when Keycloak refused the username or password (not when
+				// the sign-in service is down)
+				if (useKeycloak && $credentialsRefused) {
+					errorMessage =
+						'Invalid username or password. If you forgot your password, use the "Manage account" link below.';
 				}
-				
+
 				signInError = errorMessage;
 			}
 		});
 	}
 
 	function handleLogout() {
-		toastState.toasts.set([]); // Clear all toasts immediately
+		endSession();
 		authState.signOut();
-		nodesState.destroy();
-		connectionsState.destroy();
-		propertiesState.destroy();
-		linksState.destroy();
-		selectedWorkspace.set('');
-		isWorkspaceSelected.set(false);
-		backendNodesData.set([]);
 		showLogoutModal = false;
 		goto('/');
 	}
@@ -190,27 +263,15 @@
 <!-- Toaster for messages-->
 <Toaster />
 
-<!-- Drawers -->
-<Drawer on:backdropClick={() => drawerStore.close()}>
-	{#if $drawerStore.id === "navigation"}
-		<Navigation />
-	{:else if $drawerStore.id === "toolbox"}
-		<Toolbox />
-	{:else if $drawerStore.id === "info-drawer-node"}
-		<InfoDrawerNode />
-	{:else if $drawerStore.id === "info-drawer-link"}
-		<InfoDrawerLink />
-	{/if}
-</Drawer>
-
 <!-- Modals -->
-<Modal components={modalRegistry}/>
+<Modal components={modalRegistry} />
 
 <!-- App Layout with Modern Design -->
 <div class="h-screen flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
-
 	<!-- Header -->
-	<header class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex items-center justify-between h-20">
+	<header
+		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex items-center justify-between h-20"
+	>
 		<!-- Left: Logo -->
 		<a href="/" class="flex items-center gap-2 flex-shrink-0 min-w-0 px-8" aria-label="Sindit Home">
 			<img src="/logo/sindit_logo_bg_removed.png" alt="Sindit Logo" class="max-h-8 w-auto block" />
@@ -218,45 +279,51 @@
 		<!-- Center: Navigation Tabs -->
 		<nav class="flex gap-1 text-sm text-gray-600 dark:text-gray-400 overflow-x-auto hide-scrollbar">
 			{#if $isAuthenticated}
-			<a href="/workspaces"
-				class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{ $page?.url?.pathname?.startsWith('/workspaces') ? 'text-black dark:text-white' : '' }"
-			>
-				<BriefcaseIcon class="w-4 h-4" />
-				Workspaces
-			</a>
-			<a href="/connections"
-				class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{ $page?.url?.pathname?.startsWith('/connections') ? 'text-black dark:text-white' : '' }"
-			>
-				<LinkIcon class="w-4 h-4" />
-				Connections
-			</a>
-			<a href="/canvas"
-				class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{ $page?.url?.pathname?.startsWith('/canvas') ? 'text-black dark:text-white' : '' }"
-			>
-				<Share2Icon class="w-4 h-4" />
-				Knowledge Graph
-			</a>
-			<a href="/dataspaces"
-				class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{ $page?.url?.pathname?.startsWith('/dataspaces') ? 'text-black dark:text-white' : '' }"
-			>
-				<GlobeIcon class="w-4 h-4" />
-				Dataspaces
-			</a>
-			<a href="/vault"
-				class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{ $page?.url?.pathname?.startsWith('/vault') ? 'text-black dark:text-white' : '' }"
-			>
-				<KeyIcon class="w-4 h-4" />
-				Vault
-			</a>
+				<a
+					href="/workspaces"
+					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
+					{$page?.url?.pathname?.startsWith('/workspaces') ? 'text-black dark:text-white' : ''}"
+				>
+					<BriefcaseIcon class="w-4 h-4" />
+					Workspaces
+				</a>
+				<a
+					href="/connections"
+					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
+					{$page?.url?.pathname?.startsWith('/connections') ? 'text-black dark:text-white' : ''}"
+				>
+					<LinkIcon class="w-4 h-4" />
+					Connections
+				</a>
+				<a
+					href="/canvas"
+					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
+					{$page?.url?.pathname?.startsWith('/canvas') ? 'text-black dark:text-white' : ''}"
+				>
+					<Share2Icon class="w-4 h-4" />
+					Knowledge Graph
+				</a>
+				<a
+					href="/dataspaces"
+					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
+					{$page?.url?.pathname?.startsWith('/dataspaces') ? 'text-black dark:text-white' : ''}"
+				>
+					<GlobeIcon class="w-4 h-4" />
+					Dataspaces
+				</a>
+				<a
+					href="/vault"
+					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
+					{$page?.url?.pathname?.startsWith('/vault') ? 'text-black dark:text-white' : ''}"
+				>
+					<KeyIcon class="w-4 h-4" />
+					Vault
+				</a>
 			{/if}
-			<a href="/about"
+			<a
+				href="/about"
 				class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{ $page?.url?.pathname?.startsWith('/about') ? 'text-black dark:text-white' : '' }"
+					{$page?.url?.pathname?.startsWith('/about') ? 'text-black dark:text-white' : ''}"
 			>
 				<InfoIcon class="w-4 h-4" />
 				About
@@ -264,13 +331,21 @@
 		</nav>
 		<!-- Right: LightSwitch and Avatar -->
 		<div class="flex items-center gap-4 flex-shrink-0 px-8">
-			<div class="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors duration-200">
+			<div
+				class="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors duration-200"
+			>
 				<LightSwitch class="text-gray-500 dark:text-gray-400" />
 			</div>
 			{#if $isAuthenticated}
-				<button class="focus:outline-none" aria-label="Account" on:click={() => showLogoutModal = true}>
+				<button
+					class="focus:outline-none"
+					aria-label="Account"
+					on:click={() => (showLogoutModal = true)}
+				>
 					<Avatar
-						initials={($authUser ? ($authUser.full_name || $authUser.username || 'U')[0].toUpperCase() : 'U')}
+						initials={$authUser
+							? ($authUser.full_name || $authUser.username || 'U')[0].toUpperCase()
+							: 'U'}
 						background="bg-gradient-to-r from-gray-600 to-gray-800 text-white"
 						border="border border-gray-200 dark:border-slate-700"
 						rounded="rounded-full"
@@ -279,7 +354,14 @@
 					/>
 				</button>
 			{:else}
-				<button class="focus:outline-none" aria-label="Sign in" on:click={() => showSignInModal = true}>
+				<button
+					class="focus:outline-none"
+					aria-label="Sign in"
+					on:click={(e) => {
+						signInOpener = e.currentTarget;
+						showSignInModal = true;
+					}}
+				>
 					<Avatar
 						initials="U"
 						background="bg-gradient-to-r from-gray-600 to-gray-800 text-white"
@@ -295,14 +377,18 @@
 
 	<!-- Page Content -->
 	<!-- Main Content Area -->
-  	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[72px]">
-  		<slot />
+	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[72px]">
+		<slot />
 
 		<!-- Footer with workspace and backend status -->
-		<footer class="fixed bottom-0 w-full flex items-center justify-between px-8 py-4 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 z-50">
+		<footer
+			class="fixed bottom-0 w-full flex items-center justify-between px-8 py-4 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 z-50"
+		>
 			<div class="flex items-center gap-4">
 				{#if $selectedWorkspace}
-					<div class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800">
+					<div
+						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800"
+					>
 						<BriefcaseIcon class="w-4 h-4" />
 						<button
 							on:click={() => goto('/canvas')}
@@ -313,17 +399,30 @@
 					</div>
 				{/if}
 			</div>
-			<div class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-800/40 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
+			<div
+				class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-800/40 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
+			>
 				<span class="font-medium">v{APP_VERSION}</span>
 			</div>
 			<div class="flex items-center gap-4">
 				{#if $isBackendRunning}
-					<div class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800">
+					<div
+						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800"
+					>
 						<div class="w-2.5 h-2.5 bg-green-500 rounded-full"></div>
 						<span class="font-medium">Backend Healthy</span>
 					</div>
+				{:else if $backendHealth === 'not-ready'}
+					<div
+						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+					>
+						<div class="w-2.5 h-2.5 bg-amber-500 rounded-full"></div>
+						<span class="font-medium">Backend not ready: database unavailable</span>
+					</div>
 				{:else}
-					<div class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800">
+					<div
+						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800"
+					>
 						<div class="w-2.5 h-2.5 bg-red-500 rounded-full"></div>
 						<span class="font-medium">Backend offline</span>
 					</div>
@@ -335,95 +434,219 @@
 
 <!-- Sign-in Modal -->
 {#if showSignInModal && !$isAuthenticated}
-  <div class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in" role="button" tabindex="0" on:click={() => showSignInModal = false} on:keydown={(e) => e.key === 'Escape' && (showSignInModal = false)}>
-    <div class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-96 max-w-full flex flex-col gap-5 relative" role="dialog" on:click|stopPropagation>
-      <button class="absolute top-4 right-4 text-slate-500 hover:text-red-500" on:click={() => showSignInModal = false} aria-label="Close">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-      </button>
-      <h2 class="text-2xl font-bold text-blue-700 dark:text-blue-200 mb-2">Sign In</h2>
-      <form on:submit|preventDefault={handleSignInSubmit} class="flex flex-col gap-4">
-        <label for="sign-in-username" class="text-sm font-medium text-blue-900 dark:text-blue-100">Username</label>
-        <input id="sign-in-username" name="username" class="input" type="text" placeholder="Username" bind:value={signInEmail} required autocomplete="username" />
-        <label for="sign-in-password" class="text-sm font-medium text-blue-900 dark:text-blue-100">Password</label>
-        <input id="sign-in-password" name="password" class="input" type="password" placeholder="Password" bind:value={signInPassword} required autocomplete="current-password" />
-        {#if signInError}
-          <div class="text-red-600 dark:text-red-400 text-sm font-medium">{signInError}</div>
-        {/if}
-        <button class="btn variant-filled-primary w-full mt-2" type="submit" disabled={signInLoading}>
-          {#if signInLoading}
-            <svg class="animate-spin h-5 w-5 mr-3 text-white inline-block" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-            </svg>
-          {/if}
-          Sign In
-        </button>
-      </form>
-      {#if useKeycloak && keycloakAccountUrl}
-        <div class="text-center text-sm text-gray-600 dark:text-gray-400">
-          <a href={keycloakAccountUrl} target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-400 hover:underline">
-            Forgot password? Manage account
-          </a>
-        </div>
-      {/if}
-    </div>
-    <style>
-      .animate-fade-in { animation: fadeIn 0.2s; }
-      @keyframes fadeIn { from { opacity: 0; transform: translateY(20px);} to { opacity: 1; transform: none; } }
-      .input {
-        color: #1e293b;
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
-      }
-      .dark .input {
-        color: #f1f5f9;
-        background: #1e293b;
-        border: 1px solid #334155;
-      }
-      .input::placeholder {
-        color: #64748b;
-        opacity: 1;
-      }
-      .dark .input::placeholder {
-        color: #94a3b8;
-        opacity: 1;
-      }
-    </style>
-  </div>
+	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its fields -->
+	<div
+		class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in"
+		role="presentation"
+		on:click|self={() => (showSignInModal = false)}
+		on:keydown={(e) => e.key === 'Escape' && (showSignInModal = false)}
+	>
+		<div
+			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-96 max-w-full flex flex-col gap-5 relative"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="sign-in-title"
+			use:returnFocusOnDestroy={signInOpener}
+			use:focusTrap={true}
+		>
+			<button
+				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"
+				on:click={() => (showSignInModal = false)}
+				aria-label="Close"
+			>
+				<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+					><path
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						stroke-width="2"
+						d="M6 18L18 6M6 6l12 12"
+					/></svg
+				>
+			</button>
+			<h2 id="sign-in-title" class="text-2xl font-bold text-blue-700 dark:text-blue-200 mb-2">
+				Sign In
+			</h2>
+			<form on:submit|preventDefault={handleSignInSubmit} class="flex flex-col gap-4">
+				<label for="sign-in-username" class="text-sm font-medium text-blue-900 dark:text-blue-100"
+					>Username</label
+				>
+				<input
+					id="sign-in-username"
+					name="username"
+					class="input"
+					type="text"
+					placeholder="Username"
+					bind:value={signInEmail}
+					required
+					autocomplete="username"
+					data-focusindex="0"
+				/>
+				<label for="sign-in-password" class="text-sm font-medium text-blue-900 dark:text-blue-100"
+					>Password</label
+				>
+				<input
+					id="sign-in-password"
+					name="password"
+					class="input"
+					type="password"
+					placeholder="Password"
+					bind:value={signInPassword}
+					required
+					autocomplete="current-password"
+				/>
+				{#if signInError}
+					<div class="text-red-600 dark:text-red-400 text-sm font-medium">{signInError}</div>
+				{/if}
+				<button
+					class="btn variant-filled-primary w-full mt-2"
+					type="submit"
+					disabled={signInLoading}
+				>
+					{#if signInLoading}
+						<svg
+							class="animate-spin h-5 w-5 mr-3 text-white inline-block"
+							xmlns="http://www.w3.org/2000/svg"
+							fill="none"
+							viewBox="0 0 24 24"
+						>
+							<circle
+								class="opacity-25"
+								cx="12"
+								cy="12"
+								r="10"
+								stroke="currentColor"
+								stroke-width="4"
+							></circle>
+							<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+						</svg>
+					{/if}
+					Sign In
+				</button>
+			</form>
+			{#if useKeycloak && keycloakAccountUrl}
+				<div class="text-center text-sm text-gray-600 dark:text-gray-400">
+					<a
+						href={keycloakAccountUrl}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="text-blue-600 dark:text-blue-400 hover:underline"
+					>
+						Forgot password? Manage account
+					</a>
+				</div>
+			{/if}
+		</div>
+		<style>
+			.animate-fade-in {
+				animation: fadeIn 0.2s;
+			}
+			@keyframes fadeIn {
+				from {
+					opacity: 0;
+					transform: translateY(20px);
+				}
+				to {
+					opacity: 1;
+					transform: none;
+				}
+			}
+			.input {
+				color: #1e293b;
+				background: #f8fafc;
+				border: 1px solid #cbd5e1;
+			}
+			.dark .input {
+				color: #f1f5f9;
+				background: #1e293b;
+				border: 1px solid #334155;
+			}
+			.input::placeholder {
+				color: #64748b;
+				opacity: 1;
+			}
+			.dark .input::placeholder {
+				color: #94a3b8;
+				opacity: 1;
+			}
+		</style>
+	</div>
 {/if}
 
 <!-- Logout Modal -->
 {#if showLogoutModal && $isAuthenticated}
-  <div class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in" role="button" tabindex="0" on:click={() => showLogoutModal = false} on:keydown={(e) => e.key === 'Escape' && (showLogoutModal = false)}>
-    <div class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-80 max-w-full flex flex-col gap-5 relative" role="dialog">
-      <button class="absolute top-4 right-4 text-slate-500 hover:text-red-500" on:click={() => showLogoutModal = false} aria-label="Close">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-      </button>
-      <h2 class="text-xl font-bold text-blue-700 dark:text-blue-200 mb-2">Account</h2>
-      <div class="text-blue-900 dark:text-blue-100 mb-4 flex flex-col gap-1">
-        {#if $authUser?.full_name}
-          <span class="font-semibold text-base">{$authUser.full_name}</span>
-        {/if}
-        <span class="text-sm text-slate-500 dark:text-slate-400">Username: {$authUser?.username}</span>
-        {#if $authUser?.email}
-          <span class="text-sm text-slate-500 dark:text-slate-400">Email: {$authUser.email}</span>
-        {/if}
-      </div>
-      {#if useKeycloak && keycloakAccountUrl}
-        <a href={keycloakAccountUrl} target="_blank" rel="noopener noreferrer" class="w-full mb-2 inline-flex items-center justify-center px-4 py-2.5 rounded-lg font-medium transition-all duration-200 bg-transparent text-blue-700 dark:text-blue-300 border-2 border-blue-700 dark:border-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/30">
-          Manage Account
-        </a>
-      {/if}
-      <button class="btn variant-filled-primary w-full" on:click={handleLogout}>Log Out</button>
-    </div>
-    <style>
-      .animate-fade-in { animation: fadeIn 0.2s; }
-      @keyframes fadeIn { from { opacity: 0; transform: translateY(20px);} to { opacity: 1; transform: none; } }
-    </style>
-  </div>
+	<div
+		class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in"
+		role="button"
+		tabindex="0"
+		on:click={() => (showLogoutModal = false)}
+		on:keydown={(e) => e.key === 'Escape' && (showLogoutModal = false)}
+	>
+		<div
+			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-80 max-w-full flex flex-col gap-5 relative"
+			role="dialog"
+		>
+			<button
+				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"
+				on:click={() => (showLogoutModal = false)}
+				aria-label="Close"
+			>
+				<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+					><path
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						stroke-width="2"
+						d="M6 18L18 6M6 6l12 12"
+					/></svg
+				>
+			</button>
+			<h2 class="text-xl font-bold text-blue-700 dark:text-blue-200 mb-2">Account</h2>
+			<div class="text-blue-900 dark:text-blue-100 mb-4 flex flex-col gap-1">
+				{#if $authUser?.full_name}
+					<span class="font-semibold text-base">{$authUser.full_name}</span>
+				{/if}
+				<span class="text-sm text-slate-500 dark:text-slate-400"
+					>Username: {$authUser?.username}</span
+				>
+				{#if $authUser?.email}
+					<span class="text-sm text-slate-500 dark:text-slate-400">Email: {$authUser.email}</span>
+				{/if}
+			</div>
+			{#if useKeycloak && keycloakAccountUrl}
+				<a
+					href={keycloakAccountUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="w-full mb-2 inline-flex items-center justify-center px-4 py-2.5 rounded-lg font-medium transition-all duration-200 bg-transparent text-blue-700 dark:text-blue-300 border-2 border-blue-700 dark:border-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/30"
+				>
+					Manage Account
+				</a>
+			{/if}
+			<button class="btn variant-filled-primary w-full" on:click={handleLogout}>Log Out</button>
+		</div>
+		<style>
+			.animate-fade-in {
+				animation: fadeIn 0.2s;
+			}
+			@keyframes fadeIn {
+				from {
+					opacity: 0;
+					transform: translateY(20px);
+				}
+				to {
+					opacity: 1;
+					transform: none;
+				}
+			}
+		</style>
+	</div>
 {/if}
 
 <style>
-.hide-scrollbar::-webkit-scrollbar { display: none; }
-.hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+	.hide-scrollbar::-webkit-scrollbar {
+		display: none;
+	}
+	.hide-scrollbar {
+		-ms-overflow-style: none;
+		scrollbar-width: none;
+	}
 </style>

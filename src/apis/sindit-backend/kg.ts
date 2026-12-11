@@ -1,4 +1,3 @@
-import { env } from '$env/dynamic/public';
 import type {
 	ConnectionType,
 	AbstractAssetProperty,
@@ -6,9 +5,12 @@ import type {
 	StreamingProperty,
 	TimeseriesProperty,
 	S3ObjectProperty,
+	Property,
 	PropertyCollection,
+	NodeUri,
 	Relationship,
-	RelationshipNodeType
+	RelationshipNodeType,
+	StoredValue
 } from '$lib/types';
 import {
 	getBackendUri,
@@ -17,16 +19,34 @@ import {
 } from '$lib/utils';
 import { authenticatedFetch } from '$lib/api-client';
 import { fetchAllPages } from '$lib/pagination';
+import { nodeExistsError } from '$apis/sindit-backend/create-only';
+import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=kg`;
+
+// The fields of a node update, named by the node's URI (or, from older callers, its id)
+type NodeUpdate = Record<string, unknown> &
+	({ uri: string; id?: string } | { uri?: undefined; id: string });
+
+// A relationship as the backend sends it: `uri` and `class_uri` instead of `id` and `nodeType`
+type BackendRelationship = Omit<Relationship, 'id' | 'nodeType'> & {
+	uri: string;
+	class_uri: string;
+};
+
+// A create route's failure: its 409 as a NodeExistsError (X-01), any other with the backend's
+// reason or its status (F8.3)
+async function createFailed(response: Response, url: string): Promise<Error> {
+	return (await nodeExistsError(response, url)) ?? (await requestFailed(response, url));
+}
 
 export async function getNodes(depth: number = 1, skip: number = 0, limit: number = 10) {
 	const endpoint = 'nodes';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?depth=${depth}&skip=${skip}&limit=${limit}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -37,12 +57,12 @@ export async function getNode(nodeId: string, depth: number = 1) {
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?node_uri=${encodeURIComponent(uri)}&depth=${depth}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
 
-export async function updateNode(node: any, overwrite: boolean = true) {
+export async function updateNode(node: NodeUpdate, overwrite: boolean = true) {
 	const endpoint = 'node';
 	let doOverwrite = 'false';
 	if (overwrite) {
@@ -54,7 +74,13 @@ export async function updateNode(node: any, overwrite: boolean = true) {
 	// Resolve URI — prefer node.uri, fall back to node.id for backwards compat
 	const resolvedUri = getBackendUri(node.uri ?? node.id);
 	// Strip frontend-only fields that backend models don't accept
-	const { id: _id, nodeType: _nodeType, position: _position, description: _description, ...nodePayload } = node;
+	const {
+		id: _id,
+		nodeType: _nodeType,
+		position: _position,
+		description: _description,
+		...nodePayload
+	} = node;
 	nodePayload.uri = resolvedUri;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -64,7 +90,7 @@ export async function updateNode(node: any, overwrite: boolean = true) {
 		body: JSON.stringify(nodePayload)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }
@@ -80,7 +106,7 @@ export async function deleteNode(nodeId: string): Promise<Response> {
 		}
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing DELETE request ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 	return response;
 }
@@ -95,7 +121,7 @@ export async function getNodesByClass(
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?type_uri=${encodeURIComponent(nodeClass)}&depth=${depth}&skip=${skip}&limit=${limit}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -109,7 +135,10 @@ export async function getNodesByClass(
  * @returns Promise resolving to array of all nodes
  */
 export async function getAllNodes(depth: number = 1, pageSize: number = 100) {
-	return fetchAllPages((d, skip, limit) => getNodes(d, skip, limit), depth, pageSize);
+	// Backend B3.10 fills every page but the last (F8.6)
+	return fetchAllPages((d, skip, limit) => getNodes(d, skip, limit), depth, pageSize, {
+		shortPageEnds: true
+	});
 }
 
 /**
@@ -129,19 +158,32 @@ export async function getAllNodesByClass(
 	return fetchAllPages(
 		(d, skip, limit) => getNodesByClass(nodeClass, d, skip, limit),
 		depth,
-		pageSize
+		pageSize,
+		{ shortPageEnds: true }
 	);
 }
 
-export async function createAbstractNode(nodeId: string, nodeName: string, description: string) {
+export async function createAbstractNode(
+	nodeId: string,
+	nodeName: string,
+	description: string,
+	assetType?: string
+) {
 	const endpoint = 'asset';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const data = {
+	const data: {
+		uri: string;
+		label: string;
+		assetDescription: string;
+		assetType?: string;
+		assetProperties: NodeUri[];
+	} = {
 		uri: getBackendUri(nodeId),
 		label: nodeName,
 		assetDescription: description,
 		assetProperties: []
 	};
+	if (assetType) data.assetType = assetType;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
 		headers: {
@@ -150,33 +192,23 @@ export async function createAbstractNode(nodeId: string, nodeName: string, descr
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
 
+/**
+ * Links a property to an asset. Sends only the link, as a partial update that adds it to the
+ * asset's properties (`POST /kg/node?overwrite=false`), so the asset's other fields and links
+ * written meanwhile stay as stored.
+ */
 export async function addPropertyToAssetNode(nodeId: string, propertyURI: string) {
-	const endpoint = 'asset';
-	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const asset = await getNode(nodeId);
-	if (!asset) {
-		throw new Error('Node not found');
-	}
-	if (!asset.assetProperties) {
-		asset.assetProperties = [];
-	}
-	asset.assetProperties.push({ uri: getBackendUri(propertyURI) });
-	const response = await authenticatedFetch(url, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify(asset)
-	});
-	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
-	}
-	return response.json();
+	return updateNode({ uri: nodeId, assetProperties: [{ uri: getBackendUri(propertyURI) }] }, false);
+}
+
+// A value to send: 0 and false are values; only a missing or empty one is left out
+function isPresent(value: unknown): boolean {
+	return value !== undefined && value !== null && value !== '';
 }
 
 export async function createAbstractPropertyNode(newProperty: AbstractAssetProperty) {
@@ -187,21 +219,25 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		label: string;
 		propertyName: string;
 		propertyDescription: string;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
+		propertyConnection?: { uri: string };
 	} = {
 		uri: getBackendUri(newProperty.id),
 		label: newProperty.propertyName,
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description
 	};
-	if (newProperty.propertyValue) {
+	if (newProperty.propertyConnection?.uri) {
+		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
+	}
+	if (isPresent(newProperty.propertyValue)) {
 		data.propertyValue = newProperty.propertyValue;
 	}
-	if (newProperty.propertyValueTimestamp) {
+	if (isPresent(newProperty.propertyValueTimestamp)) {
 		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	}
 	if (newProperty.propertySemanticID) {
@@ -226,12 +262,17 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
 
-export async function createStreamingPropertyNode(newProperty: StreamingProperty) {
+// The create form requires a connection for streaming and timeseries properties. The path is
+// optional (a message that is a plain number is the value): an empty or blank one is left out,
+// as the backend refuses it
+export async function createStreamingPropertyNode(
+	newProperty: StreamingProperty & { propertyConnection: NodeUri }
+) {
 	const endpoint = 'streaming_property';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const data: {
@@ -240,10 +281,10 @@ export async function createStreamingPropertyNode(newProperty: StreamingProperty
 		propertyName: string;
 		propertyDescription: string;
 		propertyConnection: { uri: string };
-		streamingPath: string;
+		streamingPath?: string;
 		streamingTopic: string;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -253,11 +294,12 @@ export async function createStreamingPropertyNode(newProperty: StreamingProperty
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description,
 		propertyConnection: { uri: getBackendUri(newProperty.propertyConnection.uri) },
-		streamingPath: newProperty.streamingPath,
 		streamingTopic: newProperty.streamingTopic
 	};
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (newProperty.streamingPath?.trim()) data.streamingPath = newProperty.streamingPath;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
@@ -280,12 +322,14 @@ export async function createStreamingPropertyNode(newProperty: StreamingProperty
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
 
-export async function createTimeseriesPropertyNode(newProperty: TimeseriesProperty) {
+export async function createTimeseriesPropertyNode(
+	newProperty: TimeseriesProperty & { propertyConnection: NodeUri }
+) {
 	const endpoint = 'timeseries_property';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const data: {
@@ -295,12 +339,12 @@ export async function createTimeseriesPropertyNode(newProperty: TimeseriesProper
 		propertyDescription: string;
 		propertyConnection: { uri: string };
 		query?: string;
-		propertyIdentifiers?: Record<string, any>;
-		timeseriesIdentifiers?: Record<string, any>;
+		propertyIdentifiers?: Record<string, unknown>;
+		timeseriesIdentifiers?: Record<string, unknown>;
 		timeseriesRetrievalMethod?: string;
-		timeseriesTags?: Record<string, any>;
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		timeseriesTags?: Record<string, unknown>;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -323,8 +367,9 @@ export async function createTimeseriesPropertyNode(newProperty: TimeseriesProper
 	if (newProperty.timeseriesTags) {
 		data.timeseriesTags = newProperty.timeseriesTags;
 	}
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
@@ -347,7 +392,7 @@ export async function createTimeseriesPropertyNode(newProperty: TimeseriesProper
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -361,10 +406,10 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		propertyName: string;
 		propertyDescription: string;
 		query?: string;
-		propertyIdentifiers?: Record<string, any>;
+		propertyIdentifiers?: Record<string, unknown>;
 		propertyConnection?: { uri: string };
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -379,13 +424,15 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 	if (newProperty.propertyConnection?.uri) {
 		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
 	}
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
-	if (newProperty.propertyDataType) data.propertyDataType = { uri: newProperty.propertyDataType.uri };
+	if (newProperty.propertyDataType)
+		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
 	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -393,7 +440,7 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -410,8 +457,8 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		key: string;
 		urlMode?: string;
 		propertyConnection?: { uri: string };
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -427,13 +474,15 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 	if (newProperty.propertyConnection?.uri) {
 		data.propertyConnection = { uri: getBackendUri(newProperty.propertyConnection.uri) };
 	}
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
-	if (newProperty.propertyDataType) data.propertyDataType = { uri: newProperty.propertyDataType.uri };
+	if (newProperty.propertyDataType)
+		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
 	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -443,15 +492,25 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
 
-export async function createSINDITKGNode(uri: string, label: string, assetIds?: string[], connectionIds?: string[]) {
+export async function createSINDITKGNode(
+	uri: string,
+	label: string,
+	assetIds?: string[],
+	connectionIds?: string[]
+) {
 	const endpoint = 'sindit_kg';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const data: any = {
+	const data: {
+		uri: string;
+		label: string;
+		assets?: NodeUri[];
+		dataConnections?: NodeUri[];
+	} = {
 		uri: getBackendUri(uri),
 		label
 	};
@@ -467,12 +526,17 @@ export async function createSINDITKGNode(uri: string, label: string, assetIds?: 
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
 
-export async function createPropertyCollectionNode(newProperty: PropertyCollection) {
+/** A collection to create; an entry is a reference, a property, or a plain id or URI string. */
+export type NewPropertyCollection = Omit<PropertyCollection, 'collectionProperties'> & {
+	collectionProperties?: (Property | NodeUri | string)[];
+};
+
+export async function createPropertyCollectionNode(newProperty: NewPropertyCollection) {
 	const endpoint = 'property_collection';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	const data: {
@@ -480,9 +544,9 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		label: string;
 		propertyName: string;
 		propertyDescription: string;
-		collectionProperties: any[];
-		propertyValue?: string;
-		propertyValueTimestamp?: string;
+		collectionProperties: (Property | NodeUri)[];
+		propertyValue?: StoredValue;
+		propertyValueTimestamp?: string | number;
 		propertySemanticID?: { uri: string };
 		propertyDataType?: { uri: string };
 		propertyUnit?: { uri: string };
@@ -492,18 +556,24 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		propertyName: newProperty.propertyName,
 		propertyDescription: newProperty.description,
 		collectionProperties: newProperty.collectionProperties
-			? (newProperty.collectionProperties as any[]).map((p) =>
-					'uri' in p ? p : { uri: getBackendUri((p as any).id ?? p) }
-			  )
+			? newProperty.collectionProperties.map((p) =>
+					typeof p === 'string'
+						? { uri: getBackendUri(p) }
+						: 'uri' in p
+							? p
+							: { uri: getBackendUri(p.id) }
+				)
 			: []
 	};
-	if (newProperty.propertyValue) data.propertyValue = newProperty.propertyValue;
-	if (newProperty.propertyValueTimestamp) data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
+	if (isPresent(newProperty.propertyValue)) data.propertyValue = newProperty.propertyValue;
+	if (isPresent(newProperty.propertyValueTimestamp))
+		data.propertyValueTimestamp = newProperty.propertyValueTimestamp;
 	if (newProperty.propertySemanticID) {
 		const semId = newProperty.propertySemanticID;
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
-	if (newProperty.propertyDataType) data.propertyDataType = { uri: newProperty.propertyDataType.uri };
+	if (newProperty.propertyDataType)
+		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
 	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
@@ -511,7 +581,7 @@ export async function createPropertyCollectionNode(newProperty: PropertyCollecti
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -550,7 +620,7 @@ export async function createConnectionNode(
 		body: JSON.stringify(data)
 	});
 	if (!response.ok) {
-		throw new Error('Error performing POST request');
+		throw await createFailed(response, url);
 	}
 	return response.json();
 }
@@ -569,7 +639,7 @@ export async function getRelationships(skip: number = 0, limit: number = 10) {
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?skip=${skip}&limit=${limit}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -585,10 +655,11 @@ export async function getAllRelationships(pageSize: number = 100): Promise<Relat
 	const raw = await fetchAllPages(
 		(d, skip, limit) => getRelationships(skip, limit),
 		1, // depth is not used for relationships, pass dummy value
-		pageSize
+		pageSize,
+		{ shortPageEnds: true }
 	);
 	// Map backend fields (uri, class_uri) to frontend fields (id, nodeType)
-	return (raw as any[]).map((rel) => ({
+	return (raw as BackendRelationship[]).map((rel) => ({
 		...rel,
 		id: getNodeIdFromBackendUri(rel.uri),
 		nodeType: getNodeClassTypeFromBackendClassUri(rel.class_uri) as RelationshipNodeType
@@ -607,7 +678,7 @@ export async function getRelationshipsByNode(nodeId: string): Promise<Relationsh
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?node_uri=${encodeURIComponent(uri)}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -622,7 +693,13 @@ export async function createRelationship(relationship: Relationship) {
 	const endpoint = 'relationship';
 	const url = `${API_BASE_ENDPOINT}/${endpoint}`;
 	// Transform payload to match backend RDFModel: use uri instead of id, strip frontend-only fields
-	const { id, nodeType, class_uri: _classUri, ...relPayload } = relationship as any;
+	const {
+		id,
+		nodeType: _nodeType,
+		class_uri: _classUri,
+		...fields
+	} = relationship as Relationship & { class_uri?: string };
+	const relPayload: Record<string, unknown> = fields;
 	if (id) relPayload.uri = getBackendUri(id);
 	// Do NOT send class_uri — backend sets it from AbstractRelationship.CLASS_URI automatically
 	const response = await authenticatedFetch(url, {
@@ -633,7 +710,7 @@ export async function createRelationship(relationship: Relationship) {
 		body: JSON.stringify(relPayload)
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing POST request ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 	return response.json();
 }
@@ -644,7 +721,7 @@ export async function deleteRelationship(relationshipId: string): Promise<void> 
 	const url = `${API_BASE_ENDPOINT}/${endpoint}?relationship_uri=${encodeURIComponent(uri)}`;
 	const response = await authenticatedFetch(url, { method: 'DELETE' });
 	if (!response.ok) {
-		throw new Error(`Error deleting relationship: ${response.statusText}`);
+		throw await requestFailed(response, url);
 	}
 }
 

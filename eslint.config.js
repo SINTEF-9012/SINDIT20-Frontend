@@ -15,7 +15,9 @@ export default [
 		languageOptions: {
 			globals: {
 				...globals.browser,
-				...globals.node
+				...globals.node,
+				// Set by `define` in vite.config.ts; declared in src/app.d.ts.
+				__APP_VERSION__: 'readonly'
 			}
 		}
 	},
@@ -28,6 +30,29 @@ export default [
 		}
 	},
 	{
-		ignores: ['build/', '.svelte-kit/', 'dist/']
+		rules: {
+			// A leading underscore marks a value left out on purpose (e.g. a field dropped by destructuring).
+			'@typescript-eslint/no-unused-vars': [
+				'error',
+				{
+					argsIgnorePattern: '^_',
+					varsIgnorePattern: '^_',
+					caughtErrorsIgnorePattern: '^_',
+					destructuredArrayIgnorePattern: '^_'
+				}
+			],
+			'no-restricted-syntax': [
+				'error',
+				{
+					// d3 selection.html() parses its argument as HTML; graph data must never reach it.
+					selector: "CallExpression[callee.property.name='html'][arguments.length>0]",
+					message:
+						'Do not set HTML from strings (d3 .html()); build DOM nodes or use .text() so data is shown as text.'
+				}
+			]
+		}
+	},
+	{
+		ignores: ['build/', '.svelte-kit/', 'dist/', 'coverage/']
 	}
 ];

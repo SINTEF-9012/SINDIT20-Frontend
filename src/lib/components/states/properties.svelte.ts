@@ -1,13 +1,16 @@
 import { getContext, setContext } from 'svelte';
-import { env } from '$env/dynamic/public';
+import { getBackendUri, getNodeDisplayName } from '$lib/utils/uri';
 import { writable, get } from 'svelte/store';
 import { getToastState } from './toast-state.svelte';
+import { failureText } from '$lib/errors';
 import type {
 	Property,
 	AbstractAssetProperty,
 	DatabaseProperty,
 	StreamingProperty,
+	TimeseriesProperty,
 	S3ObjectProperty,
+	PropertyCollection,
 	PropertyNodeType,
 	NodeUri
 } from '$lib/types';
@@ -18,6 +21,60 @@ import {
 	addPropertyToAssetNode as addPropertyToAssetNodeQuery,
 	updateNode as updateNodeQuery
 } from '$apis/sindit-backend/kg';
+
+/**
+ * A property node as the loader hands it on. The backend leaves out every field that has no
+ * value (all of them are optional in its property models), so only the URI is always there.
+ */
+type LoadedPropertyNode = LoadedDatabaseProperty & {
+	streamingTopic?: string;
+	streamingPath?: string;
+	bucket?: string;
+	key?: string;
+	collectionProperties?: PropertyCollection['collectionProperties'];
+};
+
+/** The fields the new-property form gives `createProperty`. */
+export type NewPropertyInput = {
+	propertyName: string;
+	description: string;
+	propertyDataType: NodeUri;
+	propertyUnit: NodeUri;
+	propertyConnection: NodeUri;
+	streamingTopic: string;
+	streamingPath: string;
+	propertyValue?: string;
+};
+
+/** A database or timeseries property as the backend returns it. */
+type LoadedDatabaseProperty = {
+	uri: string;
+	label?: string;
+	propertyName?: string;
+	propertyDescription?: string;
+	description?: string;
+	propertyDataType?: NodeUri;
+	propertyUnit?: NodeUri;
+	propertySemanticID?: NodeUri | string;
+	propertyConnection?: NodeUri;
+	propertyValue?: Property['propertyValue'];
+	propertyValueTimestamp?: Property['propertyValueTimestamp'];
+	query?: string;
+	propertyIdentifiers?: DatabaseProperty['propertyIdentifiers'];
+	timeseriesIdentifiers?: TimeseriesProperty['timeseriesIdentifiers'];
+	timeseriesRetrievalMethod?: string;
+	timeseriesTags?: TimeseriesProperty['timeseriesTags'];
+};
+
+/** The description of a loaded property: the backend's field, or the frontend's, or none. */
+function loadedDescription(node: LoadedDatabaseProperty): string {
+	return node.propertyDescription ?? node.description ?? '';
+}
+
+/** The connection reference of a property, left out when the property has none. */
+function connectionRef(connectionURI?: string): { propertyConnection?: NodeUri } {
+	return connectionURI ? { propertyConnection: { uri: connectionURI } } : {};
+}
 
 export class Properties {
 	properties = writable<Property[]>([]); // PropertyNodes
@@ -40,8 +97,8 @@ export class Properties {
 		propertyDataTypeURI?: string,
 		propertyUnitURI?: string,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	): Property {
 		if (!id) {
 			id = crypto.randomUUID();
@@ -65,11 +122,11 @@ export class Properties {
 	private abstractAssetPropertyObject(
 		propertyName: string,
 		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	): AbstractAssetProperty {
 		const property = this.propertyObject(
 			propertyName,
@@ -88,15 +145,16 @@ export class Properties {
 	}
 
 	private databasePropertyObject(
-		query: string,
+		query: string | undefined,
 		propertyName: string,
 		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
-		connectionURI: string,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
+		connectionURI: string | undefined,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
+		propertyIdentifiers?: DatabaseProperty['propertyIdentifiers']
 	): DatabaseProperty {
 		const property = this.propertyObject(
 			propertyName,
@@ -110,10 +168,9 @@ export class Properties {
 		return {
 			...property,
 			nodeType: 'DatabaseProperty',
-			propertyConnection: {
-				uri: connectionURI
-			},
-			query
+			...connectionRef(connectionURI),
+			query,
+			propertyIdentifiers
 		};
 	}
 
@@ -122,12 +179,12 @@ export class Properties {
 		streamingPath: string,
 		propertyName: string,
 		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
-		connectionURI: string,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
+		connectionURI: string | undefined,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	): StreamingProperty {
 		const property = this.propertyObject(
 			propertyName,
@@ -143,21 +200,19 @@ export class Properties {
 			nodeType: 'StreamingProperty',
 			streamingTopic,
 			streamingPath,
-			propertyConnection: {
-				uri: connectionURI
-			}
+			...connectionRef(connectionURI)
 		};
 	}
 
 	private s3PropertyObject(
 		bucket: string,
 		key: string,
-		connectionURI: string,
+		connectionURI: string | undefined,
 		propertyName: string,
 		description: string,
 		id?: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	): S3ObjectProperty {
 		const property = this.propertyObject(
 			propertyName,
@@ -171,9 +226,7 @@ export class Properties {
 		return {
 			...property,
 			nodeType: 'S3ObjectProperty',
-			propertyConnection: {
-				uri: connectionURI
-			},
+			...connectionRef(connectionURI),
 			bucket,
 			key
 		};
@@ -189,6 +242,7 @@ export class Properties {
 		| Property
 		| AbstractAssetProperty
 		| DatabaseProperty
+		| TimeseriesProperty
 		| StreamingProperty
 		| S3ObjectProperty
 		| undefined {
@@ -208,19 +262,19 @@ export class Properties {
 		}
 	}
 
-	updatePropertyBackend(new_property: Property) {
+	async updatePropertyBackend(new_property: Property) {
 		try {
 			// Map frontend-only fields to backend field names before sending.
 			// Backend AbstractAssetProperty uses propertyDescription (not description)
 			// and does not accept position or nodeType (extra="forbid").
-			const { description, position: _position, nodeType: _nodeType, ...rest } = new_property as any;
+			const { description, position: _position, nodeType: _nodeType, ...rest } = new_property;
 			const payload = {
 				...rest,
 				propertyDescription: description ?? ''
 			};
-			updateNodeQuery(payload);
+			await updateNodeQuery(payload);
 		} catch (error) {
-			this.toastState.add('Failed to update property node', error as string, 'error');
+			this.toastState.add('Failed to update property node', failureText(error), 'error');
 		}
 	}
 
@@ -236,22 +290,24 @@ export class Properties {
 		this.properties.update((properties) => [...properties, property]);
 	}
 
-	addPropertyNode(class_type: PropertyNodeType, node: any) {
+	addPropertyNode(class_type: PropertyNodeType, backendNode: Record<string, unknown>) {
+		const node = backendNode as LoadedPropertyNode;
 		let propertyName = '';
 		if (node.propertyName) {
 			propertyName = node.propertyName;
 		} else {
-			propertyName = node.label;
+			propertyName = getNodeDisplayName(node);
 		}
 		if (class_type === 'AbstractAssetProperty') {
 			this.addAbstractAssetProperty(
 				node.uri,
 				propertyName,
-				node.description,
+				loadedDescription(node),
 				node.propertyDataType?.uri,
 				node.propertyUnit?.uri,
 				node.propertyValue,
-				node.propertyValueTimestamp
+				node.propertyValueTimestamp,
+				node.propertySemanticID
 			);
 		} else if (class_type === 'StreamingProperty') {
 			this.addStreamingProperty(
@@ -259,41 +315,44 @@ export class Properties {
 				node.streamingTopic,
 				node.streamingPath,
 				propertyName,
-				node.propertyDescription,
+				loadedDescription(node),
 				node.propertyDataType?.uri,
 				node.propertyUnit?.uri,
-				node.propertyConnection.uri,
+				node.propertyConnection?.uri,
 				node.propertyValue,
-				node.propertyValueTimestamp
+				node.propertyValueTimestamp,
+				node.propertySemanticID
 			);
+		} else if (class_type === 'DatabaseProperty' || class_type === 'TimeseriesProperty') {
+			this.addDatabaseProperty(class_type, node, propertyName);
 		} else if (class_type === 'S3ObjectProperty') {
 			this.addS3Property(
 				node.uri,
 				node.bucket,
 				node.key,
 				propertyName,
-				node.description,
-				node.propertyConnection.uri,
+				loadedDescription(node),
+				node.propertyConnection?.uri,
 				node.propertyValue,
-				node.propertyValueTimestamp
+				node.propertyValueTimestamp,
+				node.propertySemanticID
 			);
 		} else if (class_type === 'PropertyCollection') {
 			// Add PropertyCollection to properties state so lookups and UI can resolve labels
-			const propertyName = node.propertyName || node.label || node.uri || 'PropertyCollection';
 			const newProperty = {
 				id: node.uri,
 				nodeType: 'PropertyCollection',
 				propertyName,
 				description: node.description || node.propertyDescription || '',
 				collectionProperties: node.collectionProperties || []
-			} as any;
+			} as PropertyCollection;
 			this.addProperty(newProperty);
 		} else {
 			throw new Error(`Invalid property node type '${class_type}'`);
 		}
 	}
 
-	createProperty(class_type: PropertyNodeType, assetNodeId: string, node: any) {
+	createProperty(class_type: PropertyNodeType, assetNodeId: string, node: NewPropertyInput) {
 		if (class_type === 'AbstractAssetProperty') {
 			return this.createAbstractAssetProperty(
 				assetNodeId,
@@ -322,41 +381,77 @@ export class Properties {
 	addAbstractAssetProperty(
 		id: string,
 		propertyName: string,
-		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		description: string | undefined,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
+		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.abstractAssetPropertyObject(
 			propertyName,
-			description,
+			description ?? '',
 			propertyDataTypeURI,
 			propertyUnitURI,
 			id,
 			propertyValue,
 			propertyValueTimestamp
 		);
+		if (propertySemanticID) newProperty.propertySemanticID = propertySemanticID;
 		this.addProperty(newProperty);
+	}
+
+	/** Adds a loaded database or timeseries property (`node` as the backend returns it). */
+	addDatabaseProperty(
+		class_type: 'DatabaseProperty' | 'TimeseriesProperty',
+		node: LoadedDatabaseProperty,
+		propertyName: string
+	) {
+		const property = this.databasePropertyObject(
+			node.query,
+			propertyName,
+			loadedDescription(node),
+			node.propertyDataType?.uri,
+			node.propertyUnit?.uri,
+			node.propertyConnection?.uri,
+			node.uri,
+			node.propertyValue,
+			node.propertyValueTimestamp,
+			node.propertyIdentifiers
+		);
+		if (node.propertySemanticID) property.propertySemanticID = node.propertySemanticID;
+		if (class_type === 'DatabaseProperty') {
+			this.addProperty(property);
+		} else {
+			const timeseries: TimeseriesProperty = {
+				...property,
+				nodeType: 'TimeseriesProperty',
+				timeseriesIdentifiers: node.timeseriesIdentifiers,
+				timeseriesRetrievalMethod: node.timeseriesRetrievalMethod,
+				timeseriesTags: node.timeseriesTags
+			};
+			this.addProperty(timeseries);
+		}
 	}
 
 	async addStreamingProperty(
 		id: string,
-		streamingTopic: string,
-		streamingPath: string,
+		streamingTopic: string | undefined,
+		streamingPath: string | undefined,
 		propertyName: string,
-		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
-		connectionURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		description: string | undefined,
+		propertyDataTypeURI: string | undefined,
+		propertyUnitURI: string | undefined,
+		connectionURI: string | undefined,
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
+		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.streamingPropertyObject(
-			streamingTopic,
-			streamingPath,
+			streamingTopic ?? '',
+			streamingPath ?? '',
 			propertyName,
-			description,
+			description ?? '',
 			propertyDataTypeURI,
 			propertyUnitURI,
 			connectionURI,
@@ -364,30 +459,33 @@ export class Properties {
 			propertyValue,
 			propertyValueTimestamp
 		);
+		if (propertySemanticID) newProperty.propertySemanticID = propertySemanticID;
 		this.addProperty(newProperty);
 		// Streaming functionality removed - the /kg/stream API is experimental
 	}
 
 	async addS3Property(
 		id: string,
-		bucket: string,
-		key: string,
+		bucket: string | undefined,
+		key: string | undefined,
 		propertyName: string,
-		description: string,
-		connectionURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		description: string | undefined,
+		connectionURI: string | undefined,
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
+		propertySemanticID?: Property['propertySemanticID']
 	) {
 		const newProperty = this.s3PropertyObject(
-			bucket,
-			key,
+			bucket ?? '',
+			key ?? '',
 			connectionURI,
 			propertyName,
-			description,
+			description ?? '',
 			id,
 			propertyValue,
 			propertyValueTimestamp
 		);
+		if (propertySemanticID) newProperty.propertySemanticID = propertySemanticID;
 		this.addProperty(newProperty);
 	}
 
@@ -397,8 +495,8 @@ export class Properties {
 		description: string,
 		propertyDataTypeURI: string,
 		propertyUnitURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	) {
 		const newProperty = this.abstractAssetPropertyObject(
 			propertyName,
@@ -414,9 +512,9 @@ export class Properties {
 			this.addProperty(newProperty);
 			await createAbstractAssetPropertyQuery(newProperty);
 			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function! (See create-new-node-property.svelte)
+			// Property needs to be added to the asset node outside this function!
 		} catch (error) {
-			this.toastState.add('Failed to create property node', error as string, 'error');
+			this.toastState.add('Failed to create property node', failureText(error), 'error');
 			this.deleteProperty(newProperty.id);
 			ok = false;
 		}
@@ -433,8 +531,8 @@ export class Properties {
 		propertyDataTypeURI: string,
 		propertyUnitURI: string,
 		connectionURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	) {
 		const newProperty = this.streamingPropertyObject(
 			streamingTopic,
@@ -451,11 +549,14 @@ export class Properties {
 		let ok = true;
 		try {
 			this.addProperty(newProperty);
-			await createStreamingPropertyQuery(newProperty);
+			await createStreamingPropertyQuery({
+				...newProperty,
+				propertyConnection: { uri: connectionURI }
+			});
 			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function! (See create-new-node-property.svelte)
+			// Property needs to be added to the asset node outside this function!
 		} catch (error) {
-			this.toastState.add('Failed to create property node', error as string, 'error');
+			this.toastState.add('Failed to create property node', failureText(error), 'error');
 			this.deleteProperty(newProperty.id);
 			ok = false;
 		}
@@ -470,8 +571,8 @@ export class Properties {
 		propertyName: string,
 		description: string,
 		connectionURI: string,
-		propertyValue?: string,
-		propertyValueTimestamp?: string
+		propertyValue?: Property['propertyValue'],
+		propertyValueTimestamp?: Property['propertyValueTimestamp']
 	) {
 		const newProperty = this.s3PropertyObject(
 			bucket,
@@ -488,9 +589,9 @@ export class Properties {
 			this.addProperty(newProperty);
 			await createS3PropertyQuery(newProperty);
 			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function! (See create-new-node-property.svelte)
+			// Property needs to be added to the asset node outside this function!
 		} catch (error) {
-			this.toastState.add('Failed to create property node', error as string, 'error');
+			this.toastState.add('Failed to create property node', failureText(error), 'error');
 			this.deleteProperty(newProperty.id);
 			ok = false;
 		}
@@ -501,20 +602,11 @@ export class Properties {
 	// Get properties by their IDs
 	getProperties(ids: NodeUri[]): Property[] {
 		const properties = get(this.properties);
-		//const uris = ids.map((id) => getNodeIdFromBackendUri(id.uri));
-		// Normalize IDs: for backend API URIs, strip API base; for ontology URIs, strip protocol; otherwise return as-is
-		const API_BASE_URI = env.PUBLIC_SINDIT_BACKEND_API_BASE_URI;
-		const normalizeUriToId = (uri: string): string => {
-			if (API_BASE_URI && uri.startsWith(API_BASE_URI)) {
-				return uri.slice(API_BASE_URI.length);
-			}
-			if (uri.startsWith('http://') || uri.startsWith('https://')) {
-				return uri.replace(/^https?:\/\//, '');
-			}
-			return uri;
-		};
-		const idsNormalized = ids.map((id) => normalizeUriToId(id.uri));
-		return properties.filter((property) => idsNormalized.includes(property.id));
+		// A property matches a reference when both denote the same backend URI: loaded
+		// properties are stored under their full URI, others under a short id read relative to
+		// the base URI (http://x/p and https://x/p are different nodes)
+		const wanted = new Set(ids.map((id) => getBackendUri(id.uri)));
+		return properties.filter((property) => wanted.has(getBackendUri(property.id)));
 	}
 }
 

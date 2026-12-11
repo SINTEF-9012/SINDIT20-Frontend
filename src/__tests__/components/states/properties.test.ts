@@ -1,7 +1,6 @@
 import { describe, it, vi, expect, beforeEach } from 'vitest';
 import { Properties } from '$lib/components/states/properties.svelte';
 import type { PropertyNodeType, NodeUri } from '$lib/types';
-import { property } from 'three/webgpu';
 
 // Mock Toast State
 vi.mock('$lib/components/states/toast-state.svelte', () => {
@@ -91,5 +90,89 @@ describe('Properties State', () => {
 		expect(properties[0]).to.have.property('description', node3.propertyDescription);
 		expect(properties[0]).to.have.property('propertyValue', node3.propertyValue);
 		expect(properties[0]).to.have.property('nodeType', propertyNodeType);
+	});
+
+	it('keeps the semantic id of loaded generic, streaming and S3 properties', () => {
+		const semanticID = { uri: 'urn:example:speed' };
+		propertiesState.addPropertyNode('AbstractAssetProperty', {
+			...node1,
+			uri: 'http://ws/speed',
+			propertySemanticID: semanticID
+		});
+		propertiesState.addPropertyNode('StreamingProperty', {
+			...node3,
+			uri: 'http://ws/level',
+			propertySemanticID: semanticID
+		});
+		propertiesState.addPropertyNode('S3ObjectProperty', {
+			uri: 'http://ws/report',
+			propertyName: 'Report',
+			bucket: 'b',
+			key: 'k',
+			propertySemanticID: 'urn:example:report'
+		});
+		propertiesState.addPropertyNode('AbstractAssetProperty', { ...node2, uri: 'http://ws/plain' });
+
+		const byId = Object.fromEntries(
+			propertiesState.getAllProperties().map((p) => [p.id, p.propertySemanticID])
+		);
+		expect(byId).toEqual({
+			'http://ws/speed': semanticID,
+			'http://ws/level': semanticID,
+			'http://ws/report': 'urn:example:report',
+			'http://ws/plain': undefined
+		});
+		expect(propertiesState.getAllProperties()[3]).not.toHaveProperty('propertySemanticID');
+	});
+
+	// F6.4: the backend leaves out every property field without a value; only the URI is sure.
+	it('loads properties of every type that have nothing but a URI', () => {
+		const types: PropertyNodeType[] = [
+			'AbstractAssetProperty',
+			'StreamingProperty',
+			'DatabaseProperty',
+			'TimeseriesProperty',
+			'S3ObjectProperty',
+			'PropertyCollection'
+		];
+		types.forEach((type) =>
+			expect(() =>
+				propertiesState.addPropertyNode(type, { uri: `http://ws/${type}` })
+			).not.toThrow()
+		);
+
+		const byType = Object.fromEntries(
+			propertiesState.getAllProperties().map((p) => [p.nodeType, p])
+		);
+		expect(Object.keys(byType)).toEqual(types);
+		for (const property of Object.values(byType)) {
+			expect(property.propertyName).toContain(property.nodeType);
+			expect(property.description).toBe('');
+		}
+		expect(byType.AbstractAssetProperty).toMatchObject({
+			propertyValue: '',
+			propertyDataType: { uri: '' },
+			propertyUnit: { uri: '' }
+		});
+		expect(byType.StreamingProperty).toMatchObject({ streamingTopic: '', streamingPath: '' });
+		expect(byType.S3ObjectProperty).toMatchObject({ bucket: '', key: '' });
+		expect(byType.PropertyCollection).toMatchObject({ collectionProperties: [] });
+		expect(byType.StreamingProperty).not.toHaveProperty('propertyConnection');
+	});
+
+	it('takes the description of a loaded property from the field the backend sends', () => {
+		propertiesState.addPropertyNode('AbstractAssetProperty', {
+			uri: 'http://ws/speed',
+			propertyDescription: 'Shaft speed'
+		});
+		propertiesState.addPropertyNode('S3ObjectProperty', {
+			uri: 'http://ws/report',
+			propertyDescription: 'Monthly report'
+		});
+
+		expect(propertiesState.getAllProperties().map((p) => p.description)).toEqual([
+			'Shaft speed',
+			'Monthly report'
+		]);
 	});
 });

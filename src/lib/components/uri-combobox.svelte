@@ -1,3 +1,7 @@
+<script context="module" lang="ts">
+	let instances = 0; // gives each combobox its own listbox id
+</script>
+
 <script lang="ts">
 	import { onDestroy, beforeUpdate } from 'svelte';
 
@@ -22,37 +26,47 @@
 	 * (e.g. unit search backed by the backend).
 	 * Should return Array<{ uri: string; label: string }>.
 	 */
-	export let searchFn: ((q: string) => Promise<Array<{ uri: string; label: string }>>) | null = null;
+	export let searchFn: ((q: string) => Promise<Array<{ uri: string; label: string }>>) | null =
+		null;
 
 	// ---- State ----
 	let inputEl: HTMLInputElement;
 	let wrapperEl: HTMLDivElement;
-	let query = '';          // tracks what the user is typing (may differ from value)
+	let query = value ?? ''; // what the user types (may differ from value); starts at the mounted value (FE-28)
 	let suggestions: Array<{ uri: string; label: string }> = [];
 	let open = false;
 	let activeIndex = -1;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-	let prevValue = value;  // track last externally-set value
+	let prevValue = value; // track last externally-set value
+	let searchRun = 0; // the latest search; an older one's answer is dropped (FE-46)
+	const listboxId = `uri-combobox-listbox-${++instances}`;
+	$: listShown = open && suggestions.length > 0;
 
 	// Sync query only when value is changed from outside (e.g. prefill / reset),
 	// not when the user is typing (which updates value via handleInput).
 	beforeUpdate(() => {
 		if (value !== prevValue) {
-			query = value;
+			query = value ?? '';
 			prevValue = value;
 		}
 	});
+
+	// An item may come without a label (or URI): it is matched on what it has
+	const lowered = (text: unknown) => (typeof text === 'string' ? text.toLowerCase() : '');
 
 	function filterStatic(q: string) {
 		if (!q.trim()) return staticItems.slice(0, 20);
 		const lower = q.toLowerCase();
 		return staticItems
-			.filter(
-				(item) =>
-					item.label.toLowerCase().includes(lower) ||
-					item.uri.toLowerCase().includes(lower)
-			)
+			.filter((item) => lowered(item.label).includes(lower) || lowered(item.uri).includes(lower))
 			.slice(0, 20);
+	}
+
+	/** Ends a pending search: its answer, if any, is dropped. */
+	function cancelSearch() {
+		searchRun++;
+		if (debounceTimer) clearTimeout(debounceTimer);
+		debounceTimer = null;
 	}
 
 	// Opens the full unfiltered list and highlights the current value if it's in the list.
@@ -65,7 +79,9 @@
 		if (focusInput) inputEl?.focus();
 		if (match >= 0) {
 			setTimeout(() => {
-				wrapperEl?.querySelector<HTMLElement>(`[data-idx="${match}"]`)?.scrollIntoView({ block: 'nearest' });
+				wrapperEl
+					?.querySelector<HTMLElement>(`[data-idx="${match}"]`)
+					?.scrollIntoView({ block: 'nearest' });
 			}, 0);
 		}
 	}
@@ -73,6 +89,7 @@
 	async function handleInput() {
 		value = query; // keep bound value in sync as user types
 		activeIndex = -1;
+		cancelSearch();
 
 		if (!query.trim()) {
 			// Cleared input — show the full list
@@ -81,19 +98,23 @@
 		}
 
 		if (searchFn) {
-			if (debounceTimer) clearTimeout(debounceTimer);
+			const run = searchRun;
+			const q = query;
 			debounceTimer = setTimeout(async () => {
+				debounceTimer = null;
+				let found: Array<{ uri: string; label: string }>;
 				try {
-					suggestions = await searchFn!(query);
+					found = await searchFn!(q);
 					// Fall back to static filter if searchFn returned nothing
-					if (suggestions.length === 0 && staticItems.length > 0) {
-						suggestions = filterStatic(query);
-					}
-					open = suggestions.length > 0;
+					if (found.length === 0 && staticItems.length > 0) found = filterStatic(q);
 				} catch {
-					suggestions = filterStatic(query);
-					open = suggestions.length > 0;
+					found = filterStatic(q);
 				}
+				// Typed on, cleared, picked an item or left meanwhile: this answer is stale
+				if (run !== searchRun) return;
+				suggestions = found;
+				activeIndex = -1; // the highlight belonged to the previous list
+				open = suggestions.length > 0;
 			}, 250);
 		} else {
 			suggestions = filterStatic(query);
@@ -103,6 +124,7 @@
 
 	function toggleOpen() {
 		if (open) {
+			cancelSearch(); // closed by the user: a pending search doesn't reopen it
 			open = false;
 		} else {
 			openFullList(true);
@@ -110,6 +132,7 @@
 	}
 
 	function selectItem(item: { uri: string; label: string }) {
+		cancelSearch();
 		value = item.uri;
 		query = item.uri;
 		prevValue = item.uri;
@@ -119,6 +142,12 @@
 	}
 
 	function handleKeyDown(e: KeyboardEvent) {
+		if (e.key === 'Escape') {
+			// Dismissed, also before a pending search answered: it doesn't open the list
+			cancelSearch();
+			open = false;
+			return;
+		}
 		if (!open) return;
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
@@ -126,26 +155,24 @@
 		} else if (e.key === 'ArrowUp') {
 			e.preventDefault();
 			activeIndex = Math.max(activeIndex - 1, 0);
-		} else if (e.key === 'Enter' && activeIndex >= 0) {
+		} else if (e.key === 'Enter' && suggestions[activeIndex]) {
 			e.preventDefault();
 			selectItem(suggestions[activeIndex]);
-		} else if (e.key === 'Escape') {
-			open = false;
 		}
 	}
 
-	function handleBlur(e: FocusEvent) {
+	function handleBlur() {
 		// Delay so click on suggestion registers first
 		setTimeout(() => {
 			if (!wrapperEl?.contains(document.activeElement)) {
+				// Left the field: a search still pending doesn't open the list again
+				cancelSearch();
 				open = false;
 			}
 		}, 150);
 	}
 
-	onDestroy(() => {
-		if (debounceTimer) clearTimeout(debounceTimer);
-	});
+	onDestroy(cancelSearch);
 </script>
 
 <div class="uri-combobox {className}" bind:this={wrapperEl}>
@@ -160,6 +187,10 @@
 			role="combobox"
 			aria-autocomplete="list"
 			aria-expanded={open}
+			aria-controls={listShown ? listboxId : undefined}
+			aria-activedescendant={listShown && activeIndex >= 0
+				? `${listboxId}-option-${activeIndex}`
+				: undefined}
 			autocomplete="off"
 			on:input={handleInput}
 			on:keydown={handleKeyDown}
@@ -191,11 +222,11 @@
 		</button>
 	</div>
 
-	{#if open && suggestions.length > 0}
-		<ul class="suggestions" role="listbox">
+	{#if listShown}
+		<ul class="suggestions" id={listboxId} role="listbox">
 			{#each suggestions as item, i}
-				<!-- svelte-ignore a11y-click-events-have-key-events -->
 				<li
+					id="{listboxId}-option-{i}"
 					class="suggestion-item"
 					class:active={i === activeIndex}
 					role="option"
@@ -204,7 +235,7 @@
 					on:mousedown|preventDefault={() => selectItem(item)}
 					on:mousemove={() => (activeIndex = i)}
 				>
-					<span class="suggestion-label">{item.label}</span>
+					<span class="suggestion-label">{item.label || item.uri}</span>
 					<span class="suggestion-uri">{item.uri}</span>
 				</li>
 			{/each}
@@ -235,7 +266,9 @@
 		border-radius: 8px 0 0 8px;
 		font-size: 14px;
 		color: #1e293b;
-		transition: border-color 0.15s, box-shadow 0.15s;
+		transition:
+			border-color 0.15s,
+			box-shadow 0.15s;
 		outline: none;
 		box-sizing: border-box;
 	}
@@ -269,7 +302,9 @@
 		border-radius: 0 8px 8px 0;
 		color: #64748b;
 		cursor: pointer;
-		transition: background 0.15s, color 0.15s;
+		transition:
+			background 0.15s,
+			color 0.15s;
 		flex-shrink: 0;
 	}
 

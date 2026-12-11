@@ -10,7 +10,11 @@ import { getContext, setContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { writable, get } from 'svelte/store';
 import { getNodeIdFromBackendUri as utilsGetNodeIdFromBackendUri } from '$lib/utils';
+import { isVisualizablePropertyType } from '$lib/utils/validators';
 import { createAbstractNode as createAbstractNodeQuery } from '$apis/sindit-backend/kg';
+
+// A stored node may also carry the pin the canvas wrote back (`fx`, `fy`)
+type StoredNode = VisualizableNode & { fx?: number | null; fy?: number | null };
 
 export class Nodes {
 	// Store for all visualizable nodes (excludes Connection)
@@ -194,13 +198,15 @@ export class Nodes {
 			this.visualizableNodes.update((nodes) => {
 				const index = nodes.findIndex((n) => n.id === id);
 				if (index !== -1) {
-					nodes[index] = {
-						...nodes[index],
+					const current: StoredNode = nodes[index];
+					const updated: StoredNode = {
+						...current,
 						position: { x: position.x, y: position.y },
 						// If fx/fy are provided, store them as well to remember pinned state
-						fx: position.fx !== undefined ? position.fx : nodes[index].fx,
-						fy: position.fy !== undefined ? position.fy : nodes[index].fy
+						fx: position.fx !== undefined ? position.fx : current.fx,
+						fy: position.fy !== undefined ? position.fy : current.fy
 					};
+					nodes[index] = updated;
 				}
 				return [...nodes];
 			});
@@ -311,12 +317,11 @@ export class Nodes {
 			this.toastState.add('Node not found', `Node "${id}" not found`, 'error');
 			return;
 		}
-		if (!asset.assetProperties) {
-			asset.assetProperties = [{ uri: property_uri }];
-		} else {
-			asset.assetProperties.push({ uri: property_uri });
-		}
-		this.updateAbstractAssetNode(id, asset);
+		// A new object, not the stored one changed in place: the canvas compares node objects
+		this.updateAbstractAssetNode(id, {
+			...asset,
+			assetProperties: [...(asset.assetProperties ?? []), { uri: property_uri }]
+		});
 	}
 
 	// Create a new AbstractAsset node (frontend and backend)
@@ -335,8 +340,12 @@ export class Nodes {
 			// API call to create a new AbstractNode in the backend
 			await createAbstractNodeQuery(newNode.id, newNode.nodeName, newNode.description);
 		} catch (error) {
-			this.toastState.add('Error creating AbstractAsset node', error as string, 'error');
-			this.deleteAbstractAssetNode(newNode.id);
+			// Takes back only the node this call added (one stored under the id before stays),
+			// without a message: the caller reports the failure and must not announce a node
+			// not created (FE-31)
+			this.visualizableNodes.update((nodes) => nodes.filter((n) => n !== newNode));
+			this.assets.update((assets) => assets.filter((a) => a !== newNode));
+			throw error;
 		}
 	}
 
@@ -437,13 +446,7 @@ export class Nodes {
 					// Find the corresponding property node (support all property types)
 					const propertyId = utilsGetNodeIdFromBackendUri(propertyRef.uri);
 					const propertyNode = allNodes.find(
-						(n) =>
-							(n.nodeType === 'AbstractAssetProperty' ||
-								n.nodeType === 'StreamingProperty' ||
-								n.nodeType === 'TimeseriesProperty' ||
-								n.nodeType === 'S3ObjectProperty' ||
-								n.nodeType === 'PropertyCollection') &&
-							n.id === propertyId
+						(n) => isVisualizablePropertyType(n.nodeType) && n.id === propertyId
 					);
 
 					if (propertyNode) {
@@ -487,7 +490,7 @@ export class Nodes {
 
 			// Create links between PropertyCollection and its contained properties
 			if (node.nodeType === 'PropertyCollection' && node.collectionProperties) {
-				node.collectionProperties.forEach((propertyRef, index) => {
+				node.collectionProperties.forEach((propertyRef) => {
 					// Handle both Property objects and NodeUri references
 					let propertyId: string | null = null;
 
@@ -498,18 +501,11 @@ export class Nodes {
 					} else if ('id' in propertyRef) {
 						// It's a Property object with direct id
 						propertyId = propertyRef.id;
-					} else {
 					}
 
 					if (propertyId) {
 						const propertyNode = allNodes.find(
-							(n) =>
-								(n.nodeType === 'AbstractAssetProperty' ||
-									n.nodeType === 'StreamingProperty' ||
-									n.nodeType === 'TimeseriesProperty' ||
-									n.nodeType === 'S3ObjectProperty' ||
-									n.nodeType === 'PropertyCollection') &&
-								n.id === propertyId
+							(n) => isVisualizablePropertyType(n.nodeType) && n.id === propertyId
 						);
 
 						if (propertyNode) {
@@ -521,19 +517,7 @@ export class Nodes {
 								linkWeight: 2,
 								linkDirection: 'right'
 							});
-						} else {
-							allNodes
-								.filter(
-									(n) =>
-										n.nodeType === 'AbstractAssetProperty' ||
-										n.nodeType === 'StreamingProperty' ||
-										n.nodeType === 'TimeseriesProperty' ||
-										n.nodeType === 'S3ObjectProperty' ||
-										n.nodeType === 'PropertyCollection'
-								)
-								.forEach((n) => {});
 						}
-					} else {
 					}
 				});
 			}
@@ -548,7 +532,7 @@ export class Nodes {
 		let hasChanges = false;
 
 		// Only set initial positions for nodes that don't have one
-		nodes.forEach((node) => {
+		nodes.forEach((node: StoredNode) => {
 			if (
 				!node.position ||
 				node.position.x === undefined ||

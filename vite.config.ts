@@ -1,19 +1,19 @@
 import { purgeCss } from 'vite-plugin-tailwind-purgecss';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vitest/config';
-import {svelteTesting} from '@testing-library/svelte/vite'
+import { svelteTesting } from '@testing-library/svelte/vite';
 import path from 'path';
 import pkg from './package.json';
 
 export default defineConfig({
 	plugins: [sveltekit(), purgeCss(), svelteTesting()],
 	define: {
-		'__APP_VERSION__': JSON.stringify(pkg.version)
+		__APP_VERSION__: JSON.stringify(pkg.version)
 	},
 	server: {
-		host: '0.0.0.0',  // Allow external connections
+		host: '0.0.0.0', // Allow external connections
 		strictPort: true,
-		port: 5173  // Change to your preferred port
+		port: 5173 // Change to your preferred port
 	},
 	resolve: {
 		alias: {
@@ -21,7 +21,7 @@ export default defineConfig({
 			$lib: path.resolve(__dirname, 'src/lib'),
 			$apis: path.resolve(__dirname, 'src/apis')
 		}
-	  },
+	},
 	test: {
 		environment: 'jsdom',
 		setupFiles: ['./vitest-setup.js'],
@@ -29,8 +29,8 @@ export default defineConfig({
 			provider: 'v8',
 			include: ['src/**/*.svelte', 'src/**/*.ts'],
 			exclude: ['src/__tests__/**'],
-			reporter: ['lcov', 'cobertura', "text"],
-			reportsDirectory: './coverage',
+			reporter: ['lcov', 'cobertura', 'text'],
+			reportsDirectory: './coverage'
 		}
-	},
+	}
 });

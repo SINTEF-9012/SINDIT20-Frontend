@@ -1,13 +1,26 @@
 import type { getNodesState } from '$lib/components/states/nodes-state.svelte';
 import type { getPropertiesState } from '$lib/components/states/properties.svelte';
 import type { getConnectionsState } from '$lib/components/states/connections.svelte';
-import type { PropertyNodeType } from '$lib/types';
-import { getNodeIdFromBackendUri, getNodeClassTypeFromUri } from '$lib/utils/uri';
+import type {
+	AbstractAsset,
+	NodeUri,
+	Property,
+	PropertyNodeType,
+	SINDITKG,
+	StoredValue,
+	VisualizableNode
+} from '$lib/types';
+import {
+	getNodeIdFromBackendUri,
+	getNodeClassTypeFromUri,
+	getNodeDisplayName
+} from '$lib/utils/uri';
 import {
 	isAssetNodeType,
 	isConnectionNodeType,
 	isPropertyNodeType,
 	isVisualizablePropertyType,
+	readConnectionFields,
 	type BackendNode
 } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
@@ -28,7 +41,8 @@ export function processNode(
 		if (isAssetNodeType(classType)) {
 			processAssetNode(node, nodeId, nodesState);
 		} else if (isConnectionNodeType(classType)) {
-			processConnectionNode(node, nodeId, connectionsState);
+			// Connections are known by their full URI, as the connections page loads them (FE-29)
+			processConnectionNode(node, node.uri, connectionsState);
 		} else if (isPropertyNodeType(classType)) {
 			processPropertyNode(node, nodeId, classType, nodesState, propertiesState);
 		} else if (classType === 'SINDITKG') {
@@ -42,6 +56,21 @@ export function processNode(
 }
 
 /**
+ * The node the canvas stores for a backend node, as the loader builds it, without a position;
+ * null for connections and other nodes the canvas doesn't draw.
+ */
+export function toVisualizableNode(node: BackendNode): VisualizableNode | null {
+	const classType = getNodeClassTypeFromUri(node.class_uri);
+	const nodeId = getNodeIdFromBackendUri(node.uri);
+	if (isAssetNodeType(classType)) return assetNodeObject(node, nodeId);
+	if (classType === 'SINDITKG') return sinditKGNodeObject(node, nodeId);
+	if (isPropertyNodeType(classType) && isVisualizablePropertyType(classType)) {
+		return createPropertyNodeObject(node, nodeId, classType);
+	}
+	return null;
+}
+
+/**
  * Process an AbstractAsset node
  */
 function processAssetNode(
@@ -49,17 +78,18 @@ function processAssetNode(
 	nodeId: string,
 	nodesState: ReturnType<typeof getNodesState>
 ): void {
-	const assetDescription = getNodeProperty(node, 'assetDescription', '');
-	const assetProperties = getNodeProperty(node, 'assetProperties');
-	const assetType = getNodeProperty(node, 'assetType');
+	nodesState.addVisualizableNode(assetNodeObject(node, nodeId));
+}
 
-	nodesState.addAbstractAssetNode(
-		nodeId,
-		node.label,
-		assetDescription,
-		assetProperties,
-		assetType
-	);
+function assetNodeObject(node: BackendNode, nodeId: string): AbstractAsset {
+	return {
+		id: nodeId,
+		nodeName: getNodeDisplayName(node),
+		description: getNodeProperty(node, 'assetDescription', ''),
+		nodeType: 'AbstractAsset',
+		assetProperties: getNodeProperty<NodeUri[]>(node, 'assetProperties') ?? [],
+		assetType: getNodeProperty<string>(node, 'assetType')
+	} as AbstractAsset;
 }
 
 /**
@@ -70,20 +100,22 @@ function processConnectionNode(
 	nodeId: string,
 	connectionsState: ReturnType<typeof getConnectionsState>
 ): void {
-	const description = getNodeProperty(node, 'connectionDescription', '');
-	const host = getNodeProperty(node, 'host', '');
-	const port = getNodeProperty(node, 'port', 0);
-	const type = getNodeProperty(node, 'type', '');
-	const isConnected = getNodeProperty(node, 'isConnected', false);
+	const { description, host, port, type, isConnected } = readConnectionFields(node);
 
 	connectionsState.addConnectionNode(
 		nodeId,
-		node.label,
+		getNodeDisplayName(node),
 		description,
 		host,
 		port,
 		type,
-		isConnected
+		isConnected,
+		// Kept as the connections page keeps them, so an edit opened from either starts from the
+		// stored values (F8.8: the InfluxDB form edits configuration.org within the rest)
+		getNodeProperty<string>(node, 'username') || undefined,
+		getNodeProperty<string>(node, 'passwordPath') || undefined,
+		getNodeProperty<string>(node, 'tokenPath') || undefined,
+		getNodeProperty<Record<string, unknown>>(node, 'configuration') || undefined
 	);
 }
 
@@ -97,8 +129,16 @@ function processPropertyNode(
 	nodesState: ReturnType<typeof getNodesState>,
 	propertiesState: ReturnType<typeof getPropertiesState>
 ): void {
-	// Add to properties state for compatibility
-	propertiesState.addPropertyNode(classType, node);
+	// Add to properties state for compatibility; a failure there must not keep the property
+	// off the canvas
+	try {
+		propertiesState.addPropertyNode(classType, node);
+	} catch (error) {
+		logger.error('Error adding property to the properties state', error, {
+			nodeId,
+			classType
+		});
+	}
 
 	// Add visualizable properties to nodes state
 	if (isVisualizablePropertyType(classType)) {
@@ -123,14 +163,17 @@ function processSINDITKGNode(
 	nodeId: string,
 	nodesState: ReturnType<typeof getNodesState>
 ): void {
-	const assets = getNodeProperty(node, 'assets');
+	nodesState.addVisualizableNode(sinditKGNodeObject(node, nodeId));
+}
 
-	nodesState.addSINDITKGNode(
-		nodeId,
-		node.label,
-		node.uri,
-		assets
-	);
+function sinditKGNodeObject(node: BackendNode, nodeId: string): SINDITKG {
+	return {
+		id: nodeId,
+		uri: node.uri,
+		label: getNodeDisplayName(node),
+		assets: getNodeProperty<NodeUri[]>(node, 'assets'),
+		nodeType: 'SINDITKG'
+	};
 }
 
 /**
@@ -140,34 +183,38 @@ function createPropertyNodeObject(
 	node: BackendNode,
 	nodeId: string,
 	classType: PropertyNodeType
-): Record<string, unknown> {
-	// Ensure we always have a propertyName
-	const propertyName =
-		getNodeProperty(node, 'propertyName') ||
-		node.label ||
-		nodeId.split('/').pop() ||
-		'Unknown Property';
+): VisualizableNode {
+	// Ensure we always have a propertyName: the label, else the node id (FE-14)
+	const propertyName = getNodeProperty<string>(node, 'propertyName') || getNodeDisplayName(node);
 
-	const propertyNode: Record<string, unknown> = {
+	// The fields every property has, in their declared types (values as the backend stores
+	// them: text, numbers, booleans or records), and the type-specific ones below
+	const propertyNode: Property & Record<string, unknown> = {
 		id: nodeId,
 		nodeType: classType,
 		propertyName,
-		description: getNodeProperty(node, 'propertyDescription') ||
-		             getNodeProperty(node, 'description', ''),
-		propertyDataType: getNodeProperty(node, 'propertyDataType'),
-		propertyUnit: getNodeProperty(node, 'propertyUnit'),
-		propertySemanticID: getNodeProperty(node, 'propertySemanticID'),
-		propertyValue: getNodeProperty(node, 'propertyValue'),
-		propertyValueTimestamp: getNodeProperty(node, 'propertyValueTimestamp'),
-		propertyConnection: getNodeProperty(node, 'propertyConnection')
+		description:
+			getNodeProperty<string>(node, 'propertyDescription') ||
+			getNodeProperty<string>(node, 'description', '') ||
+			'',
+		propertyDataType: getNodeProperty<NodeUri>(node, 'propertyDataType'),
+		propertyUnit: getNodeProperty<NodeUri>(node, 'propertyUnit'),
+		propertySemanticID: getNodeProperty<NodeUri | string>(node, 'propertySemanticID'),
+		propertyValue: getNodeProperty<StoredValue>(node, 'propertyValue'),
+		propertyValueTimestamp: getNodeProperty<string | number>(node, 'propertyValueTimestamp'),
+		propertyConnection: getNodeProperty<NodeUri>(node, 'propertyConnection')
 	};
 
 	// Add type-specific fields
 	if (classType === 'StreamingProperty') {
 		propertyNode.streamingTopic = getNodeProperty(node, 'streamingTopic');
 		propertyNode.streamingPath = getNodeProperty(node, 'streamingPath');
+	} else if (classType === 'DatabaseProperty') {
+		propertyNode.query = getNodeProperty(node, 'query');
+		propertyNode.propertyIdentifiers = getNodeProperty(node, 'propertyIdentifiers');
 	} else if (classType === 'TimeseriesProperty') {
 		propertyNode.query = getNodeProperty(node, 'query');
+		propertyNode.propertyIdentifiers = getNodeProperty(node, 'propertyIdentifiers');
 		propertyNode.timeseriesIdentifiers = getNodeProperty(node, 'timeseriesIdentifiers');
 		propertyNode.timeseriesRetrievalMethod = getNodeProperty(node, 'timeseriesRetrievalMethod');
 		propertyNode.timeseriesTags = getNodeProperty(node, 'timeseriesTags');
@@ -178,10 +225,11 @@ function createPropertyNodeObject(
 	} else if (classType === 'PropertyCollection') {
 		propertyNode.collectionProperties = getNodeProperty(node, 'collectionProperties');
 	} else if (classType === 'AbstractAssetProperty') {
-		propertyNode.propertyValue = getNodeProperty(node, 'propertyValue', '');
+		propertyNode.propertyValue = getNodeProperty<StoredValue>(node, 'propertyValue', '');
 	}
 
-	return propertyNode;
+	// classType is a drawable property type (checked by the callers)
+	return propertyNode as VisualizableNode;
 }
 
 /**
