@@ -196,6 +196,26 @@ describe('dataspace results (FE-16)', () => {
 		expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([]);
 	});
 
+	it('keeps only the listed assets not confirmed when the answer names others (F9.3)', async () => {
+		const pump = 'http://sindit#ws-a/pump';
+		const valve = 'http://sindit#ws-a/valve';
+		api.getAllDataspaces.mockResolvedValue([
+			{ ...dataspace, dataspaceAssets: [{ uri: pump }, { uri: valve }] }
+		]);
+		api.unpublishFromDataspace.mockResolvedValue({
+			requested: [pump, valve],
+			unpublished: [valve]
+		});
+		await openDataspaces();
+
+		// The first listed asset: the pump
+		await fireEvent.click(container.querySelector('[title="Unpublish asset"]')!);
+
+		await waitFor(() => expect(titles()).toContain('Unpublish Not Confirmed'));
+		expect(errors()[0].message).toContain(`Not unpublished (no reason given): "${pump}".`);
+		expect(get(states.dataspacesState.dataspaces)[0].dataspaceAssets).toEqual([{ uri: pump }]);
+	});
+
 	it('removes an asset the connector confirmed unpublishing', async () => {
 		api.unpublishFromDataspace.mockResolvedValue({
 			requested: ['http://sindit#ws-a/pump'],

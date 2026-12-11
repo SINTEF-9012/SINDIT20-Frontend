@@ -106,7 +106,7 @@ export class DataspacesState {
 	 * Unpublishes an asset. The backend drops it from the dataspace's list whatever the
 	 * connector did and names the assets the connector confirmed removing (FE-16): one it
 	 * didn't confirm may still be offered to partners, so it stays in the list shown (until
-	 * the list is loaded again). Returns the URIs asked for (the asset and the answer's
+	 * the list is loaded again); those asked for and confirmed leave it. Returns the URIs asked for (the asset and the answer's
 	 * `requested`) that the answer does not name as unpublished (F9.3; it gives no reasons):
 	 * none when the unpublish succeeded.
 	 */
@@ -116,11 +116,13 @@ export class DataspacesState {
 		throwIfStale(scope, 'dataspace unpublish');
 		const confirmed = new Set(uriList(result?.unpublished));
 		const asked = [...new Set([assetUri, ...uriList(result?.requested)])];
+		// Those asked for and confirmed leave the list shown
+		const removed = new Set(asked.filter((u) => confirmed.has(u)));
 		const current = this.getDataspace(dataspaceId);
-		if (current && confirmed.has(assetUri)) {
+		if (current && removed.size > 0) {
 			const updated: DataspaceManagement = {
 				...current,
-				dataspaceAssets: (current.dataspaceAssets ?? []).filter((a) => (a.uri ?? a) !== assetUri)
+				dataspaceAssets: (current.dataspaceAssets ?? []).filter((a) => !removed.has(a.uri ?? a))
 			};
 			this.updateDataspace(updated);
 		}

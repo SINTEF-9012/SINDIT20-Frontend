@@ -234,7 +234,7 @@
 				const them = notUnpublished.length === 1 ? 'it' : 'them';
 				toastState.add(
 					'Unpublish Not Confirmed',
-					`Not unpublished (no reason given): ${names}. The connector at "${dataspace.endpoint}" did not confirm removing ${them}; partners may still see ${them}. Unpublish again, or use Push once the connector is reachable.`,
+					`Not unpublished (no reason given): ${names}. The connector at "${dataspace.endpoint}" did not confirm removing ${them}; partners may still see ${them}. Unpublish again any still listed, or use Push once the connector is reachable.`,
 					'error'
 				);
 			}
