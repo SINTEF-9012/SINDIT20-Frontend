@@ -20,7 +20,16 @@ import { getDataspaceCatalog, listDataspaces } from '$apis/sindit-backend/datasp
 import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 import { getRefreshStatus } from '$apis/sindit-backend/connection';
 import { SERVICE_UNAVAILABLE_MESSAGE } from '$apis/sindit-backend/failure';
-import { ApiError, PROXY_FAILURE_MESSAGES, failureText } from '$lib/errors';
+import {
+	ApiError,
+	ConfigError,
+	NETWORK_FAILURE_MESSAGE,
+	NetworkError,
+	PROXY_FAILURE_MESSAGES,
+	UNEXPECTED_ERROR_MESSAGE,
+	failureText,
+	loadFailureText
+} from '$lib/errors';
 
 const json = (body: unknown, status: number, statusText = '') =>
 	new Response(JSON.stringify(body), {
@@ -125,5 +134,24 @@ describe('a failed read through the proxy', () => {
 		);
 		const err = await failure(() => getNodes());
 		expect(err.message).toBe(SERVICE_UNAVAILABLE_MESSAGE);
+	});
+});
+
+describe('loadFailureText (F9.1)', () => {
+	it('shows the message of a failed request', () => {
+		expect(loadFailureText(new ApiError('Workspace not found', 404))).toBe('Workspace not found');
+		expect(loadFailureText(new NetworkError(NETWORK_FAILURE_MESSAGE))).toBe(
+			NETWORK_FAILURE_MESSAGE
+		);
+	});
+
+	it('shows no internal text of other errors', () => {
+		expect(loadFailureText(new ConfigError('Set PUBLIC_X in .env'))).toBe(UNEXPECTED_ERROR_MESSAGE);
+		expect(loadFailureText(new Error('Unexpected answer from /api/proxy?endpoint=kg'))).toBe(
+			UNEXPECTED_ERROR_MESSAGE
+		);
+		expect(loadFailureText(new TypeError('x.map is not a function'))).toBe(
+			UNEXPECTED_ERROR_MESSAGE
+		);
 	});
 });

@@ -6,7 +6,7 @@
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { confirmDialog } from '$lib/utils/confirm';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
-	import { AuthError, failureText, isStaleResponse } from '$lib/errors';
+	import { AuthError, failureText, loadFailureText, isStaleResponse } from '$lib/errors';
 	import { KeyIcon, PlusIcon, RefreshCwIcon, EyeIcon, EyeOffIcon } from 'svelte-feather-icons';
 
 	const toastState = getToastState();
@@ -35,18 +35,22 @@
 
 	async function loadPaths() {
 		const run = ++loadRuns;
+		const scope = currentScope();
+		// A newer load runs, the page is gone or the sign-in ended meanwhile (F9.1)
+		const current = () => run === loadRuns && isCurrentScope(scope);
 		loading = true;
 		try {
 			const result = await listSecretPaths();
-			if (run !== loadRuns) return; // a newer load is running
+			if (!current()) return;
 			secretPaths = result.secret_paths ?? [];
 			loadFailed = false;
 		} catch (err) {
-			// A newer load runs, the sign-in ended meanwhile or this request's 401 signed the user
-			// out (the layout says so): nothing to report here (FE-47)
-			if (run !== loadRuns || isStaleResponse(err) || err instanceof AuthError) return;
+			// A newer load runs, the page is gone, the sign-in ended meanwhile (also while the
+			// failure's reason was read) or this request's 401 signed the user out (the layout says
+			// so): nothing to report here (FE-47)
+			if (!current() || isStaleResponse(err) || err instanceof AuthError) return;
 			loadFailed = true;
-			loadReason = failureText(err);
+			loadReason = loadFailureText(err);
 			toastState.add('Error', `Failed to load vault secrets: ${loadReason}`, 'error');
 		} finally {
 			if (run === loadRuns) loading = false;
@@ -60,7 +64,10 @@
 	// Save attempts are numbered: Cancel and leaving the page end the running one, so a lookup
 	// that answers later neither writes nor asks.
 	let storeRuns = 0;
-	onDestroy(() => storeRuns++);
+	onDestroy(() => {
+		storeRuns++;
+		loadRuns++;
+	});
 	// A write was sent and hasn't settled: no second save until it has (Cancel doesn't end it)
 	let writing = false;
 

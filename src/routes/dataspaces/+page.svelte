@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { failureText, isStaleResponse } from '$lib/errors';
+	import { failureText, loadFailureText, isStaleResponse } from '$lib/errors';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { sessionScope, workspaceSwitching } from '$lib/session-state';
 	import { selectedWorkspace } from '$lib/stores';
@@ -89,9 +89,9 @@
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			if (run === loadRuns) {
 				loadFailed = true;
-				loadReason = failureText(err);
+				loadReason = loadFailureText(err);
 			}
-			toastState.add('Error', `Failed to load dataspaces: ${failureText(err)}`, 'error');
+			toastState.add('Error', `Failed to load dataspaces: ${loadFailureText(err)}`, 'error');
 		} finally {
 			if (run === loadRuns) loading = false;
 		}

@@ -443,6 +443,29 @@ describe('a load that fails says why (F9.1)', () => {
 		expect(alertText()).toContain(SERVICE_UNAVAILABLE_MESSAGE);
 	});
 
+	it('a property that fails says why, and the graph keeps the nodes that loaded', async () => {
+		backend.getAllNodes.mockResolvedValue([backendAsset('ws/a', ['ws/p']), backendAsset('ws/b')]);
+		backend.getNode.mockRejectedValue(await answer('{}', 503, 'Service Unavailable'));
+		await openCanvas();
+
+		await waitFor(() => expect(alertText()).toContain('Some properties could not be loaded'));
+		expect(alertText()).toContain(SERVICE_UNAVAILABLE_MESSAGE);
+		expect(storedIds()).toEqual(['ws/a', 'ws/b']);
+	});
+
+	it('a failed lookup of the active workspace says why', async () => {
+		await openCanvas('');
+		await waitFor(() => expect(alertText()).toContain('active workspace could not be found'));
+
+		workspaceApi.getWorkspace.mockRejectedValue(
+			await answer('{"detail":"GraphDB is down"}', 503, 'Service Unavailable')
+		);
+		await fireEvent.click(container.querySelector('[role="alert"] button')!);
+
+		await waitFor(() => expect(alertText()).toContain(SERVICE_UNAVAILABLE_MESSAGE));
+		expect(alertText()).toContain('active workspace could not be found');
+	});
+
 	it('a runtime error shows no internal text', async () => {
 		backend.getAllNodes.mockRejectedValue(new TypeError('x.map is not a function'));
 		await openCanvas();

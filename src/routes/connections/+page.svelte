@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ApiError, RefreshRunningError, failureText, isStaleResponse } from '$lib/errors';
+	import {
+		ApiError,
+		RefreshRunningError,
+		failureText,
+		loadFailureText,
+		isStaleResponse
+	} from '$lib/errors';
 	import {
 		currentScope,
 		isCurrentScope,
@@ -86,7 +92,7 @@
 			console.error('Error loading connections:', err);
 			if (run === loadRuns) {
 				loadFailed = true;
-				loadReason = failureText(err);
+				loadReason = loadFailureText(err);
 			}
 			return false;
 		} finally {

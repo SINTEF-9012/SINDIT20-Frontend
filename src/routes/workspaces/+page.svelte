@@ -15,7 +15,13 @@
 		sessionScope,
 		setWorkspaceUnconfirmed
 	} from '$lib/session-state';
-	import { AuthError, UNEXPECTED_ERROR_MESSAGE, failureText, isStaleResponse } from '$lib/errors';
+	import {
+		AuthError,
+		UNEXPECTED_ERROR_MESSAGE,
+		failureText,
+		loadFailureText,
+		isStaleResponse
+	} from '$lib/errors';
 	import { get } from 'svelte/store';
 	import { onMount } from 'svelte';
 	import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
@@ -311,10 +317,10 @@
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			if (run === loadRuns) {
 				loadFailed = true;
-				loadReason = failureText(err);
+				loadReason = loadFailureText(err);
 			}
 			if (err) console.error('Error listing workspaces:', err);
-			toastState.add('Error', `Failed to load workspaces: ${failureText(err)}`, 'error');
+			toastState.add('Error', `Failed to load workspaces: ${loadFailureText(err)}`, 'error');
 			return;
 		} finally {
 			if (run === loadRuns) loading = false;

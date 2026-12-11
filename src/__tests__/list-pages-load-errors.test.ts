@@ -39,6 +39,7 @@ vi.mock('$apis/sindit-backend/vault', async (importOriginal) => ({
 }));
 
 import { readFailed, SERVICE_UNAVAILABLE_MESSAGE } from '$apis/sindit-backend/failure';
+import { ConfigError, UNEXPECTED_ERROR_MESSAGE } from '$lib/errors';
 import SessionHarness from './harness/SessionHarness.svelte';
 import ConnectionsPage from '../routes/connections/+page.svelte';
 import DataspacesPage from '../routes/dataspaces/+page.svelte';
@@ -236,5 +237,16 @@ describe('a list page whose load fails says why (F9.1)', () => {
 				expect(alertText()).not.toContain('api/proxy');
 			});
 		}
+
+		it(`${name}: an error that is not a request's shows no internal text`, async () => {
+			request.mockRejectedValue(
+				new ConfigError('PUBLIC_SINDIT_BACKEND_API_BASE_URI is not set in .env', 'URI')
+			);
+			open(page);
+
+			await waitFor(() => expect(alertText()).toContain('could not be loaded'));
+			expect(alertText()).toContain(UNEXPECTED_ERROR_MESSAGE);
+			expect(container.textContent).not.toContain('PUBLIC_SINDIT');
+		});
 	}
 });

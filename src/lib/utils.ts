@@ -16,6 +16,7 @@ import { processNode } from '$lib/utils/node-processor';
 import { getWorkspaceNameFromUri } from '$lib/utils/uri';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
 import { logger } from '$lib/utils/logger';
+import { loadFailureText } from '$lib/errors';
 import {
 	beginTabWorkspaceScope,
 	currentScope,
@@ -54,7 +55,7 @@ export async function addNodesToStates(
 	connectionsState: ReturnType<typeof getConnectionsState>,
 	isCurrent: () => boolean = () => true,
 	beforeWrite: () => void = () => {}
-): Promise<{ failedProperties: number }> {
+): Promise<{ failedProperties: number; failureReason: string }> {
 	const scope = currentScope();
 	// Validate and filter to backend nodes only
 	const validNodes = nodes.filter(isBackendNode);
@@ -64,7 +65,7 @@ export async function addNodesToStates(
 		beforeWrite();
 		// An empty graph is data too: the inspector must not keep showing the last one (FE-27)
 		backendNodesData.set([]);
-		return { failedProperties: 0 };
+		return { failedProperties: 0, failureReason: '' };
 	}
 
 	logger.info('Processing nodes from backend', { count: validNodes.length });
@@ -76,7 +77,7 @@ export async function addNodesToStates(
 	// Only fetch properties that aren't already in the loaded nodes
 	const fetchedProperties = await propertyFetcher.fetchAllProperties(validNodes);
 	// Signed out, switched workspace or no longer wanted while the properties loaded
-	if (!isCurrentScope(scope) || !isCurrent()) return { failedProperties: 0 };
+	if (!isCurrentScope(scope) || !isCurrent()) return { failedProperties: 0, failureReason: '' };
 	beforeWrite();
 
 	// Deduplicate by URI: create a map of all nodes
@@ -103,7 +104,10 @@ export async function addNodesToStates(
 	allNodes.forEach((node) => {
 		processNode(node, nodesState, propertiesState, connectionsState);
 	});
-	return { failedProperties: propertyFetcher.failedCount };
+	return {
+		failedProperties: propertyFetcher.failedCount,
+		failureReason: propertyFetcher.failureReason
+	};
 }
 
 /**
@@ -157,6 +161,13 @@ const lookupRunning = writable(false);
 /** Whether a lookup of the active workspace is running (until the latest one settles). */
 export const workspaceLookupRunning: Readable<boolean> = { subscribe: lookupRunning.subscribe };
 
+const lookupFailure = writable('');
+/**
+ * Why the latest lookup of the active workspace failed (F9.1); '' when it answered, also when
+ * the answer named no workspace.
+ */
+export const workspaceLookupFailure: Readable<string> = { subscribe: lookupFailure.subscribe };
+
 async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 	const scope = currentScope();
 	// Without a workspace the lookup reads the default, which becomes the tab's
@@ -167,6 +178,7 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 		if (!isCurrentOrTabScope(scope)) return { name: '', uri: '' };
 		// A later lookup speaks for the stores (it never rejects)
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
+		lookupFailure.set('');
 
 		// A workspace object with name and uri, or the legacy format with workspace_uri
 		const named =
@@ -200,6 +212,7 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 		if (!isCurrentOrTabScope(scope)) return { name: '', uri: '' };
 		if (id !== workspaceLookups) return latestWorkspaceLookup;
 		logger.error('Failed to get current workspace', error);
+		lookupFailure.set(loadFailureText(error));
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
 		return { name: '', uri: '' };

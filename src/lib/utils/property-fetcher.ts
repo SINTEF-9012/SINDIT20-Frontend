@@ -2,6 +2,7 @@ import { getNode as getNodeQuery } from '$apis/sindit-backend/kg';
 import { getNodeIdFromBackendUri, getNodeClassTypeFromUri } from '$lib/utils/uri';
 import { logger } from '$lib/utils/logger';
 import { isBackendNode, type BackendNode } from '$lib/utils/validators';
+import { loadFailureText } from '$lib/errors';
 
 /**
  * Configuration for PropertyFetcher
@@ -22,6 +23,8 @@ export class PropertyFetcher {
 	private readonly nodeCache = new Map<string, BackendNode>();
 	// Properties whose request failed (FE-26): the graph built without them is incomplete
 	private readonly failedUris = new Set<string>();
+	// Why the first of them failed (F9.1)
+	private firstFailure = '';
 
 	constructor(config: PropertyFetcherConfig = {}) {
 		this.maxIterations = config.maxIterations ?? 10;
@@ -31,6 +34,11 @@ export class PropertyFetcher {
 	/** How many referenced properties could not be fetched. */
 	get failedCount(): number {
 		return this.failedUris.size;
+	}
+
+	/** Why the first referenced property that could not be fetched failed ('' if none did). */
+	get failureReason(): string {
+		return this.firstFailure;
 	}
 
 	/**
@@ -177,6 +185,7 @@ export class PropertyFetcher {
 			} catch (error) {
 				logger.error('Failed to fetch property', error, { uri });
 				this.failedUris.add(uri);
+				if (!this.firstFailure) this.firstFailure = loadFailureText(error);
 				return null;
 			}
 		});

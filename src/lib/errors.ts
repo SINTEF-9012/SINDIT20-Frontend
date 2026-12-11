@@ -185,3 +185,19 @@ export function failureText(error: unknown): string {
 	if (ownText && (error as Error).message.trim()) return (error as Error).message;
 	return UNEXPECTED_ERROR_MESSAGE;
 }
+
+/**
+ * Why a load failed, for a page or panel (F9.1): the message of a failed request (an API
+ * client's says the backend's reason, that it is unavailable, or the status; or that the server
+ * could not be reached, or the session was renewed); anything else, such as a configuration or
+ * processing error, has a fixed message.
+ */
+export function loadFailureText(error: unknown): string {
+	const fromRequest =
+		error instanceof ApiError ||
+		error instanceof NetworkError ||
+		error instanceof SessionRenewedError ||
+		error instanceof AuthError;
+	if (fromRequest && error.message.trim()) return error.message;
+	return UNEXPECTED_ERROR_MESSAGE;
+}
