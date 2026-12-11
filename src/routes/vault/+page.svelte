@@ -1,13 +1,20 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { listSecretPaths, storeSecret } from '$apis/sindit-backend/vault';
+	import { deleteSecret, listSecretPaths, storeSecret } from '$apis/sindit-backend/vault';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { confirmDialog } from '$lib/utils/confirm';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
-	import { AuthError, failureText, loadFailureText, isStaleResponse } from '$lib/errors';
-	import { KeyIcon, PlusIcon, RefreshCwIcon, EyeIcon, EyeOffIcon } from 'svelte-feather-icons';
+	import { ApiError, AuthError, failureText, loadFailureText, isStaleResponse } from '$lib/errors';
+	import {
+		KeyIcon,
+		PlusIcon,
+		RefreshCwIcon,
+		EyeIcon,
+		EyeOffIcon,
+		Trash2Icon
+	} from 'svelte-feather-icons';
 
 	const toastState = getToastState();
 	const modalStore = getModalStore();
@@ -64,9 +71,12 @@
 	// Save attempts are numbered: Cancel and leaving the page end the running one, so a lookup
 	// that answers later neither writes nor asks.
 	let storeRuns = 0;
+	// The page is gone: a delete confirmed afterwards is not sent
+	let destroyed = false;
 	onDestroy(() => {
 		storeRuns++;
 		loadRuns++;
+		destroyed = true;
 	});
 	// A write was sent and hasn't settled: no second save until it has (Cancel doesn't end it)
 	let writing = false;
@@ -144,6 +154,57 @@
 		} finally {
 			writing = false;
 			submitting = false;
+		}
+	}
+
+	// Paths whose delete was sent and hasn't settled: no second delete of them until it has
+	let deletingPaths = new Set<string>();
+
+	// The backend deletes a secret even while connections, AI deployments or dataspaces use it;
+	// they stop working on their next restart (F9.4, backend B6.13), so the dialog says so.
+	function confirmDelete(path: string) {
+		const scope = currentScope();
+		modalStore.trigger(
+			confirmDialog(
+				'Delete secret?',
+				`Delete the secret at "${path}"? Connections, AI deployments or dataspaces that use it stop working on their next restart (they show as not connected) until a secret is stored at this path again.`,
+				'Delete',
+				() => {
+					// Not after a sign-out, a switch or leaving the page, and not twice at once
+					if (!destroyed && isCurrentScope(scope) && !deletingPaths.has(path)) {
+						removeSecret(path);
+					}
+				}
+			)
+		);
+	}
+
+	async function removeSecret(path: string) {
+		const scope = currentScope();
+		deletingPaths = new Set(deletingPaths).add(path);
+		try {
+			await deleteSecret(path);
+			if (!isCurrentScope(scope)) return;
+			toastState.add('Secret Deleted', `Secret at "${path}" has been deleted.`, 'info');
+			await loadPaths();
+		} catch (err) {
+			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
+			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			if (err instanceof ApiError && err.statusCode === 404) {
+				// Deleted meanwhile (another tab) or never stored: the list is read again
+				toastState.add(
+					'Secret Not Found',
+					`No secret is stored at "${path}". The list has been reloaded.`,
+					'warning'
+				);
+				await loadPaths();
+				return;
+			}
+			toastState.add('Error', `Failed to delete secret: ${failureText(err)}`, 'error');
+		} finally {
+			const rest = new Set(deletingPaths);
+			rest.delete(path);
+			deletingPaths = rest;
 		}
 	}
 
@@ -382,9 +443,19 @@
 								>
 									<KeyIcon size="16" class="text-amber-600 dark:text-amber-400" />
 								</div>
-								<span class="font-mono text-sm text-slate-800 dark:text-slate-200 break-all">
+								<span class="flex-1 font-mono text-sm text-slate-800 dark:text-slate-200 break-all">
 									{path}
 								</span>
+								<button
+									class="flex items-center gap-1 px-3 py-1.5 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+									on:click={() => confirmDelete(path)}
+									disabled={deletingPaths.has(path)}
+									title="Delete this secret"
+									aria-label={`Delete the secret at ${path}`}
+								>
+									<Trash2Icon size="14" />
+									Delete
+								</button>
 							</li>
 						{/each}
 					</ul>

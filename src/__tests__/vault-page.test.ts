@@ -5,13 +5,14 @@ import type { ModalStore } from '@skeletonlabs/skeleton';
 import type { SessionState } from '$lib/session-state';
 import { ApiError, AuthError, StaleResponseError } from '$lib/errors';
 
-// The vault page keeps spaces in a secret value (FE-32), asks before replacing a stored path
+// The vault page deletes a secret after a confirmation that names its path (F9.4), keeps spaces in a secret value (FE-32), asks before replacing a stored path
 // (FE-33), masks the next secret after a save (FE-49) and drops an older list response (FE-50).
 // The vault API is mocked; the values are made up.
 
 const api = vi.hoisted(() => ({
 	listSecretPaths: vi.fn(),
-	storeSecret: vi.fn()
+	storeSecret: vi.fn(),
+	deleteSecret: vi.fn()
 }));
 vi.mock('$apis/sindit-backend/vault', () => api);
 
@@ -22,6 +23,7 @@ let container: HTMLElement;
 let modalStore: ModalStore;
 let session: SessionState;
 let toastTitles: () => string[];
+let toastMessages: () => string[];
 
 function open() {
 	({ container } = render(SessionHarness, {
@@ -30,11 +32,14 @@ function open() {
 			onStates: (s: {
 				modalStore: ModalStore;
 				session: SessionState;
-				toastState: { toasts: import('svelte/store').Readable<Array<{ title: string }>> };
+				toastState: {
+					toasts: import('svelte/store').Readable<Array<{ title: string; message: string }>>;
+				};
 			}) => {
 				modalStore = s.modalStore;
 				session = s.session;
 				toastTitles = () => get(s.toastState.toasts).map((t) => t.title);
+				toastMessages = () => get(s.toastState.toasts).map((t) => t.message);
 			}
 		}
 	}));
@@ -62,6 +67,7 @@ async function fillForm(path: string, value: string) {
 beforeEach(() => {
 	api.listSecretPaths.mockReset().mockResolvedValue({ secret_paths: ['mqtt/broker'] });
 	api.storeSecret.mockReset().mockResolvedValue({ result: true });
+	api.deleteSecret.mockReset().mockResolvedValue({ result: true });
 });
 
 afterEach(() => {
@@ -350,5 +356,110 @@ describe('vault page', () => {
 
 		expect(toastTitles()).toEqual([]);
 		expect(container.textContent).not.toContain('could not be loaded');
+	});
+});
+
+describe('vault page: delete a secret (F9.4)', () => {
+	const deleteButton = (path: string) =>
+		container.querySelector(
+			`button[aria-label="Delete the secret at ${path}"]`
+		) as HTMLButtonElement;
+
+	async function openWith(paths: string[]) {
+		api.listSecretPaths.mockResolvedValue({ secret_paths: paths });
+		open();
+		await waitFor(() => expect(container.textContent).toContain(paths[0]));
+	}
+
+	it('asks first, naming the path and what stops working, and deletes only when confirmed', async () => {
+		await openWith(['mqtt/broker', 'opcua/server']);
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		expect(modals()[0].type).toBe('confirm');
+		expect(modals()[0].body).toContain('&quot;mqtt/broker&quot;');
+		expect(modals()[0].body).toMatch(/Connections, AI deployments or dataspaces/);
+		expect(modals()[0].body).toMatch(/next restart/);
+		expect(api.deleteSecret).not.toHaveBeenCalled();
+
+		modals()[0].response!(false);
+		modalStore.close();
+		expect(api.deleteSecret).not.toHaveBeenCalled();
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+		await waitFor(() => expect(api.deleteSecret).toHaveBeenCalledWith('mqtt/broker'));
+		expect(api.deleteSecret).toHaveBeenCalledTimes(1);
+	});
+
+	it('reloads the list after a delete', async () => {
+		await openWith(['mqtt/broker', 'opcua/server']);
+		api.listSecretPaths.mockResolvedValue({ secret_paths: ['opcua/server'] });
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+
+		await waitFor(() => expect(container.textContent).not.toContain('mqtt/broker'));
+		expect(api.listSecretPaths).toHaveBeenCalledTimes(2);
+		expect(toastTitles()).toEqual(['Secret Deleted']);
+	});
+
+	it('says a 404 path is not stored and reloads the list', async () => {
+		await openWith(['mqtt/broker', 'opcua/server']);
+		api.deleteSecret.mockRejectedValue(new ApiError('Secret not found', 404));
+		api.listSecretPaths.mockResolvedValue({ secret_paths: ['opcua/server'] });
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+
+		await waitFor(() => expect(container.textContent).not.toContain('mqtt/broker'));
+		expect(toastTitles()).toEqual(['Secret Not Found']);
+	});
+
+	it.each([
+		[503, 'A service the backend uses is not available'],
+		[400, 'A secret path has an empty segment']
+	])("shows the backend's reason for a %s and keeps the list", async (status, detail) => {
+		await openWith(['mqtt/broker']);
+		api.deleteSecret.mockRejectedValue(new ApiError(detail, status));
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Error']));
+		expect(toastMessages()).toEqual([`Failed to delete secret: ${detail}`]);
+		expect(container.textContent).toContain('mqtt/broker');
+		expect(api.listSecretPaths).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not delete when confirmed after a sign-out', async () => {
+		await openWith(['mqtt/broker']);
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		session.reset('sign-out');
+		modals()[0].response!(true);
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.deleteSecret).not.toHaveBeenCalled();
+	});
+
+	it('offers no second delete of a path until the first has settled', async () => {
+		await openWith(['mqtt/broker']);
+		const done = deferred<{ result: boolean }>();
+		api.deleteSecret.mockReturnValue(done.promise);
+
+		await fireEvent.click(deleteButton('mqtt/broker'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+		await waitFor(() => expect(deleteButton('mqtt/broker').disabled).toBe(true));
+
+		done.resolve({ result: true });
+		await waitFor(() => expect(deleteButton('mqtt/broker').disabled).toBe(false));
+		expect(api.deleteSecret).toHaveBeenCalledTimes(1);
 	});
 });

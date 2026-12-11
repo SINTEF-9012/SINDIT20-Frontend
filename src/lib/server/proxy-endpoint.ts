@@ -16,6 +16,12 @@ const ALLOWED: Record<string, readonly string[]> = {
 	DELETE: ['kg', 'dataspace']
 };
 
+/** Reached with a session, these exact paths only (no paths below them). */
+const EXACT: Record<string, ReadonlySet<string>> = {
+	// Deletes a secret of the caller's own vault; the path goes in the body (F9.4, backend B6.13)
+	DELETE: new Set(['vault/secret'])
+};
+
 // Plain path segments only: no '.', '..', empty segments, '%', ':', '\', '?', '#' or spaces.
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
@@ -85,7 +91,8 @@ export function resolveProxyTarget(url: URL, method: string): ProxyTarget | Prox
 		return { path, query: backendQuery };
 	}
 	const prefixes = ALLOWED[method] ?? [];
-	if (!prefixes.some((p) => path === p || path.startsWith(`${p}/`))) {
+	const exact = EXACT[method]?.has(path) ?? false;
+	if (!exact && !prefixes.some((p) => path === p || path.startsWith(`${p}/`))) {
 		return { status: 403, error: 'Endpoint not allowed' };
 	}
 	return { path, query: backendQuery };

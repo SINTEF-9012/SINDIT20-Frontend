@@ -203,7 +203,10 @@ describe('proxy allowlist (FE-08)', () => {
 		['GET', 'connection/refresh'],
 		['PUT', 'kg/node'],
 		['DELETE', 'ws/switch'],
-		['DELETE', 'vault/secret'],
+		['DELETE', 'vault/path'],
+		['DELETE', 'vault'],
+		['DELETE', 'vault/secret/other'],
+		['PUT', 'vault/secret'],
 		['POST', 'metamodel/search_unit'],
 		['POST', 'health/live'],
 		['POST', 'openapi.json']
@@ -213,6 +216,22 @@ describe('proxy allowlist (FE-08)', () => {
 		});
 		expect(res.status).toBe(403);
 		expect(backendFetch).not.toHaveBeenCalled();
+	});
+
+	// F9.4: the delete's path is in the body, which reaches the backend; only the path is logged
+	it('forwards DELETE vault/secret with its body, logging the path only', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const { res, backendFetch } = await throughProxy('DELETE', '/api/proxy?endpoint=vault/secret', {
+			body: JSON.stringify({ secret_path: 'made-up/path' })
+		});
+
+		expect(res.status).toBe(200);
+		expect(backendUrl(backendFetch)).toBe(`${BACKEND}/vault/secret`);
+		const sent = backendFetch.mock.calls[0][1] as RequestInit;
+		expect(sent.method).toBe('DELETE');
+		expect(JSON.parse(sent.body as string)).toEqual({ secret_path: 'made-up/path' });
+		expect(log.mock.calls.flat().join('\n')).not.toContain('made-up');
+		log.mockRestore();
 	});
 
 	it('still asks for a session before forwarding an allowed path', async () => {
@@ -277,6 +296,7 @@ describe('proxy forwards every call the frontend makes (FE-08)', () => {
 		['metamodel.searchUnits', () => metamodel.searchUnits('degree & more')],
 		['vault.listSecretPaths', () => vault.listSecretPaths()],
 		['vault.storeSecret', () => vault.storeSecret('a/b', 'x+y&z')],
+		['vault.deleteSecret', () => vault.deleteSecret('a/b')],
 		['workspace.getWorkspace', () => workspace.getWorkspace()],
 		['workspace.listWorkspaces', () => workspace.listWorkspaces()],
 		['workspace.switchWorkspace', () => workspace.switchWorkspace(NODE_URI)]

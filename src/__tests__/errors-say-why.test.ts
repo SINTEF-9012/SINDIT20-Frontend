@@ -29,7 +29,7 @@ import {
 	publishToDataspace,
 	unpublishFromDataspace
 } from '$apis/sindit-backend/dataspace';
-import { storeSecret } from '$apis/sindit-backend/vault';
+import { deleteSecret, storeSecret } from '$apis/sindit-backend/vault';
 import { switchWorkspace } from '$apis/sindit-backend/workspace';
 import { NodeExistsError } from '$apis/sindit-backend/create-only';
 import {
@@ -84,6 +84,7 @@ const writes: Array<[string, () => Promise<unknown>]> = [
 	['publish', () => publishToDataspace('ws/edc', ['ws/pump'])],
 	['unpublish', () => unpublishFromDataspace('ws/edc', ['ws/pump'])],
 	['store a secret', () => storeSecret('mqtt/password', 'value')],
+	['delete a secret', () => deleteSecret('mqtt/password')],
 	['create or switch a workspace', () => switchWorkspace('plant-2')]
 ];
 
