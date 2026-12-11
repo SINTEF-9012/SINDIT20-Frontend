@@ -37,7 +37,7 @@
 		getAllRelationships,
 		getNodesByClass
 	} from '$apis/sindit-backend/kg';
-	import { AuthError, StaleResponseError } from '$lib/errors';
+	import { AuthError, StaleResponseError, failureText } from '$lib/errors';
 	import {
 		backendDataWithLiveValues,
 		createLivePoller,
@@ -775,10 +775,12 @@
 			// Fetch relationships after nodes are loaded
 			let relationships: Awaited<ReturnType<typeof getAllRelationships>> = [];
 			let relationshipsLoaded = true;
+			let relationshipsReason = '';
 			try {
 				relationships = (await getAllRelationships()) || [];
 			} catch (relError) {
 				relationshipsLoaded = false;
+				relationshipsReason = failureText(relError);
 				if (current()) {
 					console.warn('Error loading relationships:', relError);
 				}
@@ -802,7 +804,7 @@
 				failedProperties > 0 ? 'Some properties could not be loaded.' : '',
 				relationshipsLoaded
 					? ''
-					: 'The relationships could not be loaded; links may be missing or out of date.'
+					: `The relationships could not be loaded; links may be missing or out of date. ${relationshipsReason}`
 			].filter(Boolean);
 			if (missing.length > 0) {
 				loadError = missing.join(' ');
@@ -820,10 +822,11 @@
 					refresh ? 'Error refreshing workspace data:' : 'Error loading canvas data:',
 					error
 				);
-				loadError =
-					get(nodesState.visualizableNodes).length > 0
-						? 'The knowledge graph could not be loaded. The graph shown is from the last load that succeeded.'
-						: 'The knowledge graph could not be loaded.';
+				// Why it failed (F9.1): the backend's reason, that it is unavailable, or the status
+				loadError = `The knowledge graph could not be loaded. ${failureText(error)}`;
+				if (get(nodesState.visualizableNodes).length > 0) {
+					loadError += ' The graph shown is from the last load that succeeded.';
+				}
 			}
 		}
 	}

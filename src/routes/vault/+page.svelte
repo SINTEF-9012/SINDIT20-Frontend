@@ -29,6 +29,8 @@
 
 	// The last load failed: said instead of the empty state, the list loaded before stays (FE-26)
 	let loadFailed = false;
+	// Why the last load failed (F9.1)
+	let loadReason = '';
 	let loadRuns = 0;
 
 	async function loadPaths() {
@@ -44,7 +46,8 @@
 			// out (the layout says so): nothing to report here (FE-47)
 			if (run !== loadRuns || isStaleResponse(err) || err instanceof AuthError) return;
 			loadFailed = true;
-			toastState.add('Error', 'Failed to load vault secrets.', 'error');
+			loadReason = failureText(err);
+			toastState.add('Error', `Failed to load vault secrets: ${loadReason}`, 'error');
 		} finally {
 			if (run === loadRuns) loading = false;
 		}
@@ -314,6 +317,7 @@
 				<div class="mb-6">
 					<LoadError
 						message="The vault secrets could not be loaded."
+						reason={loadReason}
 						retry={loadPaths}
 						retrying={loading}
 					/>

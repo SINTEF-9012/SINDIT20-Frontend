@@ -38,6 +38,7 @@ vi.mock('$apis/sindit-backend/vault', async (importOriginal) => ({
 	listSecretPaths: api.listSecretPaths
 }));
 
+import { readFailed, SERVICE_UNAVAILABLE_MESSAGE } from '$apis/sindit-backend/failure';
 import SessionHarness from './harness/SessionHarness.svelte';
 import ConnectionsPage from '../routes/connections/+page.svelte';
 import DataspacesPage from '../routes/dataspaces/+page.svelte';
@@ -190,4 +191,50 @@ describe('a list page whose load fails (FE-26)', () => {
 		await waitFor(() => expect(alertText()).toContain('could not be loaded'));
 		expect(container.textContent).toContain('mqtt/broker');
 	});
+});
+
+// F9.1: the error says why the load failed, as the API client words it (`readFailed`)
+const answer = (body: string, status: number, statusText: string) =>
+	readFailed(
+		new Response(body, { status, statusText, headers: { 'Content-Type': 'application/json' } }),
+		'/api/proxy?endpoint=test'
+	);
+
+describe('a list page whose load fails says why (F9.1)', () => {
+	const pages: Array<[string, ComponentType, ReturnType<typeof vi.fn>]> = [
+		['Connections', ConnectionsPage, api.getAllNodesByClass],
+		['Dataspaces', DataspacesPage, api.getAllDataspaces],
+		['Workspaces', WorkspacesPage, api.listWorkspaces],
+		['Vault', VaultPage, api.listSecretPaths]
+	];
+	const failures: Array<[string, () => Promise<Error>, string]> = [
+		[
+			'a 503 says the service is unavailable',
+			() => answer('{"detail":"GraphDB is down"}', 503, 'Service Unavailable'),
+			SERVICE_UNAVAILABLE_MESSAGE
+		],
+		[
+			'a text detail is shown',
+			() => answer('{"detail":"Workspace not found"}', 404, 'Not Found'),
+			'Workspace not found'
+		],
+		[
+			'without a reason, the status is shown',
+			() => answer('', 500, 'Internal Server Error'),
+			'The request failed (500 Internal Server Error)'
+		]
+	];
+
+	for (const [name, page, request] of pages) {
+		for (const [what, error, shown] of failures) {
+			it(`${name}: ${what}`, async () => {
+				request.mockRejectedValue(await error());
+				open(page);
+
+				await waitFor(() => expect(alertText()).toContain('could not be loaded'));
+				expect(alertText()).toContain(shown);
+				expect(alertText()).not.toContain('api/proxy');
+			});
+		}
+	}
 });

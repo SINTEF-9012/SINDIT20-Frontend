@@ -4,6 +4,7 @@ import type {
 	ReturnedDataTypeSearchUnits
 } from '$lib/types';
 import { authenticatedFetch } from '$lib/api-client';
+import { readFailed } from '$apis/sindit-backend/failure';
 
 // Metamodel - SINDIT API endpoints, reached through the server-side proxy like
 // the other clients (the proxy adds the token; the backend URL may be internal).
@@ -23,7 +24,7 @@ export async function getAllDataTypes(): Promise<ReturnedDataTypeAllDataTypes[]>
 	const url = proxyUrl('get_data_type');
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -33,7 +34,7 @@ export async function getAllUnits(): Promise<ReturnedDataTypeAllUnits[]> {
 	const url = proxyUrl('get_all_units');
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -48,7 +49,7 @@ export async function searchUnits(query: string): Promise<ReturnedDataTypeSearch
 		}
 	});
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url} ${response.statusText}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }

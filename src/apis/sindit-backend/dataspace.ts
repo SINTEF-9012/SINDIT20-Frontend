@@ -2,7 +2,7 @@ import type { DataspaceManagement } from '$lib/types';
 import { authenticatedFetch } from '$lib/api-client';
 import { fetchAllPages } from '$lib/pagination';
 import { nodeExistsError } from '$apis/sindit-backend/create-only';
-import { requestFailed } from '$apis/sindit-backend/failure';
+import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=dataspace`;
@@ -14,7 +14,7 @@ export async function listDataspaces(
 	const url = `${API_BASE_ENDPOINT}&skip=${skip}&limit=${limit}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }
@@ -106,7 +106,7 @@ export async function getDataspaceCatalog(nodeUri: string): Promise<unknown[]> {
 	const url = `${API_BASE_ENDPOINT}/catalog?uri=${encodeURIComponent(nodeUri)}`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}: ${response.statusText}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }

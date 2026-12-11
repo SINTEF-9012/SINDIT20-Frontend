@@ -1,10 +1,11 @@
 import { ApiError, PROXY_FAILURE_MESSAGES } from '$lib/errors';
 
-// Why a write failed, in words a form can show (F8.3). The backend answers a failure with
-// `{"detail": "<fixed text>"}`, or with FastAPI's 422 list `{"detail": [{"loc": [...], "msg":
-// "..."}, ...]}` (BE-32); the proxy answers its own failures with `{"error": "<fixed text>"}`, one
-// of PROXY_FAILURE_MESSAGES (any other `error` may come from elsewhere and is not shown).
-// Anything else is told by its status. The request's URL is never part of the message.
+// Why a write or read failed, in words a form or page can show (F8.3, F9.1). The backend answers
+// a failure with `{"detail": "<fixed text>"}`, or with FastAPI's 422 list `{"detail": [{"loc":
+// [...], "msg": "..."}, ...]}` (BE-32); the proxy answers its own failures with `{"error":
+// "<fixed text>"}`, one of PROXY_FAILURE_MESSAGES (any other `error` may come from elsewhere and
+// is not shown). Anything else is told by its status. The request's URL is never part of the
+// message.
 
 /** The status for a message: the code, and the reason phrase when there is one. */
 export function statusOf(response: Response): string {
@@ -60,4 +61,28 @@ export async function requestFailed(response: Response, endpoint: string): Promi
 	}
 	const message = answerReason(body) ?? `The request failed (${statusOf(response)})`;
 	return new ApiError(message, response.status, endpoint);
+}
+
+/** What a failed read says for a 503: the backend or a service it needs is down for now (F9.1). */
+export const SERVICE_UNAVAILABLE_MESSAGE = 'The service is unavailable. Please try again later.';
+
+/**
+ * The error for a failed read (F9.1): on a 503, that the service is unavailable (the proxy's
+ * own 503 keeps its message), else as `requestFailed` says. A 401 never gets here: the API
+ * client signs out on it.
+ */
+export async function readFailed(response: Response, endpoint: string): Promise<ApiError> {
+	if (response.status !== 503) return requestFailed(response, endpoint);
+	let body: unknown;
+	try {
+		body = await response.clone().json();
+	} catch {
+		body = undefined;
+	}
+	const proxyError = (body as { error?: unknown } | undefined)?.error;
+	const message =
+		typeof proxyError === 'string' && PROXY_MESSAGES.has(proxyError)
+			? proxyError
+			: SERVICE_UNAVAILABLE_MESSAGE;
+	return new ApiError(message, 503, endpoint);
 }

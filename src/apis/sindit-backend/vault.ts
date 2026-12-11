@@ -1,5 +1,5 @@
 import { authenticatedFetch } from '$lib/api-client';
-import { requestFailed } from '$apis/sindit-backend/failure';
+import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
 const API_BASE_ENDPOINT = `${API_BASE_URL}?endpoint=vault`;
@@ -8,7 +8,7 @@ export async function listSecretPaths(): Promise<{ secret_paths: string[] }> {
 	const url = `${API_BASE_ENDPOINT}/path`;
 	const response = await authenticatedFetch(url);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}: ${response.statusText}`);
+		throw await readFailed(response, url);
 	}
 	return response.json();
 }

@@ -52,6 +52,8 @@
 	// the list loaded before stays (FE-26)
 	let listLoaded = false;
 	let loadFailed = false;
+	// Why the last load failed (F9.1)
+	let loadReason = '';
 	let loading = false;
 	let loadRuns = 0;
 	onMount(loadDataspaces);
@@ -85,8 +87,11 @@
 		} catch (err) {
 			// Signed out or switched workspace meanwhile: nothing more to show (FE-05)
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
-			if (run === loadRuns) loadFailed = true;
-			toastState.add('Error', 'Failed to load dataspaces.', 'error');
+			if (run === loadRuns) {
+				loadFailed = true;
+				loadReason = failureText(err);
+			}
+			toastState.add('Error', `Failed to load dataspaces: ${failureText(err)}`, 'error');
 		} finally {
 			if (run === loadRuns) loading = false;
 		}
@@ -314,6 +319,7 @@
 				<div class="mb-6">
 					<LoadError
 						message="The dataspaces could not be loaded."
+						reason={loadReason}
 						retry={loadDataspaces}
 						retrying={loading}
 					/>

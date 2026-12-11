@@ -1,5 +1,6 @@
 import { authenticatedFetch } from '$lib/api-client';
 import { ApiError, RefreshRunningError, isStaleResponse } from '$lib/errors';
+import { readFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
 
@@ -109,7 +110,7 @@ export async function getRefreshStatus(signal?: AbortSignal): Promise<boolean> {
 	const url = `${API_BASE_URL}?endpoint=connections/refresh/status`;
 	const response = await authenticatedFetch(url, signal ? { signal } : undefined);
 	if (!response.ok) {
-		throw new Error(`Error performing GET request ${url}`);
+		throw await readFailed(response, url);
 	}
 	const body = await response.json();
 	if (typeof body?.running !== 'boolean') {
