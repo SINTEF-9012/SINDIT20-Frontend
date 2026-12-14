@@ -439,7 +439,8 @@
 
 <!-- Sign-in Modal -->
 {#if showSignInModal && !$isAuthenticated}
-	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its fields -->
+	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its fields.
+	     The dialog takes the focus of a click on its text (tabindex -1), so Escape still reaches the backdrop -->
 	<div
 		class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in"
 		role="presentation"
@@ -447,10 +448,11 @@
 		on:keydown={(e) => e.key === 'Escape' && (showSignInModal = false)}
 	>
 		<div
-			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-96 max-w-full flex flex-col gap-5 relative"
+			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-96 max-w-full flex flex-col gap-5 relative focus:outline-none"
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="sign-in-title"
+			tabindex="-1"
 			use:returnFocusOnDestroy={signInOpener}
 			use:focusTrap={true}
 		>
@@ -579,7 +581,8 @@
 
 <!-- Logout Modal -->
 {#if showLogoutModal && $isAuthenticated}
-	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its controls -->
+	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its controls.
+	     The dialog takes the focus of a click on its text (tabindex -1), so Escape still reaches the backdrop -->
 	<div
 		class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in"
 		role="presentation"
@@ -587,10 +590,11 @@
 		on:keydown={(e) => e.key === 'Escape' && (showLogoutModal = false)}
 	>
 		<div
-			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-80 max-w-full flex flex-col gap-5 relative"
+			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-80 max-w-full flex flex-col gap-5 relative focus:outline-none"
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="account-title"
+			tabindex="-1"
 			use:returnFocusOnDestroy={accountOpener}
 			use:focusTrap={true}
 		>

@@ -52,6 +52,8 @@
 	const modalCreateNewDashboard: ModalSettings = {
 		type: 'component',
 		component: 'createNew',
+		// The dialog's accessible name (Skeleton's modal is the dialog); the heading it shows
+		title: 'New Workspace',
 		meta: {
 			name: 'workspace',
 			// A name in use would open that workspace instead of creating one (FE-36)

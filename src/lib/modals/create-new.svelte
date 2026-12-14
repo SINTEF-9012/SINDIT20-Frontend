@@ -47,26 +47,25 @@
 	}
 
 	// Escape cancels as the Cancel button does. Listened for on the window ahead of Skeleton's own
-	// Escape handler (capture), which would call the opener's response with `false` (it expects a name).
+	// Escape handler (capture) and kept from it: that would call the opener's response with `false`
+	// (it expects a name), or close the next queued dialog too.
 	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape') handleCancel();
+		if (event.key !== 'Escape') return;
+		event.stopPropagation();
+		handleCancel();
 	}
 </script>
 
 <svelte:window on:keydown|capture={handleKeydown} />
 
 {#if $modalStore[0]}
+	<!-- Skeleton's modal is the dialog (named by the opener's `title`); this is its content -->
 	<div
-		role="dialog"
-		aria-modal="true"
-		aria-labelledby="create-new-title"
 		class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-md mx-auto"
 	>
 		<!-- Enter in the name field submits the form -->
 		<form on:submit|preventDefault={handleCreate}>
-			<h2 id="create-new-title" class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">
-				New Workspace
-			</h2>
+			<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">New Workspace</h2>
 
 			<div class="space-y-4">
 				<div>

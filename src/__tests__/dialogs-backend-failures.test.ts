@@ -452,6 +452,7 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 
 	it('the dialog refuses a name the backend stores as one in use', async () => {
 		const settings = await openCreate();
+		expect(settings.title).toBe('New Workspace'); // the dialog's accessible name (F10.3)
 		const validate = settings.meta.validate as (name: string) => string;
 
 		expect(validate('plant 2')).toContain('"plant-2" already exists');
@@ -519,19 +520,22 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 	});
 
 	// F10.3: the dialog takes Enter as a form (no keydown handler of its own, no a11y ignore)
-	it('the dialog is labelled and submits a free name with Enter', async () => {
+	it('the dialog is one named dialog and submits a free name with Enter', async () => {
 		const response = vi.fn();
-		openModal(CreateNew, {
-			type: 'component',
-			component: 'createNew',
-			meta: { name: 'workspace', validate: () => '' },
-			response
-		});
-		const dialog = container.querySelector('[role="dialog"]')!;
-		expect(dialog.getAttribute('aria-modal')).toBe('true');
-		expect(
-			container.ownerDocument.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent
-		).toContain('New Workspace');
+		openModal(
+			CreateNew,
+			{
+				type: 'component',
+				component: 'createNew',
+				title: 'New Workspace',
+				meta: { name: 'workspace', validate: () => '' },
+				response
+			},
+			true
+		);
+		const dialogs = container.querySelectorAll('[role="dialog"]');
+		expect(dialogs).toHaveLength(1); // Skeleton's, not one inside it too
+		expect(dialogs[0].getAttribute('aria-label')).toBe('New Workspace');
 		const input = container.querySelector('#ws-name') as HTMLInputElement;
 		await fireEvent.input(input, { target: { value: 'line 9' } });
 
@@ -554,6 +558,28 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 		await fireEvent.keyDown(input, { key: 'Escape', code: 'Escape' });
 
 		expect(modals()).toHaveLength(0);
+		expect(response).not.toHaveBeenCalled();
+	});
+
+	it('Escape closes only this dialog, not the one queued after it', async () => {
+		const response = vi.fn();
+		const next = vi.fn();
+		openModal(
+			CreateNew,
+			{ type: 'component', component: 'createNew', meta: { name: 'workspace' }, response },
+			true
+		);
+		states.modalStore.trigger({ type: 'confirm', title: 'Next', response: next });
+		expect(modals()).toHaveLength(2);
+
+		await fireEvent.keyDown(container.querySelector('#ws-name')!, {
+			key: 'Escape',
+			code: 'Escape'
+		});
+
+		expect(modals()).toHaveLength(1);
+		expect(modals()[0].title).toBe('Next');
+		expect(next).not.toHaveBeenCalled();
 		expect(response).not.toHaveBeenCalled();
 	});
 

@@ -285,6 +285,16 @@ describe('sign-in dialog (F6.2)', () => {
 		await fireEvent.keyDown(user, { key: 'Enter' });
 		expect(dialog()).not.toBeNull();
 	});
+
+	it('still closes with Escape after a click on its text (F10.3)', async () => {
+		await openSignIn();
+		expect(dialog()!.getAttribute('tabindex')).toBe('-1');
+		dialog()!.focus(); // what a browser does for a click on the heading
+		expect(container.ownerDocument.activeElement).toBe(dialog());
+		await fireEvent.keyDown(dialog()!, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(container.ownerDocument.activeElement).toBe(button('Sign in'));
+	});
 });
 
 describe('sign-in failures (X-03)', () => {
@@ -469,6 +479,17 @@ describe('account dialog (F10.3)', () => {
 		await fireEvent.click(Array.from(dialog()!.querySelectorAll('span')).at(-1)!);
 		expect(dialog()).not.toBeNull();
 		expect(calls('logout')).toHaveLength(0);
+	});
+
+	it('still closes with Escape after a click on its text', async () => {
+		await openAccount();
+		// A browser focuses the nearest focusable ancestor of the clicked text: the dialog
+		expect(dialog()!.getAttribute('tabindex')).toBe('-1');
+		dialog()!.focus();
+		expect(doc().activeElement).toBe(dialog());
+		await fireEvent.keyDown(dialog()!, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc().activeElement).toBe(button('Account'));
 	});
 
 	it('closes with Escape, a click outside it and its Close button', async () => {
