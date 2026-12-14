@@ -355,12 +355,6 @@
 		}
 	}
 
-	function handleCanvasDoubleClick(): void {
-		// Clear the selected nodes and close panel
-		selectedNodes.set([]);
-		rightPanelState.set({ type: null, mode: 'create' });
-	}
-
 	function handleMouseWheel(event: WheelEvent): void {
 		// Handle zoom in or out
 		event.preventDefault();
@@ -961,7 +955,6 @@
 		window.addEventListener('mouseup', handleMouseUp);
 		window.addEventListener('mousemove', handleMouseMove);
 		canvas.addEventListener('click', handleCanvasClick);
-		canvas.addEventListener('dblclick', handleCanvasDoubleClick);
 		canvas.addEventListener('wheel', handleMouseWheel);
 
 		// Ensure data is loaded if we have a workspace
@@ -1578,7 +1571,7 @@
 				})
 				// Double-click to pin/unpin nodes
 				.on('dblclick', (event: MouseEvent, d: D3Node) => {
-					event.stopPropagation(); // Prevent canvas double-click
+					event.stopPropagation(); // The double-click is the node's
 
 					// Toggle the user's pin, not fx/fy: d3 leaves them undefined on a node it never
 					// fixed, and a fixed layout sets them on every node (FE-30). The marker goes on
@@ -2414,7 +2407,6 @@
 		window.removeEventListener('mousemove', handleMouseMove);
 		window.removeEventListener('mouseup', handleMouseUp);
 		canvas.removeEventListener('click', handleCanvasClick);
-		canvas.removeEventListener('dblclick', handleCanvasDoubleClick);
 		canvas.removeEventListener('wheel', handleMouseWheel);
 
 		if (simulation) simulation.stop();
@@ -2599,7 +2591,6 @@
 						on:mousemove={handleMouseMove}
 						on:mouseup={handleMouseUp}
 						on:click={handleCanvasClick}
-						on:dblclick={handleCanvasDoubleClick}
 					></canvas>
 					<div class="canvas-content" bind:this={canvasContent}>
 						<!-- Original node and link components are hidden now that we use D3 for rendering -->

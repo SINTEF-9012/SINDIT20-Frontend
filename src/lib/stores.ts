@@ -43,7 +43,6 @@ export const nodeClasses = {
 
 // node
 export const selectedNodes = writable<string[]>([]);
-export const createNodeMode = writable(false);
 export const backendNodesData = writable<unknown[]>([]);
 // Track whether canvas data has been loaded for the current workspace
 export const canvasDataLoadedForWorkspace = writable<string>('');
