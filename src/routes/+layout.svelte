@@ -150,12 +150,9 @@
 		// Only once per workspace: other requests refused with it come here too
 		if (!uri || tabWorkspaceUri() !== uri) return;
 		// The browser's sign-in is no longer the one this tab started with (another tab signed
-		// in or out): what the tab shows, also on its own pages, belongs to that earlier sign-in,
-		// so it is loaded again for the current one, starting at its default workspace
+		// in or out)
 		if (authState.pinsSignIn !== storedPinsSignIn()) {
-			clearTabWorkspace();
-			session.reset('workspace');
-			reloadPage();
+			reloadForOtherSignIn();
 			return;
 		}
 		const name = get(selectedWorkspace);
@@ -171,6 +168,20 @@
 		);
 		getCurrentWorkspace();
 	}
+
+	// Another tab signed in or out: what this tab shows, also on its own pages, belongs to the
+	// earlier sign-in, so the page is loaded again for the current one (signed out: the sign-in
+	// page), starting at its default workspace (F10.5, owner decision 2026-12-14: a reload, not a
+	// notice). Once: the page is going away.
+	let reloading = false;
+	function reloadForOtherSignIn() {
+		if (reloading) return;
+		reloading = true;
+		clearTabWorkspace();
+		session.reset('workspace');
+		reloadPage();
+	}
+	const stopWatchingOtherTabs = authState.watchOtherTabs(reloadForOtherSignIn);
 
 	// Clears the previous session's data, so whoever signs in next starts empty; that
 	// includes the sign-in form, which must not offer the previous account's credentials
@@ -207,6 +218,7 @@
 			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
 			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
 		}
+		stopWatchingOtherTabs();
 		toastState.destroy();
 		nodesState.destroy();
 		connectionsState.destroy();

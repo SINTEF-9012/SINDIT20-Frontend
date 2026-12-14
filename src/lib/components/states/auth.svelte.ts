@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { setContext, getContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
@@ -46,6 +46,28 @@ function storedEntry(user: AuthUser, signIn: string | null): string {
 	return JSON.stringify(signIn ? { ...user, signIn } : user);
 }
 
+/**
+ * The sign-in a stored profile entry belongs to: the proxy's id, '' for a profile stored without
+ * one (before F10.2b), null for no profile.
+ */
+function entrySignIn(saved: string | null): string | null {
+	if (!saved) return null;
+	try {
+		const value = JSON.parse(saved);
+		return toProfile(value) ? (signInIdOf(value?.signIn) ?? '') : null;
+	} catch {
+		return null;
+	}
+}
+
+function storedEntrySignIn(): string | null {
+	try {
+		return entrySignIn(localStorage.getItem(STORAGE_KEY));
+	} catch {
+		return null;
+	}
+}
+
 /** The username of the sign-in this browser holds (shared by its tabs), or null. */
 export function storedProfileUsername(): string | null {
 	try {
@@ -82,6 +104,10 @@ export class AuthState {
 	// pins only once the attempt failed (F10.2)
 	private signingIn = false;
 	private clearAfterAttempt = false;
+	// Told when another tab signs in or out (F10.5); a change seen during this tab's own sign-in
+	// attempt is checked once the attempt has ended
+	private otherSignIn: (() => void) | null = null;
+	private checkAfterAttempt = false;
 
 	constructor() {
 		this.toastState = getToastState();
@@ -217,7 +243,49 @@ export class AuthState {
 			this.signingIn = false;
 			this.clearAfterAttempt = false;
 			this.loading.set(false);
+			if (this.checkAfterAttempt) {
+				this.checkAfterAttempt = false;
+				this.checkOtherTabs();
+			}
 		}
+	}
+
+	/**
+	 * Calls `changed` when another tab of this browser has signed in or out, so the stored profile
+	 * (`sindit_auth_user`) no longer belongs to the sign-in this tab shows (F10.5). The entry is
+	 * written once per successful sign-in, together with the proxy's id of it, and removed on
+	 * sign-out: a failed or overtaken attempt doesn't change it, a tab that loads and rewrites the
+	 * same sign-in's entry is ignored, and `storage` events come from other tabs only, so this
+	 * tab's own sign-in or sign-out never calls it. During this tab's own sign-in attempt the
+	 * check waits until the attempt has ended (reloading then could take the earlier profile for
+	 * the attempt's new session). Returns a function that stops watching.
+	 */
+	watchOtherTabs(changed: () => void): () => void {
+		if (!browser) return () => {};
+		const onStorage = (event: StorageEvent) => {
+			if (event.storageArea && event.storageArea !== localStorage) return;
+			// `key` null: another tab cleared the storage
+			if (event.key !== null && event.key !== STORAGE_KEY) return;
+			if (event.key !== null && entrySignIn(event.oldValue) === entrySignIn(event.newValue)) return;
+			this.checkOtherTabs();
+		};
+		this.otherSignIn = changed;
+		window.addEventListener('storage', onStorage);
+		return () => {
+			window.removeEventListener('storage', onStorage);
+			if (this.otherSignIn === changed) this.otherSignIn = null;
+		};
+	}
+
+	// The browser's stored sign-in no longer the one this tab shows (its id; '' for a profile
+	// without one; null when signed out): tell the watcher
+	private checkOtherTabs() {
+		if (this.signingIn) {
+			this.checkAfterAttempt = true;
+			return;
+		}
+		const shown = get(this.user) ? (this.signInId ?? '') : null;
+		if (storedEntrySignIn() !== shown) this.otherSignIn?.();
 	}
 
 	async validateSession() {
