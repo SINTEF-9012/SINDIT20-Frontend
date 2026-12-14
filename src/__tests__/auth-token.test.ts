@@ -303,10 +303,117 @@ describe('AuthState (FE-07)', () => {
 
 		expect(markerAtLogin).not.toBe('older');
 		expect(markerAtLogin).not.toBeNull();
-		// The tab's sign-in is the marker written before the request
-		expect(auth.pinsSignIn).toBe(markerAtLogin);
-		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(markerAtLogin);
+		// The tab's sign-in is a fresh marker written when the answer came
+		expect(auth.pinsSignIn).not.toBeNull();
+		expect(auth.pinsSignIn).not.toBe(markerAtLogin);
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(auth.pinsSignIn);
 	});
+
+	it('gives a tab loaded during the login request no sign-in id of the new session (F10.2)', async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem('sindit_canvas_pins_signin', 'older');
+		let answerLogin!: (r: Response) => void;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((input: RequestInfo | URL) =>
+				String(input).includes('endpoint=login')
+					? new Promise<Response>((r) => (answerLogin = r))
+					: Promise.resolve(jsonResponse({}, 200))
+			)
+		);
+		const { AuthState } = await import('$lib/components/states/auth.svelte');
+		const signingIn = new AuthState();
+		const attempt = signingIn.signIn('bob', 'pw');
+
+		// Another tab is loaded now: it restores the stored session and takes the pending id
+		const loaded = new AuthState();
+		expect(loaded.pinsSignIn).toBe(localStorage.getItem('sindit_canvas_pins_signin'));
+		answerLogin(jsonResponse({ success: true }));
+		await attempt;
+
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(signingIn.pinsSignIn);
+		expect(loaded.pinsSignIn).not.toBe(signingIn.pinsSignIn);
+	});
+
+	it('removes the earlier marker when the new one cannot be written (F10.2)', async () => {
+		localStorage.setItem('sindit_canvas_pins_signin', 'older');
+		const setItem = Storage.prototype.setItem;
+		const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+			this: Storage,
+			key: string,
+			value: string
+		) {
+			if (key === 'sindit_canvas_pins_signin') throw new Error('QuotaExceededError');
+			setItem.call(this, key, value);
+		});
+		let markerAtLogin: string | null = 'not sent';
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL) => {
+				if (String(input).includes('endpoint=login'))
+					markerAtLogin = localStorage.getItem('sindit_canvas_pins_signin');
+				return jsonResponse({ success: true });
+			})
+		);
+
+		try {
+			const auth = await newAuthState();
+			await auth.signIn('alice', 'pw');
+
+			expect(markerAtLogin).toBeNull();
+			expect(auth.pinsSignIn).toBeNull();
+		} finally {
+			refused.mockRestore();
+		}
+	});
+
+	it.each([
+		['succeeds', true],
+		['fails', false]
+	])(
+		"defers a session check's 401 cleanup while the tab's sign-in attempt runs, which then %s (F10.2)",
+		async (_, accepted) => {
+			localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+			localStorage.setItem('sindit_canvas_pins_signin', 'older');
+			localStorage.setItem('sindit_canvas_pins:alice:ws', '{"version":1,"pins":{}}');
+			let answerCheck!: (r: Response) => void;
+			let answerLogin!: (r: Response) => void;
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((input: RequestInfo | URL) => {
+					const url = String(input);
+					if (url.includes('endpoint=ws/get'))
+						return new Promise<Response>((r) => (answerCheck = r));
+					if (url.includes('endpoint=login'))
+						return new Promise<Response>((r) => (answerLogin = r));
+					return Promise.resolve(jsonResponse({}, 404));
+				})
+			);
+			const auth = await newAuthState(); // the session check starts
+			const attempt = auth.signIn('bob', 'pw');
+			answerCheck(jsonResponse({}, 401));
+			await new Promise((r) => setTimeout(r, 0));
+			// Nothing removed while the attempt runs
+			expect(localStorage.getItem('sindit_canvas_pins_signin')).not.toBeNull();
+			expect(localStorage.getItem('sindit_canvas_pins:alice:ws')).not.toBeNull();
+
+			answerLogin(
+				accepted ? jsonResponse({ success: true }) : jsonResponse({ error: 'Sign-in failed' }, 401)
+			);
+			await attempt;
+
+			if (accepted) {
+				expect(auth.pinsSignIn).not.toBeNull();
+				expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(auth.pinsSignIn);
+				expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'bob' });
+			} else {
+				// As a 401 without the attempt: the browser's profile, pins and id go
+				expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+				expect(localStorage.getItem('sindit_canvas_pins:alice:ws')).toBeNull();
+				expect(localStorage.getItem('sindit_canvas_pins_signin')).toBeNull();
+			}
+		}
+	);
 
 	it('leaves the new marker after a failed sign-in, and the tab signed out (F10.2)', async () => {
 		localStorage.setItem('sindit_canvas_pins_signin', 'older');

@@ -56,8 +56,12 @@ export class AuthState {
 	/** The browser sign-in this tab's session belongs to; the canvas stores pins only while it is current */
 	pinsSignIn: string | null = null;
 	// The sign-in id this tab wrote for its last sign-in attempt: a session check doesn't take it
-	// for another tab's sign-in when the attempt failed (F10.2)
+	// for another tab's sign-in (F10.2)
 	private attemptedSignIn: string | null = null;
+	// A sign-in attempt runs; a session check's 401 meanwhile clears the browser's profile and
+	// pins only once the attempt failed (F10.2)
+	private signingIn = false;
+	private clearAfterAttempt = false;
 
 	constructor() {
 		this.toastState = getToastState();
@@ -104,8 +108,9 @@ export class AuthState {
 		// marker is the one they started with (F10.2, owner decision 2026-12-14), so it must
 		// change before the cookie does. A failed sign-in leaves it changed: other signed-in tabs
 		// then refuse vault writes and store no pins until they are reloaded.
-		const signInId = browser ? startPinsSignIn() : null;
+		let signInId = browser ? startPinsSignIn() : null;
 		this.attemptedSignIn = signInId;
+		this.signingIn = true;
 		try {
 			// Call backend API for authentication (login endpoint)
 			const res = await fetch('/api/proxy?endpoint=login', {
@@ -113,6 +118,12 @@ export class AuthState {
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ username, password })
 			});
+			// The answer may have set the new cookie: a fresh id, so a tab loaded during the request
+			// (which took the first id for the session it restored) doesn't take this one for its own
+			if (browser) {
+				signInId = startPinsSignIn();
+				this.attemptedSignIn = signInId;
+			}
 			if (!res.ok) {
 				const data = await res.json().catch(() => null);
 				// Only a 401 means the password was refused; anything else is the service
@@ -129,6 +140,7 @@ export class AuthState {
 			if (data?.success !== true) throw new Error('Sign-in failed');
 			// A new session exists from here on (a failed attempt changes nothing)
 			this.sessionChanges++;
+			this.clearAfterAttempt = false;
 			// A 401 to a request of an earlier sign-in no longer signs this one out; writes
 			// wait until a lookup names the active workspace
 			startLogin();
@@ -155,7 +167,12 @@ export class AuthState {
 		} catch (err) {
 			this.error.set((err as Error).message || 'Sign-in failed');
 			this.isAuthenticated.set(false);
+			// A session check's 401 during the attempt, and no other tab signed in since
+			if (this.clearAfterAttempt && storedPinsSignIn() === this.attemptedSignIn)
+				this.clearBrowserSession();
 		} finally {
+			this.signingIn = false;
+			this.clearAfterAttempt = false;
 			this.loading.set(false);
 		}
 	}
@@ -181,14 +198,13 @@ export class AuthState {
 			this.user.set(null);
 			this.isAuthenticated.set(false);
 			// The browser's profile and pins only if no tab signed in again since the check started
-			// (its own failed sign-in attempt meanwhile is not another tab's)
-			const signInNow = browser ? storedPinsSignIn() : null;
-			if (
-				browser &&
-				(signInNow === signInAt || (signInNow !== null && signInNow === this.attemptedSignIn))
-			) {
-				localStorage.removeItem(STORAGE_KEY);
-				clearStoredPins(); // as a sign-out does
+			// (this tab's own sign-in attempt meanwhile is not another tab's: once it failed)
+			if (!browser) return;
+			const signInNow = storedPinsSignIn();
+			if (signInNow === signInAt) this.clearBrowserSession();
+			else if (signInNow !== null && signInNow === this.attemptedSignIn) {
+				if (this.signingIn) this.clearAfterAttempt = true;
+				else this.clearBrowserSession();
 			}
 			return;
 		}
@@ -196,6 +212,12 @@ export class AuthState {
 		// timeout): keep the session. Only a 401 signs out (FE-10); a later API call
 		// that gets one signs out through authenticatedFetch.
 		this.isAuthenticated.set(true);
+	}
+
+	/** Removes the browser's profile and pins, as a sign-out does. */
+	private clearBrowserSession() {
+		localStorage.removeItem(STORAGE_KEY);
+		clearStoredPins();
 	}
 
 	async signOut() {
