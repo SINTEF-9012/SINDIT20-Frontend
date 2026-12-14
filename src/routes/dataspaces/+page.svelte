@@ -11,7 +11,7 @@
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { confirmDialog } from '$lib/utils/confirm';
-	import { reasonLines } from '$lib/utils/dataspace-reasons';
+	import { OWNED_ELSEWHERE, reasonLines } from '$lib/utils/dataspace-reasons';
 	import {
 		RefreshCwIcon,
 		CheckCircleIcon,
@@ -253,10 +253,15 @@
 						'info'
 					);
 				} else {
-					const names = stillOffered.map((u) => `"${u}"`).join(', ');
+					// A Push withdraws only this dataspace's offers, not another's (owned elsewhere)
+					const quoted = (uris: string[]) => uris.map((u) => `"${u}"`).join(', ');
+					const ours = stillOffered.filter((u) => reasons.get(u) !== OWNED_ELSEWHERE);
+					const retry = ours.length
+						? ` A Push withdraws ${ours.length === stillOffered.length ? 'them' : quoted(ours)} once the connector is reachable (the dataspace no longer lists ${ours.length === 1 ? 'it' : 'them'}).`
+						: '';
 					toastState.add(
 						'Unpublish Incomplete',
-						`Not unpublished from "${dataspace.endpoint}":\n${lines}\nPartners may still see ${names}; a Push withdraws offers the dataspace no longer lists once its connector is reachable.`,
+						`Not unpublished from "${dataspace.endpoint}":\n${lines}\nPartners may still see ${quoted(stillOffered)}.${retry}`,
 						'warning'
 					);
 				}

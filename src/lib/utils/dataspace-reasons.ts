@@ -5,17 +5,20 @@
  */
 export type DataspaceAction = 'publish' | 'unpublish' | 'push';
 
-/** A node the answer names without a reason. */
+/** A node the answer names without a reason (or a node not done that the answer doesn't name). */
 export const NO_REASON = 'no reason given';
 
 const AGREEMENTS_KEPT =
 	'A consumer has an agreement on this asset: the offer is withdrawn, the agreement stays.';
-const OWNED_ELSEWHERE =
+/** The reason for an asset on the connector that another dataspace or workspace published. */
+export const OWNED_ELSEWHERE = 'owned by another dataspace or workspace';
+
+const OWNED_ELSEWHERE_TEXT =
 	'Another dataspace or workspace published this asset on the connector; it is left as it is.';
 
 const EXPLANATIONS: Record<DataspaceAction, Map<string, string>> = {
 	publish: new Map([
-		['owned by another dataspace or workspace', OWNED_ELSEWHERE],
+		[OWNED_ELSEWHERE, OWNED_ELSEWHERE_TEXT],
 		[
 			'dataspace not running',
 			"The dataspace's connector is not running: nothing was offered; publish again once it runs."
@@ -24,7 +27,7 @@ const EXPLANATIONS: Record<DataspaceAction, Map<string, string>> = {
 	unpublish: new Map([
 		['agreements kept', AGREEMENTS_KEPT],
 		['not published', 'The connector held no offer of it.'],
-		['owned by another dataspace or workspace', OWNED_ELSEWHERE],
+		[OWNED_ELSEWHERE, OWNED_ELSEWHERE_TEXT],
 		[
 			'dataspace not running',
 			"The dataspace's connector is not running: the offer is withdrawn at the dataspace's next sync."
@@ -32,7 +35,7 @@ const EXPLANATIONS: Record<DataspaceAction, Map<string, string>> = {
 	]),
 	push: new Map([
 		['agreements kept', AGREEMENTS_KEPT],
-		['owned by another dataspace or workspace', OWNED_ELSEWHERE],
+		[OWNED_ELSEWHERE, OWNED_ELSEWHERE_TEXT],
 		[
 			'old offer not withdrawn',
 			'The node is offered, but its earlier offer (under the old asset id) is still on the connector; push again to withdraw it.'
@@ -42,30 +45,23 @@ const EXPLANATIONS: Record<DataspaceAction, Map<string, string>> = {
 
 /**
  * The text shown for a reason the backend gave for `action`: a known one with its explanation,
- * any other as it is, none as `missing` ("no reason given").
+ * any other as it is, none as "no reason given".
  */
-export function dataspaceReasonText(
-	reason: string | undefined,
-	action: DataspaceAction,
-	missing: string = NO_REASON
-): string {
-	if (!reason) return missing;
+export function dataspaceReasonText(reason: string | undefined, action: DataspaceAction): string {
+	if (!reason) return NO_REASON;
 	const explanation = EXPLANATIONS[action].get(reason);
 	return explanation ? `${reason}. ${explanation}` : reason;
 }
 
-/** At most this many nodes are named in one message; the others are counted. */
-const MAX_NAMED = 10;
-
-/** One line per node, `"<uri>": <reason text>`, for a message (toasts keep the line breaks). */
+/**
+ * One line per node, `"<uri>": <reason text>`, for a message (toasts keep the line breaks and
+ * scroll a long message): every node, none left out.
+ */
 export function reasonLines(
 	entries: Iterable<[string, string | undefined]>,
 	action: DataspaceAction
 ): string {
-	const all = [...entries];
-	const lines = all
-		.slice(0, MAX_NAMED)
-		.map(([uri, reason]) => `"${uri}": ${dataspaceReasonText(reason, action)}`);
-	if (all.length > MAX_NAMED) lines.push(`and ${all.length - MAX_NAMED} more`);
-	return lines.join('\n');
+	return [...entries]
+		.map(([uri, reason]) => `"${uri}": ${dataspaceReasonText(reason, action)}`)
+		.join('\n');
 }

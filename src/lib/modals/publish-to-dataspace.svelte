@@ -41,9 +41,8 @@
 	let searchQuery = '';
 	let selected = new Set<string>();
 	// The nodes the last publish did not publish, each with the backend's reason (F8.7), a known
-	// one explained (F12.1); without one, the connector did not confirm it (an older backend)
+	// one explained (F12.1)
 	let failures: { uri: string; label: string; reason: string }[] = [];
-	const NO_REASON = 'not confirmed by the connector';
 
 	// While a publish runs the dialog stays open, so its result is shown (decision 27): Cancel
 	// and x are disabled, and Escape and a click on the backdrop, which Skeleton's modal handles
@@ -168,7 +167,7 @@
 			failures = notPublished.map((uri) => ({
 				uri,
 				label: labels.get(uri) ?? '',
-				reason: dataspaceReasonText(reasons.get(uri), 'publish', NO_REASON)
+				reason: dataspaceReasonText(reasons.get(uri), 'publish')
 			}));
 			toastState.add(
 				published.length > 0 ? 'Partly Published' : 'Not Published',

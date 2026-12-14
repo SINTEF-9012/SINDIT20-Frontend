@@ -138,9 +138,39 @@ describe('unpublish says why (d8c501f)', () => {
 		expect(shown.logLevel).toBe('warning');
 		expect(shown.message).toContain(`"${pump}": ${AGREEMENTS}`);
 		expect(shown.message).toContain(`"${valve}": EDC unpublish failed`);
-		expect(shown.message).toContain(`Partners may still see "${valve}"`);
+		expect(shown.message).toContain(
+			`Partners may still see "${valve}". A Push withdraws them once the connector is reachable`
+		);
 		expect(shown.message).not.toContain('no reason given');
 		expect(assets()).toEqual([{ uri: valve }]);
+	});
+
+	it('advises a Push only for offers of this dataspace, not for one owned elsewhere', async () => {
+		await unpublishPump({
+			requested: [pump, valve],
+			unpublished: [],
+			failed: {
+				[pump]: 'owned by another dataspace or workspace',
+				[valve]: 'dataspace not running'
+			}
+		});
+
+		await waitFor(() => expect(titles()).toContain('Unpublish Incomplete'));
+		const message = toast('Unpublish Incomplete')!.message;
+		expect(message).toContain(`"${pump}": ${OWNED}`);
+		expect(message).toContain(
+			`Partners may still see "${pump}", "${valve}". A Push withdraws "${valve}" once`
+		);
+		expect(assets()).toEqual([{ uri: pump }, { uri: valve }]);
+		cleanup();
+
+		await unpublishPump({
+			requested: [pump],
+			unpublished: [],
+			failed: { [pump]: 'owned by another dataspace or workspace' }
+		});
+		await waitFor(() => expect(titles()).toContain('Unpublish Incomplete'));
+		expect(toast('Unpublish Incomplete')!.message).toMatch(/Partners may still see "[^"]+"\.$/);
 	});
 
 	it('only offers withdrawn (agreements kept, not published) is an info', async () => {
@@ -233,6 +263,22 @@ describe('push says why (d8c501f)', () => {
 		expect(message).toMatch(new RegExp(`"${pump}": old offer not withdrawn\\. `));
 		expect(message).toContain(`"${valve}": ${UNKNOWN}`);
 		expect(message).toContain(`"http://x": ${NO_REASON}`);
+	});
+
+	it('names every node, also past ten', async () => {
+		const uris = Array.from({ length: 11 }, (_, i) => `http://sindit#ws-a/n${i}`);
+		await push({
+			local: 11,
+			remote: 11,
+			published: 0,
+			removed: 0,
+			failed: Object.fromEntries(uris.map((u, i) => [u, `reason ${i}`]))
+		});
+
+		await waitFor(() => expect(titles()).toContain('Push Incomplete'));
+		const message = toast('Push Incomplete')!.message;
+		for (const [i, u] of uris.entries()) expect(message).toContain(`"${u}": reason ${i}`);
+		expect(message).not.toContain('more');
 	});
 
 	it('explains agreements kept for an offer no longer listed', async () => {
