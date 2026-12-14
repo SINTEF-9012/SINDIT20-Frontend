@@ -145,6 +145,24 @@ describe('the X-Workspace header of a tab (X-06)', () => {
 		expect(headersTo('ws/switch?workspace_name=')).toEqual([null]);
 	});
 
+	it("takes the switch's 403 (an account refused, F13.2) for no refusal of the tab's workspace", async () => {
+		const refusedEvents = vi.fn();
+		window.addEventListener('sindit:workspace-refused', refusedEvents);
+		setTabWorkspace(uri('ws-a'));
+		fetchMock.mockImplementationOnce(async () =>
+			jsonResponse({ detail: 'The account is refused.' }, 403)
+		);
+
+		await expect(switchWorkspace('ws new', { createOnly: true })).rejects.toMatchObject({
+			statusCode: 403,
+			message: 'The account is refused.'
+		});
+
+		expect(refusedEvents).not.toHaveBeenCalled();
+		expect(tabWorkspaceUri()).toBe(uri('ws-a'));
+		window.removeEventListener('sindit:workspace-refused', refusedEvents);
+	});
+
 	it('percent-encodes a workspace that is not printable ASCII', async () => {
 		setTabWorkspace('http://sindit#værksted');
 		await authenticatedFetch('/api/proxy?endpoint=kg/nodes');
