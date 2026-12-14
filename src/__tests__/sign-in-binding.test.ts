@@ -9,9 +9,11 @@ import {
 	SIGN_IN_CHANGED_HEADER,
 	SIGN_IN_CHANGED_MESSAGE,
 	SIGN_IN_HEADER,
+	AuthError,
 	SignInChangedError,
 	loadFailureText
 } from '$lib/errors';
+import { goto } from '$app/navigation';
 import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import ModalHarness from './harness/ModalHarness.svelte';
@@ -38,6 +40,12 @@ const OTHER_SIGN_IN = '00000000-0000-4000-8000-00000000000b';
 
 const HANDLERS = { GET, POST, DELETE } as const;
 type Method = keyof typeof HANDLERS;
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((r) => (resolve = r));
+	return { promise, resolve };
+}
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
 	new Response(JSON.stringify(body), {
@@ -323,6 +331,47 @@ describe('a signed-out tab is asked to sign in (F11.8)', () => {
 			expect(cookies.set).not.toHaveBeenCalled();
 		}
 	);
+
+	it('a signed-out tab’s 401 arriving after another tab’s sign-in leaves that sign-in alone', async () => {
+		const { cookies } = await signedOut('unnamed');
+		// The layout's handler: a 401 signs the browser out (a logout by the cookies alone)
+		const logouts: number[] = [];
+		const unauthorized = async () => {
+			logouts.push((await send('POST', 'logout', cookies)).status);
+		};
+		window.addEventListener('sindit:unauthorized', unauthorized);
+		// The signed-out tab's vault read is answered by the cookies it was sent with ...
+		const answer = await send('GET', 'vault/path', cookies);
+		const held = deferred<Response>();
+		const backend = backendFetch;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((url: string, init?: RequestInit) =>
+				url.startsWith('/api/proxy') ? held.promise : backend(url, init)
+			)
+		);
+		const request = authenticatedFetch('/api/proxy?endpoint=vault/path').catch((e) => e);
+		// ... and reaches it only after another tab has signed in and stored its profile and pins
+		expect((await send('POST', 'login', cookies)).status).toBe(200);
+		const newSignIn = cookies.get('session_id')!;
+		localStorage.setItem('sindit_auth_user', '{"made-up":"profile of the new sign-in"}');
+		localStorage.setItem('sindit_canvas_pins_signin', 'new-sign-in-marker');
+		localStorage.setItem('sindit_canvas_pins:alice:ws-a', '{"version":1,"pins":{}}');
+		held.resolve(answer);
+
+		expect(answer.status).toBe(401);
+		expect(await request).toBeInstanceOf(AuthError);
+		await new Promise((r) => setTimeout(r, 0));
+		window.removeEventListener('sindit:unauthorized', unauthorized);
+		expect(logouts).toEqual([]);
+		expect(cookies.get(`api_token_${newSignIn}`)).toBeDefined();
+		expect(localStorage.getItem('sindit_auth_user')).not.toBeNull();
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe('new-sign-in-marker');
+		expect(localStorage.getItem('sindit_canvas_pins:alice:ws-a')).not.toBeNull();
+		// The tab goes to the start page
+		expect(goto).toHaveBeenCalledWith('/');
+		localStorage.clear();
+	});
 
 	it('the signed-out vault page does not say the sign-in changed', async () => {
 		const { cookies } = await signedOut('unnamed');

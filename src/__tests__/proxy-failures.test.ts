@@ -1,6 +1,7 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST, DELETE } from '../routes/api/proxy/+server';
 import { authenticatedFetch } from '$lib/api-client';
+import { provideTabSignIn } from '$lib/tab-sign-in';
 import { get, type Readable } from 'svelte/store';
 import { signInCookies } from './harness/sign-in-cookies';
 import { storedProfile } from './harness/stored-profile';
@@ -536,10 +537,13 @@ describe('token renewal failures (FE-10)', () => {
 			const { unauthorized } = wire(
 				backendWithExpiredToken(() => Promise.resolve(jsonResponse({ detail: 'no' }, 401)))
 			);
+			// The tab is signed in (made-up id; a signed-out tab's 401 signs nobody out, F11.8)
+			const stop = provideTabSignIn(() => '00000000-0000-4000-8000-00000000000a');
 
 			await expect(authenticatedFetch('/api/proxy?endpoint=kg/nodes')).rejects.toThrow(
 				/Authentication required/
 			);
+			stop();
 			expect(unauthorized).toHaveBeenCalledTimes(1);
 			expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
 			window.removeEventListener('sindit:unauthorized', unauthorized);
