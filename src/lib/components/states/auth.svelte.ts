@@ -175,20 +175,8 @@ export class AuthState {
 				// The email and full name are optional; sign in without them
 			}
 			const meSignIn = meRes?.ok ? meRes.headers.get(SIGN_IN_HEADER) : null;
-			// Superseded: the profile was answered for another sign-in, or another tab has started a
-			// sign-in (or signed out) since this attempt wrote its marker, which ends this sign-in
-			// at the proxy. Nothing of it is published or stored, so the newer sign-in keeps its
-			// marker and profile (F10.2b).
-			if (
-				(meSignIn !== null && meSignIn !== signInId) ||
-				(browser && storedPinsSignIn() !== this.attemptedSignIn)
-			) {
-				throw new Error(
-					'Another sign-in in this browser replaced this one. Please reload the page.'
-				);
-			}
 			// The profile only with this sign-in's id, so they always come together
-			if (meRes?.ok && meSignIn !== null) {
+			if (meRes?.ok && meSignIn === signInId) {
 				try {
 					const me = await meRes.json();
 					if (me.email) user.email = me.email;
@@ -196,6 +184,18 @@ export class AuthState {
 				} catch {
 					// Not a profile: sign in without the optional fields
 				}
+			}
+			// Superseded: the profile was answered for another sign-in, or another tab has started a
+			// sign-in (or signed out) since this attempt wrote its marker, which ends this sign-in
+			// at the proxy. Checked after the last wait, right before anything is published: nothing
+			// of it is stored, so the newer sign-in keeps its marker and profile (F10.2b).
+			if (
+				(meSignIn !== null && meSignIn !== signInId) ||
+				(browser && storedPinsSignIn() !== this.attemptedSignIn)
+			) {
+				throw new Error(
+					'Another sign-in in this browser replaced this one. Please reload the page.'
+				);
 			}
 			this.user.set(user);
 			this.signInId = signInId;

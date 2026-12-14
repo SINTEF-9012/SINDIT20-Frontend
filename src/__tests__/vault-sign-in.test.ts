@@ -285,6 +285,46 @@ describe("tabs can't write to another account's vault (F10.2b)", () => {
 		]);
 	});
 
+	it('discards a late sign-in whose profile body arrives after another tab signed in', async () => {
+		const body = deferred();
+		let headersArrived = false;
+		const realFetch = globalThis.fetch;
+		// alice's profile answer: its headers arrive at once, its body only when released
+		vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+			const res = await realFetch(input, init);
+			if (!String(input).includes('endpoint=users/me') || headersArrived) return res;
+			headersArrived = true;
+			const text = await res.text();
+			const stream = new ReadableStream({
+				async start(controller) {
+					await body.promise;
+					controller.enqueue(new TextEncoder().encode(text));
+					controller.close();
+				}
+			});
+			return new Response(stream, { status: res.status, headers: res.headers });
+		});
+		const late = new AuthState();
+		const attempt = late.signIn('alice', PASSWORD);
+		await vi.waitFor(() => expect(headersArrived).toBe(true));
+		const other = await signedInTab('bob');
+		const bobsMarker = localStorage.getItem('sindit_canvas_pins_signin');
+		const bobsProfile = localStorage.getItem('sindit_auth_user');
+		body.resolve();
+		await attempt;
+		setWorkspaceUnconfirmed(false);
+
+		let authenticated = true;
+		late.isAuthenticated.subscribe((v) => (authenticated = v))();
+		expect(authenticated).toBe(false);
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(bobsMarker);
+		expect(localStorage.getItem('sindit_auth_user')).toBe(bobsProfile);
+		const reloaded = loadTab();
+		expect(reloaded.signInId).toBe(other.signInId);
+		await store(reloaded);
+		expect(vaultWrites.map((w) => w.user)).toEqual(['bob']);
+	});
+
 	it("discards a sign-in whose profile lookup answered for another tab's newer sign-in", async () => {
 		let answerLogin!: () => void;
 		const loginHeld = new Promise<void>((r) => (answerLogin = r));
