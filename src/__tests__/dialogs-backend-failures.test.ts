@@ -674,8 +674,8 @@ describe('the new-workspace dialog on the workspaces and dashboards pages (F11.3
 	it('closing the workspaces dialog by its backdrop throws nothing and creates nothing', async () => {
 		await openWorkspaces();
 		const settings = modals()[0];
-		expect(() => settings.response!(undefined)).not.toThrow();
-		expect(() => settings.response!(false)).not.toThrow();
+		for (const answer of [undefined, false, {}, { name: '' }])
+			expect(() => settings.response!(answer)).not.toThrow();
 
 		expect((await clickBackdrop()).mock.calls).toHaveLength(0);
 
@@ -698,8 +698,8 @@ describe('the new-workspace dialog on the workspaces and dashboards pages (F11.3
 	it('closing the dashboards dialog by its backdrop throws nothing and adds nothing', async () => {
 		await openDashboards();
 		const settings = modals()[0];
-		expect(() => settings.response!(undefined)).not.toThrow();
-		expect(() => settings.response!(false)).not.toThrow();
+		for (const answer of [undefined, false, {}, { name: '' }])
+			expect(() => settings.response!(answer)).not.toThrow();
 
 		expect((await clickBackdrop()).mock.calls).toHaveLength(0);
 
