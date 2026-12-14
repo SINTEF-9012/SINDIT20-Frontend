@@ -23,15 +23,20 @@
 	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte';
+	import {
+		setAuthState,
+		getAuthState,
+		storedProfileUsername
+	} from '$lib/components/states/auth.svelte';
 	import {
 		setSessionState,
 		currentScope,
 		isCurrentScope,
-		setWorkspaceUnconfirmed
+		setWorkspaceUnconfirmed,
+		endLogin
 	} from '$lib/session-state';
 	import { clearTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
-	import { reloadPage } from '$lib/reload-page';
+	import { loadPage, reloadPage } from '$lib/reload-page';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { get } from 'svelte/store';
 	import {
@@ -170,16 +175,19 @@
 	}
 
 	// Another tab signed in or out: what this tab shows, also on its own pages, belongs to the
-	// earlier sign-in, so the page is loaded again for the current one (signed out: the sign-in
-	// page), starting at its default workspace (F10.5, owner decision 2026-12-14: a reload, not a
-	// notice). Once: the page is going away.
+	// earlier sign-in, so the page is loaded again for the current one, starting at its default
+	// workspace, or (signed out) the start page is (F10.5, owner decision 2026-12-14: a reload,
+	// not a notice). Answers still on their way, a 401 too, no longer sign anyone out. Once: the
+	// page is going away.
 	let reloading = false;
 	function reloadForOtherSignIn() {
 		if (reloading) return;
 		reloading = true;
+		endLogin();
 		clearTabWorkspace();
 		session.reset('workspace');
-		reloadPage();
+		if (storedProfileUsername() === null) loadPage('/');
+		else reloadPage();
 	}
 	const stopWatchingOtherTabs = authState.watchOtherTabs(reloadForOtherSignIn);
 

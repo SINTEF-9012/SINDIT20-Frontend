@@ -46,15 +46,19 @@ function storedEntry(user: AuthUser, signIn: string | null): string {
 	return JSON.stringify(signIn ? { ...user, signIn } : user);
 }
 
-/**
- * The sign-in a stored profile entry belongs to: the proxy's id, '' for a profile stored without
- * one (before F10.2b), null for no profile.
- */
+// The sign-in a profile belongs to: the proxy's id, or for a profile stored without one (before
+// F10.2b) its username, so another user's profile replacing it counts as another sign-in
+function signInKey(user: AuthUser, signIn: string | null): string {
+	return signIn ?? `profile:${user.username}`;
+}
+
+/** The sign-in a stored profile entry belongs to (`signInKey`), or null for no profile. */
 function entrySignIn(saved: string | null): string | null {
 	if (!saved) return null;
 	try {
 		const value = JSON.parse(saved);
-		return toProfile(value) ? (signInIdOf(value?.signIn) ?? '') : null;
+		const user = toProfile(value);
+		return user ? signInKey(user, signInIdOf(value?.signIn)) : null;
 	} catch {
 		return null;
 	}
@@ -277,14 +281,15 @@ export class AuthState {
 		};
 	}
 
-	// The browser's stored sign-in no longer the one this tab shows (its id; '' for a profile
-	// without one; null when signed out): tell the watcher
+	// The browser's stored sign-in no longer the one this tab shows (`signInKey`; null when signed
+	// out): tell the watcher
 	private checkOtherTabs() {
 		if (this.signingIn) {
 			this.checkAfterAttempt = true;
 			return;
 		}
-		const shown = get(this.user) ? (this.signInId ?? '') : null;
+		const user = get(this.user);
+		const shown = user ? signInKey(user, this.signInId) : null;
 		if (storedEntrySignIn() !== shown) this.otherSignIn?.();
 	}
 

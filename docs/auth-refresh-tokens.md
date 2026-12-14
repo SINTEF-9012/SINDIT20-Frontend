@@ -118,7 +118,10 @@ the `session_id` of the answer's cookies), and the proxy adds it to `users/me` a
 (`x-sindit-sign-in`). The page stores it with the profile and sends it with every vault write
 (`x-sindit-sign-in` request header); the proxy forwards a vault write only when it is the
 request's own `session_id`, and otherwise answers 409 with `x-sindit-sign-in-changed` without
-calling the backend. The id is no token: it signs nobody in.
+calling the backend. The id is no token: it signs nobody in. A tab restored on page load takes
+the id with the profile, and other open tabs compare the stored profile's id with their own to
+notice another tab's sign-in or sign-out and load the page again (F10.5; README _Sign-in_,
+_Other tabs_).
 
 ## Why it is not a quick fix
 

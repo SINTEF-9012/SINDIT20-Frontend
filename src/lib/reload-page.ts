@@ -3,3 +3,8 @@
 export function reloadPage(): void {
 	window.location.reload();
 }
+
+/** Loads `path` as a new page (a full load, not client-side navigation). */
+export function loadPage(path: string): void {
+	window.location.assign(path);
+}

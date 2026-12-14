@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { selectedWorkspace, isWorkspaceSelected } from '$lib/stores';
-import { reloadPage } from '$lib/reload-page';
+import { loadPage, reloadPage } from '$lib/reload-page';
+import { authenticatedFetch } from '$lib/api-client';
 import { resetTabWorkspaceForTests, setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
 import type { SessionStates } from '$lib/session-state';
 import type { DataspaceManagement } from '$lib/types';
@@ -15,7 +16,7 @@ import type { DataspaceManagement } from '$lib/types';
 // sends for its writes. The proxy is mocked.
 
 vi.mock('$app/environment', () => ({ browser: true }));
-vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn() }));
+vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn(), loadPage: vi.fn() }));
 
 import LayoutHarness from './harness/LayoutHarness.svelte';
 
@@ -109,6 +110,7 @@ beforeEach(() => {
 	fetchMock = vi.fn(async (url: string | URL) => proxy(String(url)));
 	vi.stubGlobal('fetch', fetchMock);
 	vi.mocked(reloadPage).mockClear();
+	vi.mocked(loadPage).mockClear();
 });
 
 afterEach(() => {
@@ -139,16 +141,36 @@ describe('another tab signs in or out (F10.5)', () => {
 		expect(reloadPage).toHaveBeenCalledTimes(1);
 	});
 
-	it('reloads the tab when another tab signs out, or clears the storage', async () => {
+	it('loads the start page when another tab signs out, or clears the storage', async () => {
 		await openSignedIn();
 		otherTabWrites(KEY, null);
-		expect(reloadPage).toHaveBeenCalledTimes(1);
+		expect(loadPage).toHaveBeenCalledTimes(1);
+		expect(loadPage).toHaveBeenCalledWith('/');
+		expect(reloadPage).not.toHaveBeenCalled();
 
 		cleanup();
-		vi.mocked(reloadPage).mockClear();
+		vi.mocked(loadPage).mockClear();
 		await openSignedIn();
 		otherTabWrites(null, null);
+		expect(loadPage).toHaveBeenCalledWith('/');
+		expect(reloadPage).not.toHaveBeenCalled();
+	});
+
+	it('lets no answer of its earlier sign-in sign out the new one while it reloads', async () => {
+		await openSignedIn();
+		// A request of this tab's sign-in, answered with a 401 after another tab signed in
+		let answer!: (response: Response) => void;
+		fetchMock.mockImplementationOnce(() => new Promise<Response>((res) => (answer = res)));
+		const request = authenticatedFetch('/api/proxy?endpoint=kg/nodes');
+		otherTabWrites(KEY, entry('user-b', ID_B));
 		expect(reloadPage).toHaveBeenCalledTimes(1);
+
+		answer(jsonResponse({ detail: 'Not authenticated' }, 401));
+		await expect(request).rejects.toMatchObject({ code: 'STALE_RESPONSE' });
+		expect(JSON.parse(localStorage.getItem(KEY)!).signIn).toBe(ID_B);
+		expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('endpoint=logout'))).toEqual(
+			[]
+		);
 	});
 
 	it('reloads a signed-out tab when another tab signs in', async () => {
@@ -186,6 +208,14 @@ describe('another tab signs in or out (F10.5)', () => {
 		otherTabWrites(KEY, entry('user-a'));
 		expect(reloadPage).not.toHaveBeenCalled();
 		otherTabWrites(KEY, entry('user-a', ID_B));
+		expect(reloadPage).toHaveBeenCalledTimes(1);
+	});
+
+	it('reloads when another user’s profile stored before sign-in ids replaces the tab’s', async () => {
+		localStorage.setItem(KEY, entry('user-a'));
+		open();
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
+		otherTabWrites(KEY, entry('user-b'));
 		expect(reloadPage).toHaveBeenCalledTimes(1);
 	});
 

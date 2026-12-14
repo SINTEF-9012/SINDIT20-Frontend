@@ -22,7 +22,7 @@ import { WORKSPACE_REFUSED_HEADER } from '$lib/errors';
 // copy of the page's modules.
 
 vi.mock('$app/environment', () => ({ browser: true }));
-vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn() }));
+vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn(), loadPage: vi.fn() }));
 
 import SessionHarness from './harness/SessionHarness.svelte';
 import LayoutHarness from './harness/LayoutHarness.svelte';
