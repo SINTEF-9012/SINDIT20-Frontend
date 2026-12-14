@@ -111,7 +111,7 @@
 	import CreateNewDataspace from '$lib/modals/create-new-dataspace.svelte';
 	import UpdateDataspace from '$lib/modals/update-dataspace.svelte';
 	import CreateNew from '$lib/modals/create-new.svelte';
-	import { returnFocusOnDestroy } from '$lib/utils/focus';
+	import { returnFocusOnDestroy, tabFromDialog } from '$lib/utils/focus';
 	import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
 
 	const modalRegistry: Record<string, ModalComponent> = {
@@ -455,6 +455,7 @@
 			tabindex="-1"
 			use:returnFocusOnDestroy={signInOpener}
 			use:focusTrap={true}
+			use:tabFromDialog
 		>
 			<button
 				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"
@@ -597,6 +598,7 @@
 			tabindex="-1"
 			use:returnFocusOnDestroy={accountOpener}
 			use:focusTrap={true}
+			use:tabFromDialog
 		>
 			<button
 				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"

@@ -295,6 +295,19 @@ describe('sign-in dialog (F6.2)', () => {
 		expect(dialog()).toBeNull();
 		expect(container.ownerDocument.activeElement).toBe(button('Sign in'));
 	});
+
+	it('keeps Tab and Shift+Tab inside it after a click on its text (F10.3)', async () => {
+		await openSignIn();
+		const doc = container.ownerDocument;
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		const submit = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+		dialog()!.focus();
+		await fireEvent.keyDown(dialog()!, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc.activeElement).toBe(submit);
+		dialog()!.focus();
+		await fireEvent.keyDown(dialog()!, { key: 'Tab', code: 'Tab' });
+		expect(doc.activeElement).toBe(close);
+	});
 });
 
 describe('sign-in failures (X-03)', () => {
@@ -490,6 +503,17 @@ describe('account dialog (F10.3)', () => {
 		await fireEvent.keyDown(dialog()!, { key: 'Escape' });
 		expect(dialog()).toBeNull();
 		expect(doc().activeElement).toBe(button('Account'));
+	});
+
+	it('keeps Tab and Shift+Tab inside it after a click on its text', async () => {
+		await openAccount();
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		dialog()!.focus();
+		await fireEvent.keyDown(dialog()!, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc().activeElement).toBe(inDialog('Log Out'));
+		dialog()!.focus();
+		await fireEvent.keyDown(dialog()!, { key: 'Tab', code: 'Tab' });
+		expect(doc().activeElement).toBe(close);
 	});
 
 	it('closes with Escape, a click outside it and its Close button', async () => {

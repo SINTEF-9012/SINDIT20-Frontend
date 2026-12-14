@@ -25,3 +25,31 @@ export function returnFocusOnDestroy(_node: HTMLElement, opener: HTMLElement | n
 		}
 	};
 }
+
+// Elements Tab can reach (those with a negative tabindex are filtered out after the query)
+const TABBABLE =
+	'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]';
+
+/**
+ * Svelte action for a dialog that can hold the focus itself (`tabindex="-1"`, e.g. after a click
+ * on its text): Tab from the dialog goes to its first control and Shift+Tab to its last, so the
+ * focus doesn't leave it before Skeleton's `focusTrap` (which only acts on the first and last
+ * control) takes over.
+ */
+export function tabFromDialog(node: HTMLElement) {
+	function onKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Tab' || event.target !== node) return;
+		const controls = Array.from(node.querySelectorAll<HTMLElement>(TABBABLE)).filter(
+			(el) => el.tabIndex >= 0
+		);
+		if (!controls.length) return;
+		event.preventDefault();
+		(event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
+	}
+	node.addEventListener('keydown', onKeydown);
+	return {
+		destroy() {
+			node.removeEventListener('keydown', onKeydown);
+		}
+	};
+}
