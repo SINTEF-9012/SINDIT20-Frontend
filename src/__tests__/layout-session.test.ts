@@ -17,6 +17,7 @@ import { env } from '$env/dynamic/public';
 import type { SessionStates } from '$lib/session-state';
 import { WorkspaceSwitchRunningError } from '$lib/errors';
 import type { AbstractAsset, DataspaceManagement, Relationship } from '$lib/types';
+import { storedProfile } from './harness/stored-profile';
 
 // Sign-out in the root layout (FE-04): the forced sign-out after a 401 clears every user- and
 // workspace-scoped state, as the Log Out button does, so whoever signs in next in the tab
@@ -81,7 +82,7 @@ const button = (label: string) =>
 
 /** Opens the app for a user whose session cookie is still valid. */
 async function openSignedIn() {
-	localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+	localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'user-a' }));
 	({ container } = render(LayoutHarness, {
 		props: { onStates: (s: SessionStates) => (states = s) }
 	}));
@@ -208,7 +209,7 @@ describe('backend status in the footer (F8.5)', () => {
 
 	it('loads the workspace only once the backend is ready', async () => {
 		readiness = () => new Response(null, { status: 503 });
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'user-a' }));
 		({ container } = render(LayoutHarness, {
 			props: { onStates: (s: SessionStates) => (states = s) }
 		}));
@@ -557,7 +558,7 @@ describe('writes in a new session (FE-05)', () => {
 	it('refuses writes in a restored session until a lookup names the workspace', async () => {
 		// Reloaded with no saved marker (e.g. during a switch); the lookup fails
 		lookupFails = true;
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-a' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'user-a' }));
 		({ container } = render(LayoutHarness, {
 			props: { onStates: (s: SessionStates) => (states = s) }
 		}));

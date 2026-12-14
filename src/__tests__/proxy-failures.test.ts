@@ -3,6 +3,7 @@ import { GET, POST, DELETE } from '../routes/api/proxy/+server';
 import { authenticatedFetch } from '$lib/api-client';
 import { get, type Readable } from 'svelte/store';
 import { signInCookies } from './harness/sign-in-cookies';
+import { storedProfile } from './harness/stored-profile';
 
 // FE-09: backend outages, timeouts and answers that are not JSON give the page a 502/504
 // with a generic message instead of an unhandled error or a request that never ends.
@@ -490,7 +491,7 @@ describe('token renewal failures (FE-10)', () => {
 		}
 
 		beforeEach(() => {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+			localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		});
 
 		afterEach(() => {
@@ -580,7 +581,7 @@ describe('a 503 from a data route keeps the sign-in (F8.5)', () => {
 					: unavailable()
 			)
 		);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		const unauthorized = vi.fn();
 		window.addEventListener('sindit:unauthorized', unauthorized);
 		try {
@@ -601,7 +602,7 @@ describe('session check on page load (FE-10)', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		vi.resetModules();
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 	});
 
 	afterEach(() => {

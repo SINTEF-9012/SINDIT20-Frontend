@@ -52,22 +52,42 @@ function markerOf(value: unknown): string | null {
 	return typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : null;
 }
 
-// The sign-in a profile belongs to: the proxy's id, or for a profile stored without one (before
-// F10.2b) its username, so another user's profile replacing it counts as another sign-in
-function signInKey(user: AuthUser, signIn: string | null): string {
-	return signIn ?? `profile:${user.username}`;
+interface StoredEntry {
+	user: AuthUser;
+	signIn: string;
+	marker: string;
 }
 
-/** The sign-in a stored profile entry belongs to (`signInKey`), or null for no profile. */
-function entrySignIn(saved: string | null): string | null {
+/**
+ * A stored profile entry with the proxy's sign-in id and the sign-in marker, or null. An entry
+ * stored before sign-in ids (F10.2b) or markers (F10.5) lacks one of them and counts as signed out
+ * (F11.5, owner decision 2026-12-14): its session can't be checked against the proxy's.
+ */
+function parseEntry(saved: string | null): StoredEntry | null {
 	if (!saved) return null;
 	try {
 		const value = JSON.parse(saved);
 		const user = toProfile(value);
-		return user ? signInKey(user, signInIdOf(value?.signIn)) : null;
+		const signIn = signInIdOf(value?.signIn);
+		const marker = markerOf(value?.marker);
+		return user && signIn && marker ? { user, signIn, marker } : null;
 	} catch {
 		return null;
 	}
+}
+
+// Whether a stored entry holds a profile at all, complete or not
+function hasProfile(saved: string): boolean {
+	try {
+		return toProfile(JSON.parse(saved)) !== null;
+	} catch {
+		return false;
+	}
+}
+
+/** The proxy's sign-in id of a stored profile entry, or null for none (or one stored before). */
+function entrySignIn(saved: string | null): string | null {
+	return parseEntry(saved)?.signIn ?? null;
 }
 
 function storedEntrySignIn(): string | null {
@@ -82,7 +102,7 @@ function storedEntrySignIn(): string | null {
 export function storedProfileUsername(): string | null {
 	try {
 		const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem(STORAGE_KEY);
-		return saved ? (toProfile(JSON.parse(saved))?.username ?? null) : null;
+		return parseEntry(saved)?.user.username ?? null;
 	} catch {
 		return null;
 	}
@@ -117,9 +137,14 @@ export class AuthState {
 	// Told when another tab signs in or out (F10.5); a change seen during this tab's own sign-in
 	// attempt is checked once the attempt has ended
 	private otherSignIn: (() => void) | null = null;
-	// The sign-in marker stored with the restored profile (null: none stored, as before F10.5)
+	// The sign-in marker stored with the restored profile (null: no profile restored)
 	private profileMarker: string | null = null;
 	private checkAfterAttempt = false;
+	/**
+	 * The page loaded with a profile stored before sign-in ids or markers, which counts as signed
+	 * out (F11.5): the layout shows the sign-in dialog and says that a new sign-in is needed.
+	 */
+	signInAfterUpdate = false;
 
 	constructor() {
 		this.toastState = getToastState();
@@ -127,18 +152,9 @@ export class AuthState {
 		if (browser) {
 			const savedUser = localStorage.getItem(STORAGE_KEY);
 			if (savedUser) {
-				let user: AuthUser | null = null;
-				let signIn: string | null = null;
-				let marker: string | null = null;
-				try {
-					const saved = JSON.parse(savedUser);
-					user = toProfile(saved);
-					signIn = signInIdOf(saved?.signIn);
-					marker = markerOf(saved?.marker);
-				} catch {
-					// Not valid JSON: the entry is removed below
-				}
-				if (user) {
+				const entry = parseEntry(savedUser);
+				if (entry) {
+					const { user, signIn, marker } = entry;
 					const profile = storedEntry(user, signIn, marker);
 					if (profile !== savedUser) {
 						// Rewrite the entry so a token saved by an earlier version is dropped
@@ -150,16 +166,19 @@ export class AuthState {
 						}
 					}
 					this.user.set(user);
-					// An entry stored before sign-in ids has none: vault writes are refused until the
-					// user signs in again
 					this.signInId = signIn;
-					this.profileMarker = signIn ? marker : null;
+					this.profileMarker = marker;
 					this.pinsSignIn = ensurePinsSignIn();
 					// No write until a lookup names the active workspace
 					restoreLogin();
 					// Validate the session cookie before setting authenticated
 					this.validateSession();
 				} else {
+					// A profile stored before sign-in ids or markers counts as signed out (F11.5): it is
+					// removed without a logout (its proxy session ends at its expiry or the next sign-in),
+					// and the page asks to sign in again. Other tabs take its removal for no change.
+					// Not JSON or no profile: removed as well, without a message.
+					if (hasProfile(savedUser)) this.signInAfterUpdate = true;
 					localStorage.removeItem(STORAGE_KEY);
 				}
 			}
@@ -279,8 +298,9 @@ export class AuthState {
 	 * (`sindit_auth_user`) no longer belongs to the sign-in this tab shows (F10.5). The entry is
 	 * written once per successful sign-in, together with the proxy's id of it, and removed on
 	 * sign-out: a failed or overtaken attempt doesn't change it, a tab that loads and rewrites the
-	 * same sign-in's entry is ignored, and `storage` events come from other tabs only, so this
-	 * tab's own sign-in or sign-out never calls it. During this tab's own sign-in attempt the
+	 * same sign-in's entry is ignored (so is removing or writing a profile stored before sign-in
+	 * ids or markers while this tab shows none: it counts as signed out, F11.5), and `storage`
+	 * events come from other tabs only, so this tab's own sign-in or sign-out never calls it. During this tab's own sign-in attempt the
 	 * check waits until the attempt has ended (reloading then could take the earlier profile for
 	 * the attempt's new session). Returns a function that stops watching.
 	 */
@@ -301,15 +321,14 @@ export class AuthState {
 		};
 	}
 
-	// The browser's stored sign-in no longer the one this tab shows (`signInKey`; null when signed
-	// out): tell the watcher
+	// The browser's stored sign-in no longer the one this tab shows (its proxy id; null when signed
+	// out, or for a profile stored before sign-in ids or markers): tell the watcher
 	private checkOtherTabs() {
 		if (this.signingIn) {
 			this.checkAfterAttempt = true;
 			return;
 		}
-		const user = get(this.user);
-		const shown = user ? signInKey(user, this.signInId) : null;
+		const shown = get(this.user) ? this.signInId : null;
 		if (storedEntrySignIn() !== shown) this.otherSignIn?.();
 	}
 

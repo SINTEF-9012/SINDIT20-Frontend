@@ -1,5 +1,6 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { POST } from '../routes/api/proxy/+server';
+import { storedProfile } from './harness/stored-profile';
 
 // FE-07: the access token lives only in the HTTP-only `api_token_<sign-in>` cookie set by
 // the proxy. The proxy login must not return it, and the auth state must not keep
@@ -258,7 +259,7 @@ describe('AuthState (FE-07)', () => {
 	it('drops a token saved by an earlier version when the page loads', async () => {
 		localStorage.setItem(
 			STORAGE_KEY,
-			JSON.stringify({ username: 'alice', token: TOKEN, full_name: 'A' })
+			storedProfile({ username: 'alice', token: TOKEN, full_name: 'A' })
 		);
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse([])));
 
@@ -267,17 +268,16 @@ describe('AuthState (FE-07)', () => {
 		for (const value of storedValues()) {
 			expect(value).not.toContain(TOKEN);
 		}
-		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual({
-			username: 'alice',
-			full_name: 'A'
-		});
+		expect(localStorage.getItem(STORAGE_KEY)).toBe(
+			storedProfile({ username: 'alice', full_name: 'A' })
+		);
 		let user: unknown = null;
 		auth.user.subscribe((v) => (user = v))();
 		expect(user).toEqual({ username: 'alice', full_name: 'A' });
 	});
 
 	it('does not rewrite a saved profile that has no token', async () => {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice', full_name: 'A' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice', full_name: 'A' }));
 		const pageFetch = vi.fn().mockResolvedValue(jsonResponse([]));
 		vi.stubGlobal('fetch', pageFetch);
 		const setItem = vi.spyOn(Storage.prototype, 'setItem');
@@ -291,7 +291,7 @@ describe('AuthState (FE-07)', () => {
 	});
 
 	it('removes a legacy entry it cannot rewrite and still validates the session', async () => {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice', token: TOKEN }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice', token: TOKEN }));
 		const pageFetch = vi.fn().mockResolvedValue(jsonResponse([]));
 		vi.stubGlobal('fetch', pageFetch);
 		const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -309,7 +309,7 @@ describe('AuthState (FE-07)', () => {
 	});
 
 	it('removes the stored canvas pins when the session restored on load has expired (F6.3)', async () => {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		localStorage.setItem('sindit_canvas_pins:alice:ws', '{"version":1,"pins":{}}');
 		localStorage.setItem('canvasLayoutType', 'grid');
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, 401)));
@@ -347,7 +347,7 @@ describe('AuthState (FE-07)', () => {
 	});
 
 	it('gives a tab loaded during the login request no sign-in id of the new session (F10.2)', async () => {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		localStorage.setItem('sindit_canvas_pins_signin', 'older');
 		let answerLogin!: (r: Response) => void;
 		vi.stubGlobal(
@@ -373,7 +373,7 @@ describe('AuthState (FE-07)', () => {
 	});
 
 	it('gives a tab loaded during the profile lookup no sign-in id of the new session (F10.2)', async () => {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		localStorage.setItem('sindit_canvas_pins_signin', 'older');
 		let answerProfile!: (r: Response) => void;
 		vi.stubGlobal(
@@ -402,7 +402,7 @@ describe('AuthState (FE-07)', () => {
 	});
 
 	it("leaves another tab's sign-in alone when a refusal answers later, also with a deferred cleanup (F10.2)", async () => {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		localStorage.setItem('sindit_canvas_pins_signin', 'older');
 		let answerCheck!: (r: Response) => void;
 		let answerLogin!: (r: Response) => void;
@@ -421,13 +421,13 @@ describe('AuthState (FE-07)', () => {
 		await new Promise((r) => setTimeout(r, 0));
 		// Meanwhile another tab signs in as bob and pins a node
 		localStorage.setItem('sindit_canvas_pins_signin', 'bob-sign-in');
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'bob' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'bob' }));
 		localStorage.setItem('sindit_canvas_pins:bob:ws', '{"version":1,"pins":{}}');
 		answerLogin(jsonResponse({ error: 'Sign-in failed' }, 401));
 		await attempt;
 
 		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe('bob-sign-in');
-		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'bob' });
+		expect(localStorage.getItem(STORAGE_KEY)).toBe(storedProfile({ username: 'bob' }));
 		expect(localStorage.getItem('sindit_canvas_pins:bob:ws')).not.toBeNull();
 	});
 
@@ -469,7 +469,7 @@ describe('AuthState (FE-07)', () => {
 	])(
 		"defers a session check's 401 cleanup while the tab's sign-in attempt runs, which then %s (F10.2)",
 		async (_, accepted) => {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+			localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 			localStorage.setItem('sindit_canvas_pins_signin', 'older');
 			localStorage.setItem('sindit_canvas_pins:alice:ws', '{"version":1,"pins":{}}');
 			let answerCheck!: (r: Response) => void;
@@ -533,7 +533,7 @@ describe('AuthState (FE-07)', () => {
 	});
 
 	it("leaves a newer sign-in's profile and pins when an old session check gets a 401 (F6.3)", async () => {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		let answer!: (r: Response) => void;
 		vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise((r) => (answer = r))));
 

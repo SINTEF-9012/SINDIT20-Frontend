@@ -2,6 +2,7 @@ import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST, DELETE } from '../routes/api/proxy/+server';
 import { SIGN_IN_CHANGED_HEADER, SIGN_IN_HEADER, SignInChangedError } from '$lib/errors';
 import { testAccessToken, testRefreshToken } from './harness/sign-in-cookies';
+import { get } from 'svelte/store';
 
 // F10.2b: a vault write (store or delete a secret) names the proxy sign-in the tab's profile
 // belongs to, and the proxy forwards it only within that sign-in. The page learns the id from
@@ -469,8 +470,8 @@ describe('a browser session no tab shows is signed out (F10.5, decision D1)', ()
 		expect(backendCalls).toEqual([]);
 	});
 
-	it('keeps a restored profile whose sign-in is the session’s, or one stored without an id', async () => {
-		const bob = await signedInTab('bob');
+	it('keeps a restored profile whose sign-in is the session’s', async () => {
+		await signedInTab('bob');
 		const profile = localStorage.getItem(PROFILE);
 		backendCalls = [];
 		loadTab();
@@ -478,15 +479,49 @@ describe('a browser session no tab shows is signed out (F10.5, decision D1)', ()
 		await new Promise((r) => setTimeout(r, 0));
 		expect(logouts()).toBe(0);
 		expect(localStorage.getItem(PROFILE)).toBe(profile);
+	});
 
-		await orphanSignIn('alice');
-		localStorage.setItem(PROFILE, JSON.stringify({ username: 'bob' }));
+	// F11.5 (owner decision 2026-12-14): a profile stored before sign-in ids or markers can't be
+	// checked against the session, so it counts as signed out: removed, without a logout or a check
+	it.each([
+		['without a sign-in id or marker', (p: Record<string, unknown>) => ({ username: p.username })],
+		[
+			'without a marker',
+			(p: Record<string, unknown>) => ({ username: p.username, signIn: p.signIn })
+		],
+		[
+			'without a sign-in id',
+			(p: Record<string, unknown>) => ({ username: p.username, marker: p.marker })
+		]
+	])('restores a profile stored %s as signed out (F11.5)', async (_, older) => {
+		const bob = await signedInTab('bob');
+		const stored = JSON.parse(localStorage.getItem(PROFILE)!);
+		localStorage.setItem(PROFILE, JSON.stringify(older(stored)));
+		const pins = 'sindit_canvas_pins:bob:ws';
+		localStorage.setItem(pins, '{"version":1,"pins":{}}');
 		backendCalls = [];
-		loadTab();
-		await vi.waitFor(() => expect(backendCalls).toContain('/ws/get'));
+		const restored = loadTab();
 		await new Promise((r) => setTimeout(r, 0));
-		expect(logouts()).toBe(0);
-		expect(bob.signInId).not.toBeNull();
+
+		expect(restored.signInAfterUpdate).toBe(true);
+		expect(get(restored.user)).toBeNull();
+		expect(get(restored.isAuthenticated)).toBe(false);
+		expect(restored.signInId).toBeNull();
+		expect(localStorage.getItem(PROFILE)).toBeNull();
+		// No logout and no session check; the pins and the marker stay for the next sign-in
+		expect(backendCalls).toEqual([]);
+		expect(localStorage.getItem(pins)).not.toBeNull();
+		expect(localStorage.getItem(MARKER)).toBe(stored.marker);
+		// The proxy's session is untouched: the earlier tab still holds it
+		expect(bob.signInId).toBe(stored.signIn);
+	});
+
+	it('restores a current profile without asking to sign in again (F11.5)', async () => {
+		await signedInTab('bob');
+		const restored = loadTab();
+		expect(restored.signInAfterUpdate).toBe(false);
+		expect(get(restored.user)).toEqual({ username: 'bob' });
+		await vi.waitFor(() => expect(get(restored.isAuthenticated)).toBe(true));
 	});
 
 	it('does not sign out when another tab starts a sign-in during the check', async () => {

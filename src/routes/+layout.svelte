@@ -196,6 +196,7 @@
 		signInEmail = '';
 		signInPassword = '';
 		signInError = '';
+		signInNotice = '';
 		signInLoading = false;
 		showSignInModal = false;
 		showLogoutModal = false;
@@ -212,6 +213,14 @@
 
 		window.addEventListener('sindit:unauthorized', handleUnauthorized);
 		window.addEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+
+		// The profile stored before this version counted as signed out (F11.5, owner decision
+		// 2026-12-14): the start page with the sign-in dialog, saying why
+		if (authState.signInAfterUpdate) {
+			signInNotice = SIGN_IN_AFTER_UPDATE;
+			showSignInModal = true;
+			if (window.location.pathname !== '/') goto('/', { replaceState: true });
+		}
 	});
 
 	onDestroy(() => {
@@ -241,6 +250,10 @@
 	let signInPassword = '';
 	let signInError = '';
 	let signInLoading = false;
+	// Why the sign-in dialog opened by itself, shown in it until a sign-in succeeds
+	const SIGN_IN_AFTER_UPDATE =
+		'SINDIT was updated, so this browser needs a new sign-in. Please sign in again.';
+	let signInNotice = '';
 
 	// Use $authError, $authLoading, $isAuthenticated for reactivity
 
@@ -253,6 +266,7 @@
 			if ($isAuthenticated) {
 				// The password is not kept once it has been used
 				signInPassword = '';
+				signInNotice = '';
 				showSignInModal = false;
 				goto('/workspaces');
 			} else {
@@ -491,6 +505,9 @@
 			<h2 id="sign-in-title" class="text-2xl font-bold text-blue-700 dark:text-blue-200 mb-2">
 				Sign In
 			</h2>
+			{#if signInNotice}
+				<p class="text-sm text-blue-900 dark:text-blue-100" role="status">{signInNotice}</p>
+			{/if}
 			<form on:submit|preventDefault={handleSignInSubmit} class="flex flex-col gap-4">
 				<label for="sign-in-username" class="text-sm font-medium text-blue-900 dark:text-blue-100"
 					>Username</label

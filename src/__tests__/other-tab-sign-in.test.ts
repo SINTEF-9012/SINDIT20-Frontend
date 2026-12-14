@@ -3,6 +3,7 @@ import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { selectedWorkspace, isWorkspaceSelected } from '$lib/stores';
 import { loadPage, reloadPage } from '$lib/reload-page';
+import { goto } from '$app/navigation';
 import { authenticatedFetch } from '$lib/api-client';
 import { resetTabWorkspaceForTests, setTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
 import type { SessionStates } from '$lib/session-state';
@@ -17,6 +18,7 @@ import type { DataspaceManagement } from '$lib/types';
 
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn(), loadPage: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 import LayoutHarness from './harness/LayoutHarness.svelte';
 
@@ -26,8 +28,9 @@ const MARKER = 'sindit_canvas_pins_signin';
 const ID_A = '00000000-0000-4000-8000-0000000000a1';
 const ID_B = '00000000-0000-4000-8000-0000000000b2';
 const ID_OWN = '00000000-0000-4000-8000-0000000000c3';
+// The entry a sign-in stores (with its marker), or one stored before sign-in ids (no `signIn`)
 const entry = (username: string, signIn?: string) =>
-	JSON.stringify(signIn ? { username, signIn } : { username });
+	JSON.stringify(signIn ? { username, signIn, marker: `marker-${signIn}` } : { username });
 
 let states!: SessionStates;
 let container: HTMLElement;
@@ -111,6 +114,7 @@ beforeEach(() => {
 	vi.stubGlobal('fetch', fetchMock);
 	vi.mocked(reloadPage).mockClear();
 	vi.mocked(loadPage).mockClear();
+	vi.mocked(goto).mockClear();
 });
 
 afterEach(() => {
@@ -193,7 +197,10 @@ describe('another tab signs in or out (F10.5)', () => {
 		await openSignedIn();
 		// A tab that loads rewrites the entry of the same sign-in (fields of an earlier version
 		// dropped); a failed or overtaken sign-in elsewhere changes only the marker
-		localStorage.setItem(KEY, JSON.stringify({ username: 'user-a', signIn: ID_A, token: 'x' }));
+		localStorage.setItem(
+			KEY,
+			JSON.stringify({ username: 'user-a', signIn: ID_A, marker: `marker-${ID_A}`, token: 'x' })
+		);
 		otherTabWrites(KEY, entry('user-a', ID_A));
 		otherTabWrites(MARKER, 'attempt-that-failed');
 		otherTabWrites(MARKER, null);
@@ -201,22 +208,27 @@ describe('another tab signs in or out (F10.5)', () => {
 		expect(reloadPage).not.toHaveBeenCalled();
 	});
 
-	it('does not reload for a profile stored before sign-in ids that another tab rewrites', async () => {
-		localStorage.setItem(KEY, JSON.stringify({ username: 'user-a', token: 'x' }));
+	it('takes a profile stored before sign-in ids for none while it shows none (F11.5)', async () => {
 		open();
-		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		// Another tab that loads removes such a profile; a tab of an earlier version may write one
+		localStorage.setItem(KEY, JSON.stringify({ username: 'user-a', token: 'x' }));
+		otherTabWrites(KEY, null);
 		otherTabWrites(KEY, entry('user-a'));
+		otherTabWrites(KEY, JSON.stringify({ username: 'user-a', signIn: ID_A }));
 		expect(reloadPage).not.toHaveBeenCalled();
+		expect(loadPage).not.toHaveBeenCalled();
 		otherTabWrites(KEY, entry('user-a', ID_B));
 		expect(reloadPage).toHaveBeenCalledTimes(1);
 	});
 
-	it('reloads when another user’s profile stored before sign-in ids replaces the tab’s', async () => {
-		localStorage.setItem(KEY, entry('user-a'));
-		open();
-		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
+	it('loads the start page once when a profile stored before sign-in ids replaces the tab’s (F11.5)', async () => {
+		await openSignedIn();
 		otherTabWrites(KEY, entry('user-b'));
-		expect(reloadPage).toHaveBeenCalledTimes(1);
+		otherTabWrites(KEY, entry('user-a'));
+		expect(loadPage).toHaveBeenCalledTimes(1);
+		expect(loadPage).toHaveBeenCalledWith('/');
+		expect(reloadPage).not.toHaveBeenCalled();
 	});
 
 	it('ignores the tab’s own sign-in and sign-out', async () => {
@@ -287,5 +299,76 @@ describe('another tab signs in or out (F10.5)', () => {
 		cleanup();
 		otherTabWrites(KEY, entry('user-b', ID_B));
 		expect(reloadPage).not.toHaveBeenCalled();
+	});
+});
+
+// A profile stored before sign-in ids (F10.2b) or markers (F10.5) counts as signed out (F11.5,
+// owner decision 2026-12-14): the tab removes it, shows the sign-in dialog on the start page and
+// says why; the user signs in once after the update
+describe('a profile stored before this version (F11.5)', () => {
+	const NOTICE = 'SINDIT was updated, so this browser needs a new sign-in. Please sign in again.';
+	const dialog = () => container.ownerDocument.querySelector('[role="dialog"]');
+
+	afterEach(() => window.history.replaceState(null, '', '/'));
+
+	it.each([
+		['without a sign-in id or marker', { username: 'user-a', token: 'x' }],
+		['without a marker', { username: 'user-a', signIn: ID_A }],
+		['without a sign-in id', { username: 'user-a', marker: 'marker-a' }]
+	])('shows a tab restored from a profile %s the sign-in dialog, once', async (_, stored) => {
+		localStorage.setItem(KEY, JSON.stringify(stored));
+		localStorage.setItem(MARKER, 'marker-a');
+		open();
+
+		await waitFor(() => expect(dialog()?.textContent).toContain(NOTICE));
+		expect(button('Sign in')).not.toBeNull();
+		expect(localStorage.getItem(KEY)).toBeNull();
+		// No logout and no session check: the proxy session ends at its expiry or the next sign-in
+		const endpoints = fetchMock.mock.calls.map(([url]) => String(url));
+		expect(endpoints.filter((url) => !url.includes('endpoint=health/'))).toEqual([]);
+		// Already at the start page; nothing reloads
+		expect(goto).not.toHaveBeenCalled();
+		expect(reloadPage).not.toHaveBeenCalled();
+		expect(loadPage).not.toHaveBeenCalled();
+	});
+
+	it('takes a tab on another page to the start page', async () => {
+		window.history.replaceState(null, '', '/canvas');
+		localStorage.setItem(KEY, entry('user-a'));
+		open();
+		await waitFor(() => expect(dialog()?.textContent).toContain(NOTICE));
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect(goto).toHaveBeenCalledWith('/', { replaceState: true });
+	});
+
+	it('drops the notice once the sign-in succeeds', async () => {
+		localStorage.setItem(KEY, entry('user-a'));
+		open();
+		await waitFor(() => expect(dialog()?.textContent).toContain(NOTICE));
+		const user = container.ownerDocument.querySelector<HTMLInputElement>('#sign-in-username')!;
+		await fireEvent.input(user, { target: { value: 'user-a' } });
+		await fireEvent.input(
+			container.ownerDocument.querySelector<HTMLInputElement>('#sign-in-password')!,
+			{ target: { value: 'not-a-real-password' } }
+		);
+		await fireEvent.submit(user.form!);
+		await waitFor(() => expect(button('Account')).not.toBeNull());
+		expect(JSON.parse(localStorage.getItem(KEY)!).signIn).toBe(ID_OWN);
+
+		await fireEvent.click(button('Account')!);
+		await fireEvent.click(
+			Array.from(container.ownerDocument.querySelectorAll('button')).find(
+				(b) => b.textContent?.trim() === 'Log Out'
+			)!
+		);
+		await fireEvent.click(button('Sign in')!);
+		expect(dialog()?.textContent).not.toContain(NOTICE);
+	});
+
+	it('restores a current profile as before, without the dialog', async () => {
+		await openSignedIn();
+		expect(button('Account')).not.toBeNull();
+		expect(dialog()).toBeNull();
+		expect(localStorage.getItem(KEY)).toBe(entry('user-a', ID_A));
 	});
 });

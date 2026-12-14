@@ -746,7 +746,7 @@ describe("vault page: the proxy binds writes to the tab's sign-in (F10.2b)", () 
 
 	it('sends no save or delete from a tab without a sign-in id, and asks to sign in again', async () => {
 		open();
-		// A profile restored from an entry stored before sign-in ids
+		// The tab's sign-in id is not known (no restored profile lacks one since F11.5: kept as a guard)
 		authState.signInId = null;
 		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
 		await fillForm('opcua/server', 'made-up');
