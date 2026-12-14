@@ -628,9 +628,14 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 	});
 });
 
-// F11.3: Skeleton answers a backdrop click with `undefined`
-describe('the new-workspace dialog on the workspaces and dashboards pages (F11.3)', () => {
+// F11.3: Skeleton answers a backdrop click with `undefined`; F11.4: each page names its own thing
+describe('the new-workspace dialog on the workspaces and dashboards pages (F11.3, F11.4)', () => {
 	const backdrop = () => container.querySelector('[data-testid="modal-backdrop"]')!;
+	const heading = () => container.querySelector('[role="dialog"] h2')?.textContent?.trim();
+	const dialogButton = (text: string) =>
+		Array.from(container.querySelectorAll('[role="dialog"] button')).find((b) =>
+			b.textContent?.trim().startsWith(text)
+		) as HTMLButtonElement | undefined;
 	const dashboardButtons = () =>
 		Array.from(container.querySelectorAll('main button')).map((b) => b.textContent?.trim());
 
@@ -709,6 +714,32 @@ describe('the new-workspace dialog on the workspaces and dashboards pages (F11.3
 
 		await waitFor(() => expect(dashboardButtons()).toEqual(['line 9']));
 		expect(modals()).toHaveLength(0);
+	});
+
+	it('the dashboards dialog names a dashboard', async () => {
+		await openDashboards();
+
+		expect(modals()[0].title).toBe('New Dashboard');
+		expect(heading()).toBe('New Dashboard');
+		expect(container.querySelector('label[for="ws-name"]')?.textContent).toContain(
+			'Dashboard Name'
+		);
+		expect(container.querySelector('#ws-name')?.getAttribute('placeholder')).toBe('my-dashboard');
+		expect(dialogButton('Create Dashboard')).toBeDefined();
+		expect(container.querySelector('[role="dialog"]')?.textContent).not.toMatch(/workspace/i);
+	});
+
+	it('the workspaces dialog keeps its own texts', async () => {
+		await openWorkspaces();
+
+		expect(modals()[0].title).toBe('New Workspace');
+		expect(heading()).toBe('New Workspace');
+		expect(container.querySelector('label[for="ws-name"]')?.textContent).toContain(
+			'Workspace Name'
+		);
+		expect(container.querySelector('#ws-name')?.getAttribute('placeholder')).toBe('my-workspace');
+		expect(dialogButton('Create Workspace')).toBeDefined();
+		expect(container.querySelector('[role="dialog"]')?.textContent).not.toMatch(/dashboard/i);
 	});
 });
 

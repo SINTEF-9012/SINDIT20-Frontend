@@ -10,6 +10,13 @@
 
 	let workspaceName = '';
 
+	// The opener names what is created: the heading is its `title` (also the dialog's name), the
+	// field, placeholder and button come from its meta. Without them: a workspace (F11.4)
+	const heading: string = $modalStore[0]?.title || 'New Workspace';
+	const nameLabel: string = $modalStore[0]?.meta?.nameLabel || 'Workspace Name';
+	const submitLabel: string = $modalStore[0]?.meta?.submitLabel || 'Create Workspace';
+	const placeholder: string = $modalStore[0]?.meta?.placeholder || 'my-workspace';
+
 	// The opener may check the name (e.g. against the names in use): a message keeps the
 	// dialog from submitting it (FE-36)
 	const validate: ((name: string) => string) | undefined = $modalStore[0]?.meta?.validate;
@@ -65,7 +72,7 @@
 	>
 		<!-- Enter in the name field submits the form -->
 		<form on:submit|preventDefault={handleCreate}>
-			<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">New Workspace</h2>
+			<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">{heading}</h2>
 
 			<div class="space-y-4">
 				<div>
@@ -73,14 +80,14 @@
 						for="ws-name"
 						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
-						Workspace Name <span class="text-red-500">*</span>
+						{nameLabel} <span class="text-red-500">*</span>
 					</label>
 					<input
 						id="ws-name"
 						name="ws-name"
 						type="text"
 						bind:value={workspaceName}
-						placeholder="my-workspace"
+						{placeholder}
 						use:focusOnMount
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						aria-invalid={nameError ? 'true' : undefined}
@@ -107,7 +114,7 @@
 					disabled={!isFormValid || submitting}
 					class="px-4 py-2 rounded-xl text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
 				>
-					{submitting ? 'Creating…' : 'Create Workspace'}
+					{submitting ? 'Creating…' : submitLabel}
 				</button>
 			</div>
 		</form>
