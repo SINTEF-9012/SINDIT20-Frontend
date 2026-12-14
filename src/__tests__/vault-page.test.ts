@@ -3,7 +3,7 @@ import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import type { SessionState } from '$lib/session-state';
-import { ApiError, AuthError, StaleResponseError } from '$lib/errors';
+import { ApiError, AuthError, SignInChangedError, StaleResponseError } from '$lib/errors';
 
 // The vault page deletes a secret after a confirmation that names its path (F9.4), keeps spaces in a secret value (FE-32), asks before replacing a stored path
 // (FE-33), masks the next secret after a save (FE-49) and drops an older list response (FE-50).
@@ -26,12 +26,14 @@ let modalStore: ModalStore;
 let session: SessionState;
 let toastTitles: () => string[];
 let toastMessages: () => string[];
-let authState: { pinsSignIn: string | null };
+let authState: { pinsSignIn: string | null; signInId: string | null };
 // Another tab of the same browser (its own auth state, signed out)
 let otherTab: AuthState;
 let unmount: () => void;
 
 const SIGN_IN_KEY = 'sindit_canvas_pins_signin';
+// The proxy's id of the tab's sign-in (made up), sent with its vault writes (F10.2b)
+const TAB_SIGN_IN_ID = '00000000-0000-4000-8000-000000000001';
 
 // The browser's sign-in marker when the page opens, taken as the tab's sign-in (made up; null:
 // none stored)
@@ -44,7 +46,7 @@ function open(signIn: string | null = 'sign-in-1') {
 			onStates: (s: {
 				modalStore: ModalStore;
 				session: SessionState;
-				authState: { pinsSignIn: string | null };
+				authState: { pinsSignIn: string | null; signInId: string | null };
 				toastState: {
 					toasts: import('svelte/store').Readable<Array<{ title: string; message: string }>>;
 				};
@@ -59,6 +61,7 @@ function open(signIn: string | null = 'sign-in-1') {
 		}
 	}));
 	authState.pinsSignIn = signIn;
+	authState.signInId = TAB_SIGN_IN_ID;
 }
 
 const modals = () => get(modalStore);
@@ -101,7 +104,11 @@ describe('vault page', () => {
 		await fireEvent.click(button('Save Secret'));
 
 		await waitFor(() =>
-			expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', ' made-up value ')
+			expect(api.storeSecret).toHaveBeenCalledWith(
+				'opcua/server',
+				' made-up value ',
+				TAB_SIGN_IN_ID
+			)
 		);
 	});
 
@@ -124,7 +131,9 @@ describe('vault page', () => {
 		await fireEvent.click(button('Save Secret'));
 		await waitFor(() => expect(modals()).toHaveLength(1));
 		modals()[0].response!(true);
-		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('mqtt/broker', 'made-up'));
+		await waitFor(() =>
+			expect(api.storeSecret).toHaveBeenCalledWith('mqtt/broker', 'made-up', TAB_SIGN_IN_ID)
+		);
 	});
 
 	it('checks a fresh list, not the one on the page (FE-33)', async () => {
@@ -161,7 +170,9 @@ describe('vault page', () => {
 		await fillForm('opcua/server', 'made-up');
 		await fireEvent.click(button('Save Secret'));
 
-		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up'));
+		await waitFor(() =>
+			expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up', TAB_SIGN_IN_ID)
+		);
 		expect(modals()).toHaveLength(0);
 	});
 
@@ -230,7 +241,9 @@ describe('vault page', () => {
 		await fillForm('opcua/server', '   ');
 		await fireEvent.click(button('Save Secret'));
 
-		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', '   '));
+		await waitFor(() =>
+			expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', '   ', TAB_SIGN_IN_ID)
+		);
 	});
 
 	it('asks when the list answer has no list of paths (FE-33)', async () => {
@@ -406,7 +419,9 @@ describe('vault page: delete a secret (F9.4)', () => {
 		await fireEvent.click(deleteButton('mqtt/broker'));
 		await waitFor(() => expect(modals()).toHaveLength(1));
 		modals()[0].response!(true);
-		await waitFor(() => expect(api.deleteSecret).toHaveBeenCalledWith('mqtt/broker'));
+		await waitFor(() =>
+			expect(api.deleteSecret).toHaveBeenCalledWith('mqtt/broker', TAB_SIGN_IN_ID)
+		);
 		expect(api.deleteSecret).toHaveBeenCalledTimes(1);
 	});
 
@@ -681,7 +696,9 @@ describe('vault page: a save checks the sign-in (F10.2)', () => {
 		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
 		await fillForm('opcua/server', 'made-up');
 		await fireEvent.click(button('Save Secret'));
-		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up'));
+		await waitFor(() =>
+			expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up', TAB_SIGN_IN_ID)
+		);
 
 		api.listSecretPaths.mockResolvedValue({ secret_paths: ['mqtt/broker', 'opcua/server'] });
 		await waitFor(() => expect(button('Add Secret')).toBeTruthy());
@@ -689,7 +706,61 @@ describe('vault page: a save checks the sign-in (F10.2)', () => {
 		await fireEvent.click(button('Save Secret'));
 		await waitFor(() => expect(modals()).toHaveLength(1));
 		modals()[0].response!(true);
-		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('mqtt/broker', 'made-up-2'));
+		await waitFor(() =>
+			expect(api.storeSecret).toHaveBeenCalledWith('mqtt/broker', 'made-up-2', TAB_SIGN_IN_ID)
+		);
 		expect(toastTitles()).toEqual(['Secret Stored', 'Secret Stored']);
+	});
+});
+
+describe("vault page: the proxy binds writes to the tab's sign-in (F10.2b)", () => {
+	const notConfirmed =
+		"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.";
+
+	it("shows the sign-in message when the proxy refuses a save of another sign-in's tab", async () => {
+		api.storeSecret.mockRejectedValue(new SignInChangedError('/api/proxy?endpoint=vault/secret'));
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
+		expect(toastMessages()).toEqual([notConfirmed]);
+		expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up', TAB_SIGN_IN_ID);
+	});
+
+	it("shows the sign-in message when the proxy refuses a delete of another sign-in's tab", async () => {
+		api.deleteSecret.mockRejectedValue(new SignInChangedError('/api/proxy?endpoint=vault/secret'));
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fireEvent.click(
+			container.querySelector('button[aria-label="Delete the secret at mqtt/broker"]')!
+		);
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Deleted']));
+		expect(toastMessages()).toEqual([notConfirmed]);
+		expect(api.deleteSecret).toHaveBeenCalledWith('mqtt/broker', TAB_SIGN_IN_ID);
+	});
+
+	it('sends no save or delete from a tab without a sign-in id, and asks to sign in again', async () => {
+		open();
+		// A profile restored from an entry stored before sign-in ids
+		authState.signInId = null;
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await fireEvent.click(
+			container.querySelector('button[aria-label="Delete the secret at mqtt/broker"]')!
+		);
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved', 'Secret Not Deleted']));
+		expect(toastMessages()[0]).toMatch(/Sign out and sign in again/);
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(api.deleteSecret).not.toHaveBeenCalled();
+		expect(api.listSecretPaths).toHaveBeenCalledTimes(1);
 	});
 });

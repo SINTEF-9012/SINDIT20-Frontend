@@ -27,7 +27,9 @@ import {
 import {
 	PROXY_FAILURE_MESSAGES,
 	SESSION_RENEWED_MESSAGE,
+	SIGN_IN_CHANGED_HEADER,
 	SIGN_IN_ENDED_HEADER,
+	SIGN_IN_HEADER,
 	TOKENS_RENEWED_HEADER,
 	WORKSPACE_REFUSED_HEADER
 } from '$lib/errors';
@@ -126,6 +128,19 @@ function removeTokens(cookies: Pick<Cookies, 'set'>, session: string) {
 	removeCookie(cookies, accessCookie(session));
 	removeCookie(cookies, refreshCookie(session));
 }
+
+// A vault write (a secret stored or deleted) is bound to the sign-in the page's profile belongs
+// to: the page names it in SIGN_IN_HEADER, and it must be the request's own `session_id`, else
+// another tab's sign-in replaced the cookies and the write would reach that account (F10.2b).
+const isVaultWrite = (target: ProxyTarget, method: string) =>
+	method !== 'GET' && (target.path === 'vault' || target.path.startsWith('vault/'));
+
+// The answer to a vault write of another sign-in than the request's: nothing is forwarded
+const signInChangedResponse = () =>
+	json(
+		{ error: "This tab's sign-in is no longer the browser's. Please reload the page." },
+		{ status: 409, headers: { [SIGN_IN_CHANGED_HEADER]: 'true' } }
+	);
 
 const notSignedIn = () => json({ error: 'Session expired, please log in again.' }, { status: 401 });
 
@@ -488,6 +503,10 @@ async function handleProxy({
 			dropOtherSignIns(cookies);
 			return notSignedIn();
 		}
+		// Before any token is read or renewed (F10.2b)
+		if (isVaultWrite(target, method) && request.headers.get(SIGN_IN_HEADER) !== session) {
+			return signInChangedResponse();
+		}
 		// The sign-in's own token cookies (FE-11)
 		let tokens: SignInCookies = {
 			access: cookies.get(accessCookie(session)) || undefined,
@@ -518,7 +537,19 @@ async function handleProxy({
 			if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
 				body = await readBody(request);
 			}
-			return forwardWithRefresh(target, method, body, workspace, session, tokens, cookies);
+			const res = await forwardWithRefresh(
+				target,
+				method,
+				body,
+				workspace,
+				session,
+				tokens,
+				cookies
+			);
+			// The profile names the sign-in it is of, so a page can tell a lookup answered for
+			// another sign-in than its own (F10.2b)
+			if (target.path === 'users/me' && res.ok) res.headers.set(SIGN_IN_HEADER, session);
+			return res;
 		};
 		// The user's requests that use the default workspace are ordered around a switch of
 		// it (FE-05, see $lib/server/proxy-writes): a switch waits for those writes, those
@@ -709,8 +740,9 @@ async function signIn(request: Request, cookies: Cookies) {
 	storeTokens(cookies, session, tokens);
 	signedIn(session, tokens, userOf(tokens.access) ?? username);
 	if (previousRefresh) void endBackendSignIn(previousRefresh);
-	// The HTTP-only cookies are the only copy of the tokens: page scripts never see them.
-	return json({ success: true });
+	// The HTTP-only cookies are the only copy of the tokens: page scripts never see them. The
+	// page gets the sign-in's id, to bind its vault writes to this sign-in (F10.2b).
+	return json({ success: true, signIn: session });
 }
 
 // The refresh token to end sign-in `session` with at the backend: the newest one if this

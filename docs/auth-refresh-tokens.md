@@ -113,6 +113,12 @@ access token to the browser and store it in `localStorage` (`sindit_auth_user` i
 The login endpoint now returns only `{ success: true }`, and `localStorage` holds only the
 profile (username, full name, email); the `httpOnly` `api_token` cookie is the only copy of
 the token. The password cookie described above is unchanged.
+Since F10.2b the login answer also names the sign-in's id (`{ success: true, signIn: <id> }`,
+the `session_id` of the answer's cookies), and the proxy adds it to `users/me` answers
+(`x-sindit-sign-in`). The page stores it with the profile and sends it with every vault write
+(`x-sindit-sign-in` request header); the proxy forwards a vault write only when it is the
+request's own `session_id`, and otherwise answers 409 with `x-sindit-sign-in-changed` without
+calling the backend. The id is no token: it signs nobody in.
 
 ## Why it is not a quick fix
 

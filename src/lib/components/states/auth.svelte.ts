@@ -3,6 +3,7 @@ import { setContext, getContext } from 'svelte';
 import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
 import { restoreLogin, startLogin } from '$lib/session-state';
+import { SIGN_IN_HEADER } from '$lib/errors';
 import {
 	clearStoredPins,
 	ensurePinsSignIn,
@@ -32,6 +33,19 @@ function toProfile(value: unknown): AuthUser | null {
 	return user;
 }
 
+// The proxy's id of a sign-in (a UUID, `session_id`); anything else counts as none
+const SIGN_IN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function signInIdOf(value: unknown): string | null {
+	return typeof value === 'string' && SIGN_IN_ID.test(value) ? value : null;
+}
+
+// The stored entry: the profile and the id of the proxy sign-in it belongs to, written in one
+// step, so a tab never restores a profile with another sign-in's id (F10.2b)
+function storedEntry(user: AuthUser, signIn: string | null): string {
+	return JSON.stringify(signIn ? { ...user, signIn } : user);
+}
+
 /** The username of the sign-in this browser holds (shared by its tabs), or null. */
 export function storedProfileUsername(): string | null {
 	try {
@@ -55,6 +69,12 @@ export class AuthState {
 	private sessionChanges = 0;
 	/** The browser sign-in this tab's session belongs to; the canvas stores pins only while it is current */
 	pinsSignIn: string | null = null;
+	/**
+	 * The proxy's id of the sign-in this tab's profile belongs to (from the login answer, or
+	 * restored with the profile); vault writes name it and the proxy refuses them for another
+	 * sign-in (F10.2b). Kept per tab: another tab's sign-in doesn't change it. Null if not known.
+	 */
+	signInId: string | null = null;
 	// The sign-in id this tab wrote for its last sign-in attempt: a session check doesn't take it
 	// for another tab's sign-in (F10.2)
 	private attemptedSignIn: string | null = null;
@@ -70,13 +90,16 @@ export class AuthState {
 			const savedUser = localStorage.getItem(STORAGE_KEY);
 			if (savedUser) {
 				let user: AuthUser | null = null;
+				let signIn: string | null = null;
 				try {
-					user = toProfile(JSON.parse(savedUser));
+					const saved = JSON.parse(savedUser);
+					user = toProfile(saved);
+					signIn = signInIdOf(saved?.signIn);
 				} catch {
 					// Not valid JSON: the entry is removed below
 				}
 				if (user) {
-					const profile = JSON.stringify(user);
+					const profile = storedEntry(user, signIn);
 					if (profile !== savedUser) {
 						// Rewrite the entry so a token saved by an earlier version is dropped
 						try {
@@ -87,6 +110,9 @@ export class AuthState {
 						}
 					}
 					this.user.set(user);
+					// An entry stored before sign-in ids has none: vault writes are refused until the
+					// user signs in again
+					this.signInId = signIn;
 					this.pinsSignIn = ensurePinsSignIn();
 					// No write until a lookup names the active workspace
 					restoreLogin();
@@ -131,6 +157,8 @@ export class AuthState {
 			// Accept only the proxy's acknowledgement, not any 2xx page
 			const data = await res.json().catch(() => null);
 			if (data?.success !== true) throw new Error('Sign-in failed');
+			// The proxy's id of this sign-in (F10.2b)
+			const signInId = signInIdOf(data.signIn);
 			// A new session exists from here on (a failed attempt changes nothing)
 			this.sessionChanges++;
 			this.clearAfterAttempt = false;
@@ -140,23 +168,38 @@ export class AuthState {
 			// The proxy keeps the token in an HTTP-only cookie; the page stores only the profile.
 			const user: AuthUser = { username };
 			// Fetch full user profile; ignore failures (fields are optional)
+			let meRes: Response | null = null;
 			try {
-				const meRes = await fetch('/api/proxy?endpoint=users/me');
-				if (meRes.ok) {
-					const me = await meRes.json();
-					if (me.email) user.email = me.email;
-					if (me.full_name) user.full_name = me.full_name;
-				}
+				meRes = await fetch('/api/proxy?endpoint=users/me');
 			} catch {
 				// The email and full name are optional; sign in without them
 			}
+			const meSignIn = meRes?.ok ? meRes.headers.get(SIGN_IN_HEADER) : null;
+			// Answered for another sign-in: another tab signed in after this one's login answer,
+			// which ended this sign-in at the proxy. Nothing of it is published or stored (F10.2b).
+			if (meSignIn !== null && meSignIn !== signInId) {
+				throw new Error(
+					'Another sign-in in this browser replaced this one. Please reload the page.'
+				);
+			}
+			// The profile only with this sign-in's id, so they always come together
+			if (meRes?.ok && meSignIn !== null) {
+				try {
+					const me = await meRes.json();
+					if (me.email) user.email = me.email;
+					if (me.full_name) user.full_name = me.full_name;
+				} catch {
+					// Not a profile: sign in without the optional fields
+				}
+			}
 			this.user.set(user);
+			this.signInId = signInId;
 			this.isAuthenticated.set(true);
 			if (browser) {
 				// A fresh id together with the new profile: a tab loaded before (which restored the
 				// earlier profile and took the first id) doesn't take this session for its own
 				this.pinsSignIn = startPinsSignIn();
-				localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
+				localStorage.setItem(STORAGE_KEY, storedEntry(user, signInId));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
 		} catch (err) {
@@ -191,6 +234,7 @@ export class AuthState {
 		if (status === 401) {
 			// The proxy or the backend rejected the session: clear state
 			this.user.set(null);
+			this.signInId = null;
 			this.isAuthenticated.set(false);
 			// The browser's profile and pins only if no tab signed in again since the check started
 			// (this tab's own sign-in attempt meanwhile is not another tab's: once it failed)
@@ -218,6 +262,7 @@ export class AuthState {
 	async signOut() {
 		this.sessionChanges++;
 		this.pinsSignIn = null;
+		this.signInId = null;
 		this.user.set(null);
 		this.isAuthenticated.set(false);
 		if (browser) {

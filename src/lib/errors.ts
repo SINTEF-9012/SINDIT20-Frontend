@@ -111,6 +111,26 @@ export const TOKENS_RENEWED_HEADER = 'x-sindit-tokens-renewed';
 export const WORKSPACE_REFUSED_HEADER = 'x-sindit-workspace-refused';
 
 /**
+ * Header of a vault write (`POST`/`DELETE` under `vault`) naming the proxy sign-in the tab's
+ * profile belongs to (the login answer's `signIn`); the proxy forwards the write only if it is
+ * the sign-in of the request's own session cookie (F10.2b). Never in a URL or a log.
+ */
+export const SIGN_IN_HEADER = 'x-sindit-sign-in';
+
+/**
+ * Header of the proxy's 409 to a vault write whose `SIGN_IN_HEADER` is missing or names another
+ * sign-in than the browser's session cookie (another tab signed in since): nothing was sent.
+ */
+export const SIGN_IN_CHANGED_HEADER = 'x-sindit-sign-in-changed';
+
+/** Thrown for a vault write the proxy refused because the browser's sign-in is not the tab's. */
+export class SignInChangedError extends SinditError {
+	constructor(url: string) {
+		super("The browser's sign-in is not this tab's", 'SIGN_IN_CHANGED', { url });
+	}
+}
+
+/**
  * The proxy's own answers to a request it could not complete (`{"error": <message>}`), shared
  * with the pages: a failed write shows one of these as its reason, but no other `error` text, as
  * the proxy passes the backend's answers on as they are (F8.3).

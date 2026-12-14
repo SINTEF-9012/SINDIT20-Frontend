@@ -83,8 +83,8 @@ const writes: Array<[string, () => Promise<unknown>]> = [
 	['delete a dataspace', () => deleteDataspaceManagement('ws/edc')],
 	['publish', () => publishToDataspace('ws/edc', ['ws/pump'])],
 	['unpublish', () => unpublishFromDataspace('ws/edc', ['ws/pump'])],
-	['store a secret', () => storeSecret('mqtt/password', 'value')],
-	['delete a secret', () => deleteSecret('mqtt/password')],
+	['store a secret', () => storeSecret('mqtt/password', 'value', null)],
+	['delete a secret', () => deleteSecret('mqtt/password', null)],
 	['create or switch a workspace', () => switchWorkspace('plant-2')]
 ];
 

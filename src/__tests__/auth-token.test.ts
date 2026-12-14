@@ -19,6 +19,8 @@ vi.mock('svelte', async (importOriginal) => ({
 
 const TOKEN = 'header.payload.signature-test-token';
 const STORAGE_KEY = 'sindit_auth_user';
+// A proxy sign-in id (made up)
+const SIGN_IN_ID = '00000000-0000-4000-8000-0000000000a1';
 
 function jsonResponse(body: unknown, status = 200) {
 	return new Response(JSON.stringify(body), {
@@ -77,7 +79,8 @@ describe('proxy login (FE-07)', () => {
 		const text = await res.text();
 		expect(text).not.toContain(TOKEN);
 		const body = JSON.parse(text);
-		expect(body).toEqual({ success: true });
+		// The sign-in's id, for the page to bind its vault writes to (F10.2b)
+		expect(body).toEqual({ success: true, signIn: cookies.get('session_id') });
 		expect(body).not.toHaveProperty('access_token');
 		expect(body).not.toHaveProperty('token');
 
@@ -135,10 +138,12 @@ describe('AuthState (FE-07)', () => {
 		const pageFetch = vi.fn(async (input: RequestInfo | URL) => {
 			const url = String(input);
 			if (url.includes('endpoint=login')) {
-				return jsonResponse({ success: true, access_token: TOKEN });
+				return jsonResponse({ success: true, access_token: TOKEN, signIn: SIGN_IN_ID });
 			}
 			if (url.includes('endpoint=users/me')) {
-				return jsonResponse({ username: 'alice', email: 'a@example.test', full_name: 'A' });
+				const res = jsonResponse({ username: 'alice', email: 'a@example.test', full_name: 'A' });
+				res.headers.set('x-sindit-sign-in', SIGN_IN_ID);
+				return res;
 			}
 			return jsonResponse({}, 404);
 		});
@@ -163,7 +168,8 @@ describe('AuthState (FE-07)', () => {
 			expect(value).not.toContain(TOKEN);
 		}
 		const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-		expect(Object.keys(saved).sort()).toEqual(['email', 'full_name', 'username']);
+		expect(Object.keys(saved).sort()).toEqual(['email', 'full_name', 'signIn', 'username']);
+		expect(saved.signIn).toBe(SIGN_IN_ID);
 		setItem.mockRestore();
 	});
 
