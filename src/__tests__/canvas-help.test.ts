@@ -45,7 +45,7 @@ describe('canvas help (F10.5b)', () => {
 			'Shift + drag: Pin node in new position',
 			'Drag pinned node: Move its pin',
 			'Drag unpinned node: Move it; it stays unpinned',
-			'Double-click canvas: Clear selection, close side panel',
+			'Click canvas: Close side panel',
 			'Hover: View node/link details (once the graph is still)'
 		]);
 	});

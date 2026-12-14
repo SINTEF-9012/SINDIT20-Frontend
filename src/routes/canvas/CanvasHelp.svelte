@@ -12,7 +12,7 @@
 		{ key: 'Shift + drag', desc: 'Pin node in new position' },
 		{ key: 'Drag pinned node', desc: 'Move its pin' },
 		{ key: 'Drag unpinned node', desc: 'Move it; it stays unpinned' },
-		{ key: 'Double-click canvas', desc: 'Clear selection, close side panel' },
+		{ key: 'Click canvas', desc: 'Close side panel' },
 		{ key: 'Hover', desc: 'View node/link details (once the graph is still)' }
 	];
 	// Pointer and touch start every drag and click, the wheel every zoom; a click also comes

@@ -114,6 +114,15 @@ describe('canvas page help (F10.5b)', () => {
 		expect(toggle.getAttribute('aria-expanded')).toBe('true');
 	});
 
+	it('a click on the empty canvas closes the side panel, as its help line says', async () => {
+		localStorage.setItem('sindit_canvas_help_seen', '1');
+		await openCanvas();
+		expect(container.querySelector('#canvas-help')!.textContent).toContain('Close side panel');
+		rightPanelState.set({ type: 'node', mode: 'create' } as never);
+		await fireEvent.click(container.querySelector('.d3-container')!);
+		expect(get(rightPanelState).type).toBeNull();
+	});
+
 	it('Escape on the page closes the help and the side panel, as it closed the panel before', async () => {
 		await openCanvas();
 		rightPanelState.set({ type: 'node', mode: 'create' } as never);
