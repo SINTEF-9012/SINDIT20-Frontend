@@ -51,6 +51,8 @@ let issued: number;
 let profileGate: Promise<void> | null;
 // Holds the backend's answer to the workspace lookup (a restored tab's session check)
 let lookupGate: Promise<void> | null;
+// Holds the backend's answer to a logout
+let logoutGate: Promise<void> | null;
 
 const handlers = { GET, POST, DELETE } as const;
 
@@ -93,7 +95,10 @@ async function backendFetch(input: string, init: RequestInit): Promise<Response>
 			expires_in: 1800
 		});
 	}
-	if (path === '/token/logout') return new Response(null, { status: 204 });
+	if (path === '/token/logout') {
+		if (logoutGate) await logoutGate;
+		return new Response(null, { status: 204 });
+	}
 	const user = userOfToken((init.headers as Record<string, string>).Authorization);
 	if (path === '/users/me') {
 		if (profileGate) await profileGate;
@@ -114,6 +119,7 @@ beforeEach(() => {
 	issued = 0;
 	profileGate = null;
 	lookupGate = null;
+	logoutGate = null;
 	localStorage.clear();
 	vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
 		String(input).startsWith(BACKEND)
@@ -446,8 +452,12 @@ describe('a browser session no tab shows is signed out (F10.5, decision D1)', ()
 		backendCalls = [];
 
 		const restored = loadTab();
+		const changed = vi.fn();
+		restored.watchOtherTabs(changed);
 		await vi.waitFor(() => expect(localStorage.getItem(PROFILE)).toBeNull());
 		expect(restored.signInId).toBeNull();
+		// This tab gets no storage event for its own change: it goes where the others go
+		await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
 		await vi.waitFor(() => expect(logouts()).toBe(1));
 		expect(tokenCookies()).toEqual([]);
 		expect(localStorage.getItem(MARKER)).toBeNull();
@@ -485,7 +495,7 @@ describe('a browser session no tab shows is signed out (F10.5, decision D1)', ()
 		const gate = deferred();
 		lookupGate = gate.promise;
 		backendCalls = [];
-		loadTab();
+		const restored = loadTab();
 		await vi.waitFor(() => expect(backendCalls).toContain('/ws/get'));
 		// Another tab's sign-in writes its marker; it stores its own profile when it is done
 		localStorage.setItem(MARKER, 'attempt-of-another-tab');
@@ -494,6 +504,34 @@ describe('a browser session no tab shows is signed out (F10.5, decision D1)', ()
 		await new Promise((r) => setTimeout(r, 0));
 		expect(logouts()).toBe(0);
 		expect(localStorage.getItem(PROFILE)).not.toBeNull();
+		// ... but the profile the proxy contradicted is not taken as signed in
+		let authenticated = true;
+		restored.isAuthenticated.subscribe((v) => (authenticated = v))();
+		expect(authenticated).toBe(false);
+		expect(restored.signInId).toBeNull();
+	});
+
+	it('leaves a sign-in stored by another tab while the logout was on its way', async () => {
+		await signedInTab('bob');
+		await orphanSignIn('alice');
+		const gate = deferred();
+		logoutGate = gate.promise;
+		backendCalls = [];
+		loadTab();
+		await vi.waitFor(() => expect(backendCalls).toContain('/token/logout'));
+		logoutGate = null;
+		const carol = await signedInTab('carol');
+		const carolsProfile = localStorage.getItem(PROFILE);
+		const carolsMarker = localStorage.getItem(MARKER);
+		gate.resolve();
+		await new Promise((r) => setTimeout(r, 0));
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(localStorage.getItem(PROFILE)).toBe(carolsProfile);
+		expect(localStorage.getItem(MARKER)).toBe(carolsMarker);
+		setWorkspaceUnconfirmed(false);
+		await store(carol);
+		expect(vaultWrites.map((w) => w.user)).toEqual(['carol']);
 	});
 });
 

@@ -349,24 +349,31 @@ export class AuthState {
 			return;
 		}
 		// The browser's session is another sign-in than the profile this tab restored (e.g. a sign-in
-		// overtaken in another tab whose login answer came last): the browser is signed out, and
-		// the other tabs load the start page (F10.5, owner decision D1 2026-12-14). Only while the
-		// marker is still the one stored with the profile: a sign-in started since (in another tab,
-		// maybe still on its way) holds the session and stores its own profile when it is done.
+		// overtaken in another tab whose login answer came last): the profile is never taken as
+		// signed in (F10.5, owner decision D1 2026-12-14).
 		if (
 			browser &&
 			this.signInId !== null &&
 			sessionSignIn !== null &&
-			sessionSignIn !== this.signInId &&
-			this.profileMarker !== null &&
-			storedPinsSignIn() === this.profileMarker
+			sessionSignIn !== this.signInId
 		) {
-			await this.signOutBrowser(sessionSignIn, false);
-			this.toastState.add(
-				'Signed out',
-				'The session in this browser belonged to another sign-in. Please sign in again.',
-				'info'
-			);
+			// While the marker is still the one stored with the profile, the browser is signed out,
+			// and the other tabs load the start page; so does this one, which gets no storage event
+			// for its own change
+			if (this.profileMarker !== null && storedPinsSignIn() === this.profileMarker) {
+				if (await this.signOutBrowser(sessionSignIn, false)) {
+					this.toastState.add(
+						'Signed out',
+						'The session in this browser belonged to another sign-in. Please sign in again.',
+						'info'
+					);
+					this.otherSignIn?.();
+				}
+				return;
+			}
+			// A sign-in started since (in another tab, maybe still on its way) holds the session and
+			// stores its own profile when it is done (this tab then reloads): this tab shows none
+			this.signOutTab();
 			return;
 		}
 		// Valid, or not checkable right now (backend or token service down, 5xx,
@@ -380,14 +387,15 @@ export class AuthState {
 	 * D1): this tab, the proxy's sign-in (only that one: a newer sign-in that holds the browser's
 	 * session by now is left alone, and so are the profile and pins then), the stored profile and
 	 * pins (`keepSignIn`: not the sign-in marker). Other tabs notice the profile going and load the
-	 * start page; they hold no profile then, so nothing signs out again.
+	 * start page; they hold no profile then, so nothing signs out again. Nor are they removed when
+	 * another tab has stored a profile or written a marker while the logout was on its way.
+	 * Returns whether the profile and pins were removed.
 	 */
-	private async signOutBrowser(signIn: string, keepSignIn: boolean) {
-		this.sessionChanges++;
-		this.pinsSignIn = null;
-		this.signInId = null;
-		this.user.set(null);
-		this.isAuthenticated.set(false);
+	private async signOutBrowser(signIn: string, keepSignIn: boolean): Promise<boolean> {
+		this.signOutTab();
+		// What the cleanup may remove: not a profile or marker another tab writes meanwhile
+		const profileBefore = localStorage.getItem(STORAGE_KEY);
+		const markerBefore = storedPinsSignIn();
 		let ended = true;
 		try {
 			const res = await fetch('/api/proxy?endpoint=logout', {
@@ -400,9 +408,22 @@ export class AuthState {
 		} catch {
 			// Not known whether it ended: the profile goes anyway
 		}
-		if (!ended) return;
+		if (!ended) return false;
+		// Another tab signed in or started to meanwhile: its profile, pins and marker stay
+		if (localStorage.getItem(STORAGE_KEY) !== profileBefore || storedPinsSignIn() !== markerBefore)
+			return false;
 		localStorage.removeItem(STORAGE_KEY);
 		clearStoredPins(keepSignIn);
+		return true;
+	}
+
+	// This tab shows no sign-in; the browser's storage is left alone
+	private signOutTab() {
+		this.sessionChanges++;
+		this.pinsSignIn = null;
+		this.signInId = null;
+		this.user.set(null);
+		this.isAuthenticated.set(false);
 	}
 
 	/** Removes the browser's profile and pins, as a sign-out does. */
