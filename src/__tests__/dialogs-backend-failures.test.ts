@@ -513,9 +513,48 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 
 		expect(container.querySelector('[role="alert"]')?.textContent).toBe('in use');
 		expect(button('Create Workspace')!.disabled).toBe(true);
-		await fireEvent.keyDown(container.querySelector('[role="dialog"]')!, { key: 'Enter' });
+		await fireEvent.submit(input.form!); // Enter in the name field
 		expect(response).not.toHaveBeenCalled();
 		expect(modals()).toHaveLength(1);
+	});
+
+	// F10.3: the dialog takes Enter as a form (no keydown handler of its own, no a11y ignore)
+	it('the dialog is labelled and submits a free name with Enter', async () => {
+		const response = vi.fn();
+		openModal(CreateNew, {
+			type: 'component',
+			component: 'createNew',
+			meta: { name: 'workspace', validate: () => '' },
+			response
+		});
+		const dialog = container.querySelector('[role="dialog"]')!;
+		expect(dialog.getAttribute('aria-modal')).toBe('true');
+		expect(
+			container.ownerDocument.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent
+		).toContain('New Workspace');
+		const input = container.querySelector('#ws-name') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: 'line 9' } });
+
+		await fireEvent.submit(input.form!);
+
+		expect(response).toHaveBeenCalledWith({ name: 'line 9' });
+		await waitFor(() => expect(modals()).toHaveLength(0));
+	});
+
+	it('Escape closes the dialog without answering its opener', async () => {
+		const response = vi.fn();
+		openModal(
+			CreateNew,
+			{ type: 'component', component: 'createNew', meta: { name: 'workspace' }, response },
+			true
+		);
+		const input = container.querySelector('#ws-name') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: 'line 9' } });
+
+		await fireEvent.keyDown(input, { key: 'Escape', code: 'Escape' });
+
+		expect(modals()).toHaveLength(0);
+		expect(response).not.toHaveBeenCalled();
 	});
 
 	it('the dialog stays open while the create runs and when nothing was created', async () => {
