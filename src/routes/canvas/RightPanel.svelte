@@ -215,27 +215,54 @@
 	let availableDataTypes: ReturnedDataTypeAllDataTypes[] = [];
 	let availableUnits: ReturnedDataTypeAllUnits[] = [];
 
-	// Why a list could not be loaded, or the last unit search failed: a hint under the field,
-	// whose URI can still be typed (F10.1)
+	// Why a list could not be loaded, or a unit field's latest search failed: a hint under the
+	// field, whose URI can still be typed (F10.1)
 	let dataTypesFailure: string | null = null;
 	let unitsFailure: string | null = null;
-	let unitSearchFailure: string | null = null;
+	let propUnitSearchFailure: string | null = null;
+	let relUnitSearchFailure: string | null = null;
 
-	async function loadMetamodel() {
-		// Each list on its own: one that fails leaves the other's suggestions
-		const [dataTypes, units] = await Promise.allSettled([getAllDataTypes(), getAllUnits()]);
-		if (dataTypes.status === 'fulfilled') {
-			availableDataTypes = dataTypes.value;
+	/** Starts a load; the check it returns says whether it is still the latest, in its scope. */
+	function loadCounter() {
+		let latest = 0;
+		return () => {
+			const load = ++latest;
+			const scope = currentScope();
+			return () => load === latest && isCurrentScope(scope);
+		};
+	}
+	const startDataTypesLoad = loadCounter();
+	const startUnitsLoad = loadCounter();
+
+	async function loadDataTypes() {
+		const current = startDataTypesLoad();
+		try {
+			const dataTypes = await getAllDataTypes();
+			if (!current()) return;
+			availableDataTypes = dataTypes;
 			dataTypesFailure = null;
-		} else {
-			dataTypesFailure = lookupFailureText(dataTypes.reason);
+		} catch (error) {
+			if (current()) dataTypesFailure = lookupFailureText(error);
 		}
-		if (units.status === 'fulfilled') {
-			availableUnits = units.value;
+	}
+
+	async function loadUnits() {
+		const current = startUnitsLoad();
+		try {
+			const units = await getAllUnits();
+			if (!current()) return;
+			availableUnits = units;
 			unitsFailure = null;
-		} else {
-			unitsFailure = lookupFailureText(units.reason);
+		} catch (error) {
+			if (current()) unitsFailure = lookupFailureText(error);
 		}
+	}
+
+	// Each list on its own: a field shows its suggestions, or why they are missing, as soon as
+	// its own list answers
+	function loadMetamodel() {
+		void loadDataTypes();
+		void loadUnits();
 	}
 
 	// A metamodel item may come without a label (or name): its URI stands in for it
@@ -254,21 +281,15 @@
 		label: `${labelOrUri(u.prefName, u.uri)}${u.code ? ' [' + u.code + ']' : ''}`
 	}));
 
-	// A failed unit search says why; else a failed list of units
-	$: unitHint = unitSearchFailure ?? unitsFailure;
+	// A unit field's failed search says why; else a failed list of units
+	$: propUnitHint = propUnitSearchFailure ?? unitsFailure;
+	$: relUnitHint = relUnitSearchFailure ?? unitsFailure;
+	const searchFailureText = (failure: { error: unknown } | null) =>
+		failure ? lookupFailureText(failure.error) : null;
 
 	// Adapter: unit search function for UriCombobox (uses backend search endpoint)
-	let unitSearches = 0; // the latest search; an older one's outcome is not shown
 	async function unitSearchFn(q: string): Promise<Array<{ uri: string; label: string }>> {
-		const search = ++unitSearches;
-		let results: Awaited<ReturnType<typeof searchUnits>>;
-		try {
-			results = await searchUnits(q);
-		} catch (error) {
-			if (search === unitSearches) unitSearchFailure = lookupFailureText(error);
-			throw error; // the combobox falls back to the loaded units
-		}
-		if (search === unitSearches) unitSearchFailure = null;
+		const results = await searchUnits(q);
 		return results.map((u) => ({
 			uri: u.uri,
 			label: `${labelOrUri(u.prefName, u.uri)}${u.symbol ? ' (' + u.symbol + ')' : u.code ? ' [' + u.code + ']' : ''}`
@@ -1255,6 +1276,9 @@
 		prevPanelType = $rightPanelState.type;
 		prevPanelMode = $rightPanelState.mode;
 		prevPanelData = $rightPanelState.data;
+		// A search of the form shown before says nothing about this one
+		propUnitSearchFailure = null;
+		relUnitSearchFailure = null;
 		if ($rightPanelState.type === 'node') {
 			focusFirstField = true;
 			allConnections = connectionsState.getAllConnectionNodes();
@@ -1571,13 +1595,14 @@
 								staticItems={unitItems}
 								searchFn={unitSearchFn}
 								placeholder="Search by name, e.g. metre, pascal..."
-								describedBy={unitHint ? 'rp-prop-unit-lookup' : undefined}
+								onSearchEnd={(failure) => (propUnitSearchFailure = searchFailureText(failure))}
+								describedBy={propUnitHint ? 'rp-prop-unit-lookup' : undefined}
 							/>
-							{#if unitHint}
+							{#if propUnitHint}
 								<LookupFailed
 									id="rp-prop-unit-lookup"
 									what="Units"
-									reason={unitHint}
+									reason={propUnitHint}
 									typed="a URI"
 								/>
 							{/if}
@@ -1909,13 +1934,14 @@
 								staticItems={unitItems}
 								searchFn={unitSearchFn}
 								placeholder="Search by name, e.g. metre, pascal..."
-								describedBy={unitHint ? 'rp-rel-unit-lookup' : undefined}
+								onSearchEnd={(failure) => (relUnitSearchFailure = searchFailureText(failure))}
+								describedBy={relUnitHint ? 'rp-rel-unit-lookup' : undefined}
 							/>
-							{#if unitHint}
+							{#if relUnitHint}
 								<LookupFailed
 									id="rp-rel-unit-lookup"
 									what="Units"
-									reason={unitHint}
+									reason={relUnitHint}
 									typed="a URI"
 								/>
 							{/if}

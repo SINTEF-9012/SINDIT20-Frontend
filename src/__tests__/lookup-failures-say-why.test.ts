@@ -14,7 +14,7 @@ import { SERVICE_UNAVAILABLE_MESSAGE } from '$apis/sindit-backend/failure';
 
 const http = vi.hoisted(() => ({
 	// The failing answer for requests whose endpoint starts with one of these
-	failing: new Map<string, () => Response>(),
+	failing: new Map<string, () => Response | Promise<Response>>(),
 	authenticatedFetch: vi.fn()
 }));
 vi.mock('$lib/api-client', async (importOriginal) => ({
@@ -159,8 +159,22 @@ describe.each(dialogs)('vault paths in the %s dialog', (_name, modal, settings, 
 });
 
 describe('the property panel’s data types and units', () => {
-	async function openPropertyForm() {
-		({ container } = render(RightPanelHarness, { props: { onStates: () => {} } }));
+	type LoaderStates = Parameters<typeof addNodesToStates>;
+	let states: {
+		nodesState: LoaderStates[1];
+		propertiesState: LoaderStates[2];
+		connectionsState: LoaderStates[3];
+	};
+	// The relationship form needs a node to relate
+	const addNode = () =>
+		addNodesToStates(
+			[{ uri: 'http://sindit#ws-a/pump', class_uri: nodeClasses.AbstractAsset, label: 'Pump' }],
+			states.nodesState,
+			states.propertiesState,
+			states.connectionsState
+		);
+
+	async function choosePropertyType() {
 		rightPanelState.set({ type: 'node', mode: 'create' });
 		await waitFor(() => expect(container.querySelector('#rp-node-type')).not.toBeNull());
 		const type = field<HTMLSelectElement>('rp-node-type');
@@ -168,6 +182,78 @@ describe('the property panel’s data types and units', () => {
 		await fireEvent.change(type);
 		await waitFor(() => expect(container.querySelector('#rp-prop-datatype')).not.toBeNull());
 	}
+
+	async function openPropertyForm() {
+		({ container } = render(RightPanelHarness, { props: { onStates: (st) => (states = st) } }));
+		await choosePropertyType();
+	}
+
+	/** An answer the test gives when it wants to. */
+	function held() {
+		let give!: (answer: Response) => void;
+		const answer = new Promise<Response>((resolve) => (give = resolve));
+		return { answer: () => answer, give };
+	}
+	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	const options = () => container.querySelectorAll('[role="option"]').length;
+
+	it('a list says why as soon as it fails, while the other is still loading', async () => {
+		const units = held();
+		http.failing.set('metamodel/get_all_units', units.answer);
+		http.failing.set('metamodel/get_data_type', failures[1][1]);
+		await openPropertyForm();
+		await waitFor(() => expect(hint('rp-prop-datatype')).toContain('Vault is sealed.'));
+		units.give(json([{ uri: 'urn:unit#kelvin', prefName: 'kelvin' }]));
+		await sleep(10);
+		expect(hint('rp-prop-unit')).toBeUndefined();
+	});
+
+	it('an older load that fails last does not hide the newer list', async () => {
+		const first = held();
+		http.failing.set('metamodel/get_data_type', first.answer);
+		await openPropertyForm();
+		// Closed and opened again while the first load is pending: the second one answers
+		rightPanelState.set({ type: null, mode: 'create' });
+		await sleep(0);
+		http.failing.set('metamodel/get_data_type', () =>
+			json([{ uri: 'urn:type#float', label: 'float' }])
+		);
+		await choosePropertyType();
+		first.give(json({ detail: 'Vault is sealed' }, 500));
+		await sleep(10);
+		expect(hint('rp-prop-datatype')).toBeUndefined();
+		await fireEvent.focus(field('rp-prop-datatype'));
+		expect(options()).toBe(1);
+	});
+
+	it('a unit search dropped before it failed says nothing', async () => {
+		const search = held();
+		http.failing.set('metamodel/search_unit', search.answer);
+		await openPropertyForm();
+		const input = field<HTMLInputElement>('rp-prop-unit');
+		await fireEvent.input(input, { target: { value: 'kel' } });
+		await waitFor(() =>
+			expect(
+				http.authenticatedFetch.mock.calls.some(([u]) => endpointOf(u) === 'metamodel/search_unit')
+			).toBe(true)
+		);
+		// Cleared before the search answered
+		await fireEvent.input(input, { target: { value: '' } });
+		search.give(json({ detail: 'Vault is sealed' }, 500));
+		await sleep(10);
+		expect(hint('rp-prop-unit')).toBeUndefined();
+	});
+
+	it('a unit search that failed in one form says nothing in the other', async () => {
+		http.failing.set('metamodel/search_unit', failures[1][1]);
+		await openPropertyForm();
+		await fireEvent.input(field<HTMLInputElement>('rp-prop-unit'), { target: { value: 'kel' } });
+		await waitFor(() => expect(hint('rp-prop-unit')).toContain('Vault is sealed.'));
+		await addNode();
+		rightPanelState.set({ type: 'relationship', mode: 'create' });
+		await waitFor(() => expect(container.querySelector('#rp-rel-unit')).not.toBeNull());
+		expect(hint('rp-rel-unit')).toBeUndefined();
+	});
 
 	it.each(failures)('a failed data type list (%s) says why', async (_f, answer, reason) => {
 		http.failing.set('metamodel/get_data_type', answer);
@@ -220,20 +306,8 @@ describe('the property panel’s data types and units', () => {
 
 	it('a failed unit search in the relationship form says why', async () => {
 		http.failing.set('metamodel/search_unit', failures[1][1]);
-		type LoaderStates = Parameters<typeof addNodesToStates>;
-		let states!: {
-			nodesState: LoaderStates[1];
-			propertiesState: LoaderStates[2];
-			connectionsState: LoaderStates[3];
-		};
-		({ container } = render(RightPanelHarness, { props: { onStates: (s) => (states = s) } }));
-		// The form needs a node to relate
-		await addNodesToStates(
-			[{ uri: 'http://sindit#ws-a/pump', class_uri: nodeClasses.AbstractAsset, label: 'Pump' }],
-			states.nodesState,
-			states.propertiesState,
-			states.connectionsState
-		);
+		({ container } = render(RightPanelHarness, { props: { onStates: (st) => (states = st) } }));
+		await addNode();
 		rightPanelState.set({ type: 'relationship', mode: 'create' });
 		await waitFor(() => expect(container.querySelector('#rp-rel-unit')).not.toBeNull());
 		const input = field<HTMLInputElement>('rp-rel-unit');
