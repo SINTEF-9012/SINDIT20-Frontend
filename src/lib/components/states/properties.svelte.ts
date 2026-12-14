@@ -266,10 +266,6 @@ export class Properties {
 		this.properties.set([]);
 	}
 
-	deleteProperty(id: string) {
-		this.properties.update((properties) => properties.filter((node) => node.id !== id));
-	}
-
 	addProperty<T extends Property>(property: T) {
 		this.properties.update((properties) => [...properties, property]);
 	}
