@@ -434,6 +434,75 @@ describe('Log Out (FE-04)', () => {
 		await waitFor(() => expect(button('Sign in')).not.toBeNull());
 		expectNothingOfTheSession();
 		await waitFor(() => expect(toastTitles()).toEqual(['Signed out']));
+		expect(calls('logout')).toHaveLength(1);
+		expect(container.ownerDocument.querySelector('[role="dialog"]')).toBeNull();
+	});
+});
+
+describe('account dialog (F10.3)', () => {
+	const doc = () => container.ownerDocument;
+	const dialog = () => doc().querySelector<HTMLElement>('[role="dialog"]');
+	const inDialog = (text: string) =>
+		Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent?.trim() === text)!;
+
+	async function openAccount() {
+		await openSignedIn();
+		(doc().activeElement as HTMLElement | null)?.blur(); // a click may not focus it (Safari)
+		await fireEvent.click(button('Account')!);
+		expect(dialog()).not.toBeNull();
+	}
+
+	it('is a labelled modal dialog that starts at its Close button', async () => {
+		await openAccount();
+		expect(dialog()!.getAttribute('aria-modal')).toBe('true');
+		const title = doc().getElementById(dialog()!.getAttribute('aria-labelledby')!);
+		expect(title?.textContent?.trim()).toBe('Account');
+		expect(doc().activeElement?.getAttribute('aria-label')).toBe('Close');
+		expect(dialog()!.parentElement!.getAttribute('role')).toBe('presentation');
+		expect(dialog()!.parentElement!.hasAttribute('tabindex')).toBe(false);
+	});
+
+	it('stays open for clicks inside it outside its buttons', async () => {
+		await openAccount();
+		await fireEvent.click(dialog()!);
+		await fireEvent.click(doc().getElementById('account-title')!);
+		await fireEvent.click(Array.from(dialog()!.querySelectorAll('span')).at(-1)!);
+		expect(dialog()).not.toBeNull();
+		expect(calls('logout')).toHaveLength(0);
+	});
+
+	it('closes with Escape, a click outside it and its Close button', async () => {
+		await openAccount();
+		await fireEvent.keyDown(doc().activeElement!, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+
+		await fireEvent.click(button('Account')!);
+		await fireEvent.click(dialog()!.parentElement!); // the backdrop
+		expect(dialog()).toBeNull();
+
+		await fireEvent.click(button('Account')!);
+		await fireEvent.click(dialog()!.querySelector('button[aria-label="Close"]')!);
+		expect(dialog()).toBeNull();
+		expect(button('Account')).not.toBeNull(); // still signed in
+		expect(calls('logout')).toHaveLength(0);
+	});
+
+	it('keeps the focus inside it and gives it back to the Account button', async () => {
+		await openAccount();
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		const logOut = inDialog('Log Out');
+		await fireEvent.keyDown(close, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc().activeElement).toBe(logOut);
+		await fireEvent.keyDown(logOut, { key: 'Tab', code: 'Tab' });
+		expect(doc().activeElement).toBe(close);
+
+		await fireEvent.keyDown(close, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc().activeElement).toBe(button('Account'));
+
+		await fireEvent.click(button('Account')!);
+		await fireEvent.click(dialog()!.parentElement!);
+		expect(doc().activeElement).toBe(button('Account'));
 	});
 });
 

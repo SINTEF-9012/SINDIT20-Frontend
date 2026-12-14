@@ -218,6 +218,8 @@
 	// The button that opened the sign-in dialog; it gets the focus back when the dialog closes
 	let signInOpener: HTMLElement | null = null;
 	let showLogoutModal = false;
+	// The button that opened the account dialog; it gets the focus back when the dialog closes
+	let accountOpener: HTMLElement | null = null;
 	let signInEmail = '';
 	let signInPassword = '';
 	let signInError = '';
@@ -340,7 +342,10 @@
 				<button
 					class="focus:outline-none"
 					aria-label="Account"
-					on:click={() => (showLogoutModal = true)}
+					on:click={(e) => {
+						accountOpener = e.currentTarget;
+						showLogoutModal = true;
+					}}
 				>
 					<Avatar
 						initials={$authUser
@@ -574,16 +579,20 @@
 
 <!-- Logout Modal -->
 {#if showLogoutModal && $isAuthenticated}
+	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its controls -->
 	<div
 		class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in"
-		role="button"
-		tabindex="0"
-		on:click={() => (showLogoutModal = false)}
+		role="presentation"
+		on:click|self={() => (showLogoutModal = false)}
 		on:keydown={(e) => e.key === 'Escape' && (showLogoutModal = false)}
 	>
 		<div
 			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-80 max-w-full flex flex-col gap-5 relative"
 			role="dialog"
+			aria-modal="true"
+			aria-labelledby="account-title"
+			use:returnFocusOnDestroy={accountOpener}
+			use:focusTrap={true}
 		>
 			<button
 				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"
@@ -599,7 +608,9 @@
 					/></svg
 				>
 			</button>
-			<h2 class="text-xl font-bold text-blue-700 dark:text-blue-200 mb-2">Account</h2>
+			<h2 id="account-title" class="text-xl font-bold text-blue-700 dark:text-blue-200 mb-2">
+				Account
+			</h2>
 			<div class="text-blue-900 dark:text-blue-100 mb-4 flex flex-col gap-1">
 				{#if $authUser?.full_name}
 					<span class="font-semibold text-base">{$authUser.full_name}</span>
