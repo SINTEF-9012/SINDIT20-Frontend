@@ -503,25 +503,30 @@ async function handleProxy({
 		// out, and the user signs in once again (X-03)
 		const session = signInOf(cookies);
 		const bound = isBoundRequest(target, method);
+		// The sign-in the page names: none from a signed-out tab
+		const tabSignIn = request.headers.get(SIGN_IN_HEADER);
 		// A bound request naming a sign-in while the browser holds none: not the tab's sign-in,
 		// rather than a 401, which the page takes for the end of the browser's (shared) sign-in
-		if (!session && bound && request.headers.get(SIGN_IN_HEADER) !== null) {
+		if (!session && bound && tabSignIn !== null) {
 			return signInChangedResponse();
 		}
 		if (!session || OLD_SESSION_COOKIES.some((name) => cookies.get(name) !== undefined)) {
 			dropOtherSignIns(cookies);
 			return notSignedIn();
 		}
-		// Before any token is read or renewed (F10.2b, F11.1)
-		if (bound && request.headers.get(SIGN_IN_HEADER) !== session) {
-			return signInChangedResponse();
-		}
-		// The sign-in's own token cookies (FE-11)
+		// The sign-in's own token cookies (FE-11); none after a sign-out, which keeps `session_id`
 		let tokens: SignInCookies = {
 			access: cookies.get(accessCookie(session)) || undefined,
 			refresh: cookies.get(refreshCookie(session)) || undefined
 		};
-		if (!tokens.access && !tokens.refresh) return notSignedIn();
+		const signedOut = !tokens.access && !tokens.refresh;
+		// Before any token is used or renewed (F10.2b, F11.1). A signed-out tab names no sign-in:
+		// in a browser whose session is signed out too it is not signed in, as without a session
+		// (F11.8); one that names another sign-in stays refused, as while the browser holds none
+		if (bound && tabSignIn !== session) {
+			return tabSignIn === null && signedOut ? notSignedIn() : signInChangedResponse();
+		}
+		if (signedOut) return notSignedIn();
 		// A request still carrying a refresh token this process has just spent uses the newer
 		// pair, and never sends the spent token again ($lib/server/proxy-refresh)
 		const newer = tokens.refresh ? newerPair(session, tokens.refresh) : undefined;

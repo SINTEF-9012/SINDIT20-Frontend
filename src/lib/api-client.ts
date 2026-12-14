@@ -122,8 +122,10 @@ export async function authenticatedFetch(
 		}
 
 		if (response.status === 401) {
-			// Clear authentication state
-			if (browser) {
+			// Clear authentication state. Not from a signed-out tab (it named no sign-in): the
+			// browser's profile, pins and session may be another tab's new sign-in by now, which a
+			// sign-out here would remove and end; the tab only goes to the start page (F11.8)
+			if (browser && signIn) {
 				localStorage.removeItem('sindit_auth_user');
 				// Notify the app to force sign-out (e.g. after backend restart)
 				window.dispatchEvent(new CustomEvent('sindit:unauthorized'));

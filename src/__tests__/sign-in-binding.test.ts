@@ -9,13 +9,17 @@ import {
 	SIGN_IN_CHANGED_HEADER,
 	SIGN_IN_CHANGED_MESSAGE,
 	SIGN_IN_HEADER,
+	AuthError,
 	SignInChangedError,
 	loadFailureText
 } from '$lib/errors';
+import { goto } from '$app/navigation';
 import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import ModalHarness from './harness/ModalHarness.svelte';
 import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
+import SessionHarness from './harness/SessionHarness.svelte';
+import VaultPage from '../routes/vault/+page.svelte';
 
 // F11.1: besides vault writes (F10.2b), every other write (any method but GET) and every vault
 // read is bound to the tab's sign-in: the page names the proxy's id of its sign-in in
@@ -28,12 +32,20 @@ import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
 vi.mock('$env/dynamic/public', () => ({
 	env: { PUBLIC_SINDIT_BACKEND_API: 'http://backend.test' }
 }));
+// A 401 sends the page to the start page
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 const BACKEND = 'http://backend.test';
 const OTHER_SIGN_IN = '00000000-0000-4000-8000-00000000000b';
 
 const HANDLERS = { GET, POST, DELETE } as const;
 type Method = keyof typeof HANDLERS;
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((r) => (resolve = r));
+	return { promise, resolve };
+}
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
 	new Response(JSON.stringify(body), {
@@ -210,6 +222,191 @@ describe('the proxy binds writes and vault reads to the request’s sign-in (F11
 			'/token',
 			'/token/logout'
 		]);
+	});
+});
+
+// F11.8: a sign-out removes the sign-in's token cookies and keeps `session_id` (FE-11). A
+// signed-out tab names no sign-in: in such a browser it is not signed in (401, as before F11.1),
+// not refused as another sign-in's tab; with a live session the refusal stays.
+describe('a signed-out tab is asked to sign in (F11.8)', () => {
+	// The browser's cookies: set by the proxy's answers, removed by a maxAge of 0
+	function cookieJar() {
+		const jar = new Map<string, string>();
+		return {
+			jar,
+			get: (name: string) => jar.get(name),
+			getAll: () => [...jar].map(([name, value]) => ({ name, value })),
+			set: (name: string, value: string, options?: { maxAge?: number }) => {
+				if (options?.maxAge === 0) jar.delete(name);
+				else jar.set(name, value);
+			}
+		};
+	}
+	type Jar = ReturnType<typeof cookieJar>;
+
+	async function send(
+		method: Method,
+		endpoint: string,
+		cookies: Jar,
+		headers: Record<string, string> = {}
+	) {
+		const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
+		const body =
+			endpoint === 'login'
+				? JSON.stringify({ username: 'alice', password: 'not-a-real-password' })
+				: method === 'GET'
+					? undefined
+					: '{}';
+		return HANDLERS[method]({
+			request: new Request(url, { method, headers, body }),
+			cookies,
+			url
+		} as never);
+	}
+
+	// Signs in, then out: by the Log Out button (a logout by the cookies alone), or as F11.5 ends
+	// an old profile's session (a logout naming its sign-in)
+	async function signedOut(logout: 'unnamed' | 'named') {
+		const cookies = cookieJar();
+		expect((await send('POST', 'login', cookies)).status).toBe(200);
+		const signIn = cookies.get('session_id')!;
+		const named: Record<string, string> = logout === 'named' ? { [SIGN_IN_HEADER]: signIn } : {};
+		expect(await (await send('POST', 'logout', cookies, named)).json()).toEqual({
+			success: true
+		});
+		// `session_id` stays, its token cookies are gone
+		expect([...cookies.jar.keys()]).toEqual(['session_id']);
+		backendFetch.mockClear();
+		return { cookies, signIn };
+	}
+
+	const READ_AND_WRITE: Array<[Method, string]> = [
+		['GET', 'vault/path'],
+		['POST', 'kg/node']
+	];
+	const CASES = READ_AND_WRITE.flatMap(([m, e]) => [
+		[m, e, 'unnamed'] as const,
+		[m, e, 'named'] as const
+	]);
+
+	it.each(CASES)(
+		'answers %s %s without a sign-in id after a sign-out (%s logout) with 401',
+		async (method, endpoint, logout) => {
+			const { cookies } = await signedOut(logout);
+			const res = await send(method, endpoint, cookies);
+			expect(res.status).toBe(401);
+			expect(res.headers.get(SIGN_IN_CHANGED_HEADER)).toBeNull();
+			expect(backendFetch).not.toHaveBeenCalled();
+		}
+	);
+
+	it.each(CASES)(
+		'refuses %s %s naming another sign-in after a sign-out (%s logout): 409, as F11.1',
+		async (method, endpoint, logout) => {
+			const { cookies } = await signedOut(logout);
+			const res = await send(method, endpoint, cookies, { [SIGN_IN_HEADER]: OTHER_SIGN_IN });
+			expect(res.status).toBe(409);
+			expect(res.headers.get(SIGN_IN_CHANGED_HEADER)).toBe('true');
+			expect(backendFetch).not.toHaveBeenCalled();
+		}
+	);
+
+	it.each(CASES)(
+		'answers %s %s naming the ended sign-in itself (%s logout) with 401',
+		async (method, endpoint, logout) => {
+			const { cookies, signIn } = await signedOut(logout);
+			const res = await send(method, endpoint, cookies, { [SIGN_IN_HEADER]: signIn });
+			expect(res.status).toBe(401);
+			expect(backendFetch).not.toHaveBeenCalled();
+		}
+	);
+
+	it.each(READ_AND_WRITE)(
+		'still refuses %s %s without a sign-in id while the session has only its refresh token',
+		async (method, endpoint) => {
+			const { res, cookies } = await throughProxy(method, endpoint, 'none', { expired: true });
+			expect(res.status).toBe(409);
+			expect(res.headers.get(SIGN_IN_CHANGED_HEADER)).toBe('true');
+			expect(backendFetch).not.toHaveBeenCalled();
+			expect(cookies.set).not.toHaveBeenCalled();
+		}
+	);
+
+	it('a signed-out tab’s 401 arriving after another tab’s sign-in leaves that sign-in alone', async () => {
+		const { cookies } = await signedOut('unnamed');
+		// The layout's handler: a 401 signs the browser out (a logout by the cookies alone)
+		const logouts: number[] = [];
+		const unauthorized = async () => {
+			logouts.push((await send('POST', 'logout', cookies)).status);
+		};
+		window.addEventListener('sindit:unauthorized', unauthorized);
+		// The signed-out tab's vault read is answered by the cookies it was sent with ...
+		const answer = await send('GET', 'vault/path', cookies);
+		const held = deferred<Response>();
+		const backend = backendFetch;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((url: string, init?: RequestInit) =>
+				url.startsWith('/api/proxy') ? held.promise : backend(url, init)
+			)
+		);
+		const request = authenticatedFetch('/api/proxy?endpoint=vault/path').catch((e) => e);
+		// ... and reaches it only after another tab has signed in and stored its profile and pins
+		expect((await send('POST', 'login', cookies)).status).toBe(200);
+		const newSignIn = cookies.get('session_id')!;
+		localStorage.setItem('sindit_auth_user', '{"made-up":"profile of the new sign-in"}');
+		localStorage.setItem('sindit_canvas_pins_signin', 'new-sign-in-marker');
+		localStorage.setItem('sindit_canvas_pins:alice:ws-a', '{"version":1,"pins":{}}');
+		held.resolve(answer);
+
+		expect(answer.status).toBe(401);
+		expect(await request).toBeInstanceOf(AuthError);
+		await new Promise((r) => setTimeout(r, 0));
+		window.removeEventListener('sindit:unauthorized', unauthorized);
+		expect(logouts).toEqual([]);
+		expect(cookies.get(`api_token_${newSignIn}`)).toBeDefined();
+		expect(localStorage.getItem('sindit_auth_user')).not.toBeNull();
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe('new-sign-in-marker');
+		expect(localStorage.getItem('sindit_canvas_pins:alice:ws-a')).not.toBeNull();
+		// The tab goes to the start page
+		expect(goto).toHaveBeenCalledWith('/');
+		localStorage.clear();
+	});
+
+	it('the signed-out vault page does not say the sign-in changed', async () => {
+		const { cookies } = await signedOut('unnamed');
+		const answers: number[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: string, init: RequestInit = {}) => {
+				const url = new URL(input, 'http://frontend.test');
+				const res = await HANDLERS[(init.method ?? 'GET') as Method]({
+					request: new Request(url, init),
+					cookies,
+					url
+				} as never);
+				answers.push(res.status);
+				return res;
+			})
+		);
+		let toastState!: ToastState;
+		const { container } = render(SessionHarness, {
+			props: {
+				page: VaultPage,
+				onStates: (s: { toastState: ToastState }) => (toastState = s.toastState)
+			}
+		});
+		await waitFor(() => expect(answers).toHaveLength(1));
+		await new Promise((r) => setTimeout(r, 0));
+		const shown = [
+			container.textContent ?? '',
+			...get(toastState.toasts).map((t) => `${t.title} ${t.message}`)
+		].join('\n');
+		expect(shown).not.toContain('could not be confirmed');
+		expect(shown).not.toContain(SIGN_IN_CHANGED_MESSAGE);
+		// The list read was answered as signed out
+		expect(answers).toEqual([401]);
+		cleanup();
 	});
 });
 
