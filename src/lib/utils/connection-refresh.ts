@@ -3,12 +3,22 @@
 import {
 	refreshConnectionByUri,
 	waitForRefresh,
-	type RefreshOutcome
+	type RefreshOutcome,
+	type RefreshUnknown
 } from '$apis/sindit-backend/connection';
 import { ApiError, RefreshRunningError, isStaleResponse } from '$lib/errors';
 import type { LogLevel } from '$lib/types';
 
 export type RefreshMessage = [title: string, message: string, level: LogLevel];
+
+/** Whether a wait for a refresh ended without knowing whether the refresh has ended. */
+export function isRefreshUnknown(outcome: unknown): outcome is RefreshUnknown {
+	return (
+		typeof outcome === 'object' &&
+		outcome !== null &&
+		(outcome as { outcome?: unknown }).outcome === 'unknown'
+	);
+}
 
 /** Why the test of connection `name` was not started: `err` from `refreshConnectionByUri`. */
 export function testNotStartedMessage(err: unknown, name: string): RefreshMessage {
@@ -26,9 +36,12 @@ export function testNotStartedMessage(err: unknown, name: string): RefreshMessag
 	return ['Test Failed', `Could not test "${name}"${reason}`, 'error'];
 }
 
-/** The test of connection `name` was started but its end is not known (`waitForRefresh`). */
+/**
+ * The test of connection `name` was started but its end is not known (`waitForRefresh`); when
+ * its status could not be read, why (F10.1).
+ */
 export function testNotEndedMessage(
-	outcome: 'still-running' | 'unknown',
+	outcome: 'still-running' | RefreshUnknown,
 	name: string
 ): RefreshMessage {
 	return outcome === 'still-running'
@@ -39,7 +52,7 @@ export function testNotEndedMessage(
 			]
 		: [
 				'Test Status Unknown',
-				`Could not read whether the test of "${name}" has finished: its status shows what is known now.`,
+				`Could not read whether the test of "${name}" has finished: its status shows what is known now. ${outcome.reason}`,
 				'warning'
 			];
 }
@@ -78,7 +91,7 @@ export async function testAfterSave(
 		return;
 	}
 	if (stop()) return;
-	if (outcome === 'still-running' || outcome === 'unknown') {
+	if (outcome === 'still-running' || isRefreshUnknown(outcome)) {
 		notify(testNotEndedMessage(outcome, name));
 	}
 }

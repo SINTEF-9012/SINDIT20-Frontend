@@ -172,7 +172,7 @@
 			} else {
 				toastState.add(
 					'Refresh Status Unknown',
-					'Could not read whether the refresh has finished: the list shows the connections as they are now.',
+					`Could not read whether the refresh has finished: the list shows the connections as they are now. ${outcome.reason}`,
 					'warning'
 				);
 			}

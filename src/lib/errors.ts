@@ -201,3 +201,13 @@ export function loadFailureText(error: unknown): string {
 	if (fromRequest && error.message.trim()) return error.message;
 	return UNEXPECTED_ERROR_MESSAGE;
 }
+
+/**
+ * Why a suggestion list (data types, units, vault paths) could not be loaded, for a quiet hint
+ * under its field (F10.1), as `loadFailureText` says; null when nothing is to be said: the
+ * answer belongs to an ended session or workspace, or a 401 signs out.
+ */
+export function lookupFailureText(error: unknown): string | null {
+	if (isStaleResponse(error) || error instanceof AuthError) return null;
+	return loadFailureText(error);
+}

@@ -241,6 +241,7 @@
 	let livePoller: LivePoller | null = null;
 	let liveValuesEpoch = 0; // counts the loads started
 	let liveValuesFailed = false; // the last read failed: a quiet notice, never a sign-out
+	let liveValuesReason = ''; // why it failed (F10.1)
 	// Shows the drawn node's tooltip again when its values changed (set by the D3 setup)
 	let refreshTooltip: (changed: Set<string>) => void = () => {};
 
@@ -303,6 +304,7 @@
 				return;
 			}
 			console.warn('Live values could not be read:', error);
+			liveValuesReason = loadFailureText(error);
 			liveValuesFailed = true;
 		}
 	}
@@ -2641,7 +2643,7 @@
 					<!-- A failed read of the live values: quiet, the next read tries again (F8.2) -->
 					{#if liveValuesFailed && !loadError}
 						<div class="live-values-notice" role="status">
-							Live values could not be updated; trying again.
+							Live values could not be updated; trying again. {liveValuesReason}
 						</div>
 					{/if}
 

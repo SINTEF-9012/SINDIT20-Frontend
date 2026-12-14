@@ -102,7 +102,7 @@ describe('refresh status (X-05)', () => {
 	it('says the outcome is unknown when the status cannot be read', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ detail: 'x' }, 502)));
-		expect(await waitForRefresh({ intervalMs: 0 })).toBe('unknown');
+		expect(await waitForRefresh({ intervalMs: 0 })).toEqual({ outcome: 'unknown', reason: 'x' });
 	});
 
 	it('stops when told to (the session or workspace ended)', async () => {

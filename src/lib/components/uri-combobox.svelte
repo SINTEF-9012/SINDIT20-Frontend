@@ -14,6 +14,8 @@
 	export let placeholder: string = '';
 	/** Extra CSS classes forwarded to the wrapper */
 	export let className: string = '';
+	/** id of an element that describes the field, e.g. why its suggestions are missing (F10.1) */
+	export let describedBy: string | undefined = undefined;
 
 	/**
 	 * Static list of suggestions (label + uri).
@@ -186,6 +188,7 @@
 			class="field-input"
 			role="combobox"
 			aria-autocomplete="list"
+			aria-describedby={describedBy}
 			aria-expanded={open}
 			aria-controls={listShown ? listboxId : undefined}
 			aria-activedescendant={listShown && activeIndex >= 0

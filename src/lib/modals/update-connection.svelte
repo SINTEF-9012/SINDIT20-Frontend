@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { failureText, isStaleResponse } from '$lib/errors';
+	import { failureText, isStaleResponse, lookupFailureText } from '$lib/errors';
+	import LookupFailed from '$lib/components/lookup-failed.svelte';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
@@ -47,6 +48,8 @@
 
 	let configJsonError = '';
 	let vaultPaths: string[] = [];
+	// Why the vault's paths could not be listed: a hint under the path fields (F10.1)
+	let vaultPathsFailure: string | null = null;
 
 	onMount(async () => {
 		const conn = ($modalStore[0]?.meta?.connection ?? null) as Connection | null;
@@ -68,8 +71,9 @@
 		try {
 			const result = await listSecretPaths();
 			vaultPaths = result.secret_paths ?? [];
-		} catch (_) {
-			// non-critical
+		} catch (err) {
+			// The paths can still be typed
+			vaultPathsFailure = lookupFailureText(err);
 		}
 	});
 
@@ -338,7 +342,16 @@
 						bind:value={form.passwordPath}
 						placeholder="e.g. my_mqtt_password"
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						aria-describedby={vaultPathsFailure ? 'upd-conn-password-path-lookup' : undefined}
 					/>
+					{#if vaultPathsFailure}
+						<LookupFailed
+							id="upd-conn-password-path-lookup"
+							what="Vault paths"
+							reason={vaultPathsFailure}
+							typed="a path"
+						/>
+					{/if}
 				{/if}
 			</div>
 
@@ -372,7 +385,16 @@
 							bind:value={form.tokenPath}
 							placeholder="e.g. my_influx_token"
 							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+							aria-describedby={vaultPathsFailure ? 'upd-conn-token-path-lookup' : undefined}
 						/>
+						{#if vaultPathsFailure}
+							<LookupFailed
+								id="upd-conn-token-path-lookup"
+								what="Vault paths"
+								reason={vaultPathsFailure}
+								typed="a path"
+							/>
+						{/if}
 					{/if}
 				</div>
 			{/if}
