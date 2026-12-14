@@ -13,6 +13,7 @@ import { AuthError } from '$lib/errors';
 import { authenticatedFetch } from '$lib/api-client';
 import { getCurrentWorkspace } from '$lib/utils';
 import {
+	setWorkspaceUnconfirmed,
 	workspaceSwitching,
 	workspaceUnconfirmed,
 	type SessionState,
@@ -100,6 +101,7 @@ beforeEach(() => {
 	api.switchWorkspace.mockResolvedValue({});
 	selectedWorkspace.set('');
 	isWorkspaceSelected.set(false);
+	setWorkspaceUnconfirmed(false);
 });
 
 afterEach(() => {
@@ -345,14 +347,63 @@ describe('creating a workspace is create-only (F13.2)', () => {
 		);
 		expect(toastTitles()).toContain('Workspace Exists');
 		expect(toastTitles()).not.toContain('Workspace Active');
-		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
 		// The check before the switch, and the list read again after the 409
-		expect(api.listWorkspaces).toHaveBeenCalledTimes(lists + 2);
+		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(lists + 2));
+		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
 		expect(get(selectedWorkspace)).toBe('ws-a');
 		expect(get(workspaceUnconfirmed)).toBe(false);
 		expect(get(workspaceSwitching)).toBe(false);
 		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
 	});
+
+	it('a 409: reports at once and ends the switch, the list read again after it', async () => {
+		await openWorkspaces();
+		const lists = api.listWorkspaces.mock.calls.length;
+		const list = deferred<typeof workspaces>();
+		// The check answers; the list read after the 409 is slow
+		api.listWorkspaces.mockResolvedValueOnce(workspaces).mockReturnValueOnce(list.promise);
+		api.switchWorkspace.mockRejectedValue(
+			new WorkspaceExistsError('A workspace with this name already exists')
+		);
+
+		await expect(submitCreate('ws new')).resolves.toBe(false);
+
+		expect(toastTitles()).toContain('Workspace Exists');
+		expect(get(workspaceSwitching)).toBe(false);
+		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(lists + 2));
+		list.resolve(workspaces);
+	});
+
+	// Round 1 Must fix: an earlier lookup failed (none selected, writes refused); a refused switch
+	// or create must not look up the active workspace, select one or allow writes
+	for (const [what, refusal] of [
+		[
+			'a 409 to a create',
+			() => new WorkspaceExistsError('A workspace with this name already exists')
+		],
+		['a 403 to a create', () => new ApiError(COLLISION, 403)],
+		['a 403 to a switch', () => new ApiError(COLLISION, 403)]
+	] as const) {
+		it(`${what} with no workspace confirmed: no lookup, still none selected`, async () => {
+			await openWorkspaces();
+			selectedWorkspace.set('');
+			isWorkspaceSelected.set(false);
+			setWorkspaceUnconfirmed(true);
+			const lookups = api.getWorkspace.mock.calls.length;
+			const lists = api.listWorkspaces.mock.calls.length;
+			api.switchWorkspace.mockRejectedValue(refusal());
+
+			if (what.endsWith('switch')) await fireEvent.click(switchButton('ws-b'));
+			else await submitCreate('ws new');
+
+			const listed = what.endsWith('switch') ? lists + 1 : lists + 2;
+			await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(listed));
+			await new Promise((r) => setTimeout(r, 10));
+			expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+			expect(get(selectedWorkspace)).toBe('');
+			expect(get(workspaceUnconfirmed)).toBe(true);
+		});
+	}
 
 	it("a 403 to a create: says the backend's reason, keeps the workspace", async () => {
 		await openWorkspaces();

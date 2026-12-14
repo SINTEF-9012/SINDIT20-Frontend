@@ -117,6 +117,7 @@
 			// The proxy refused it for another sign-in than the tab's, before the backend: nothing
 			// switched, and the active workspace of the browser's other account says nothing (F11.1)
 			if (err instanceof SignInChangedError || isAccountRefusal(err)) {
+				if (isAccountRefusal(err)) refusedInScope = currentScope();
 				toastState.add('Error', `Failed to switch workspace: ${failureText(err)}`, 'error');
 				return;
 			}
@@ -273,11 +274,10 @@
 				return false;
 			}
 			// The account has a workspace of that name (F13.2): nothing was created or switched,
-			// the tab keeps its workspace. The list is read again so it can be selected there
+			// the tab keeps its workspace. The list is read again once the switch has ended, so it
+			// can be selected there
 			if (err instanceof WorkspaceExistsError) {
-				const listedIn = currentScope();
-				await getWorkspaces();
-				if (!isCurrentScope(listedIn)) return true;
+				refusedInScope = currentScope();
 				toastState.add(
 					'Workspace Exists',
 					`A workspace named "${storedWorkspaceName(workspaceName)}" already exists; none was created. Select it in the list to open it.`,
@@ -287,6 +287,7 @@
 			}
 			// The backend refused the account (F13.2): nothing was created or switched
 			if (isAccountRefusal(err)) {
+				refusedInScope = currentScope();
 				toastState.add('Error', `Failed to create workspace: ${failureText(err)}`, 'error');
 				return false;
 			}
@@ -320,13 +321,19 @@
 		if (isCurrentLogin(pageLogin)) reloadAfterSwitch();
 	}
 
+	// The scope of a switch or create the backend refused (a 409 or 403, F13.2): nothing
+	// switched, so which workspace is active is what it was before; only the list is read again
+	let refusedInScope: number | null = null;
+
 	async function reloadAfterSwitch() {
 		const scope = currentScope();
+		const refused = refusedInScope === scope;
+		refusedInScope = null;
 		await getWorkspaces();
 		// Signed out meanwhile (e.g. the list got a 401): send nothing more
 		if (!isCurrentScope(scope)) return;
 		// None selected (the outcome of a switch was unknown): ask again which one is active
-		if (!get(selectedWorkspace)) await getCurrentWorkspace();
+		if (!refused && !get(selectedWorkspace)) await getCurrentWorkspace();
 	}
 
 	// Whether a load of the list succeeded (until then the empty state isn't shown), and
