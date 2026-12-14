@@ -247,7 +247,7 @@
 						name="upd-ds-auth-key"
 						type="text"
 						bind:value={form.authenticationKeyPath}
-						placeholder="/path/to/key"
+						placeholder="path/to/key"
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						aria-describedby={vaultPathsFailure ? 'upd-ds-auth-key-lookup' : undefined}
 					/>
@@ -324,7 +324,7 @@
 						name="upd-ds-callback-key"
 						type="text"
 						bind:value={form.sinditCallbackKeyPath}
-						placeholder="/path/to/callback-key"
+						placeholder="path/to/callback-key"
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						aria-describedby={vaultPathsFailure ? 'upd-ds-callback-key-lookup' : undefined}
 					/>
