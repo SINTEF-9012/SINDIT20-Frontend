@@ -547,8 +547,10 @@ async function handleProxy({
 				cookies
 			);
 			// The profile names the sign-in it is of, so a page can tell a lookup answered for
-			// another sign-in than its own (F10.2b)
-			if (target.path === 'users/me' && res.ok) res.headers.set(SIGN_IN_HEADER, session);
+			// another sign-in than its own (F10.2b); so does the workspace lookup a restored tab
+			// checks its session with (F10.5)
+			if ((target.path === 'users/me' || target.path === 'ws/get') && res.ok)
+				res.headers.set(SIGN_IN_HEADER, session);
 			return res;
 		};
 		// The user's requests that use the default workspace are ordered around a switch of
@@ -757,8 +759,13 @@ function newestRefreshToken(cookies: Pick<Cookies, 'get'>, session: string) {
 // Signs out: ends the sign-in at the backend (a failure there does not stop the sign-out),
 // then removes its token cookies. `session_id` stays: the answer may reach the browser after
 // a new sign-in there, whose id it must not remove (FE-11); without tokens it signs nobody in.
-async function signOut(cookies: Cookies) {
+// A sign-out that names a sign-in (SIGN_IN_HEADER) ends only that one: if the browser's session
+// is another (newer) sign-in by now, nothing is ended and the answer says so (`ended: false`)
+// (F10.5, owner decision D1 2026-12-14).
+async function signOut(request: Request, cookies: Cookies) {
 	const session = signInOf(cookies);
+	const named = request.headers.get(SIGN_IN_HEADER);
+	if (named !== null && named !== session) return json({ success: true, ended: false });
 	const refresh = session ? newestRefreshToken(cookies, session) : undefined;
 	// Refreshes still running for this sign-in must not store their tokens (FE-11)
 	endSignIn(session);
@@ -771,7 +778,7 @@ async function signOut(cookies: Cookies) {
 export async function POST({ request, cookies, url }) {
 	const endpoint = url.searchParams.get('endpoint');
 	if (endpoint === 'login') return signIn(request, cookies);
-	if (endpoint === 'logout') return signOut(cookies);
+	if (endpoint === 'logout') return signOut(request, cookies);
 	return handleProxy({ request, cookies, url, method: 'POST' });
 }
 

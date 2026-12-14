@@ -41,9 +41,15 @@ function signInIdOf(value: unknown): string | null {
 }
 
 // The stored entry: the profile and the id of the proxy sign-in it belongs to, written in one
-// step, so a tab never restores a profile with another sign-in's id (F10.2b)
-function storedEntry(user: AuthUser, signIn: string | null): string {
-	return JSON.stringify(signIn ? { ...user, signIn } : user);
+// step, so a tab never restores a profile with another sign-in's id (F10.2b), and the sign-in
+// marker written with it, so a restored tab can tell whether a sign-in has started since (F10.5)
+function storedEntry(user: AuthUser, signIn: string | null, marker: string | null): string {
+	if (!signIn) return JSON.stringify(user);
+	return JSON.stringify(marker ? { ...user, signIn, marker } : { ...user, signIn });
+}
+
+function markerOf(value: unknown): string | null {
+	return typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : null;
 }
 
 // The sign-in a profile belongs to: the proxy's id, or for a profile stored without one (before
@@ -111,6 +117,8 @@ export class AuthState {
 	// Told when another tab signs in or out (F10.5); a change seen during this tab's own sign-in
 	// attempt is checked once the attempt has ended
 	private otherSignIn: (() => void) | null = null;
+	// The sign-in marker stored with the restored profile (null: none stored, as before F10.5)
+	private profileMarker: string | null = null;
 	private checkAfterAttempt = false;
 
 	constructor() {
@@ -121,15 +129,17 @@ export class AuthState {
 			if (savedUser) {
 				let user: AuthUser | null = null;
 				let signIn: string | null = null;
+				let marker: string | null = null;
 				try {
 					const saved = JSON.parse(savedUser);
 					user = toProfile(saved);
 					signIn = signInIdOf(saved?.signIn);
+					marker = markerOf(saved?.marker);
 				} catch {
 					// Not valid JSON: the entry is removed below
 				}
 				if (user) {
-					const profile = storedEntry(user, signIn);
+					const profile = storedEntry(user, signIn, marker);
 					if (profile !== savedUser) {
 						// Rewrite the entry so a token saved by an earlier version is dropped
 						try {
@@ -143,6 +153,7 @@ export class AuthState {
 					// An entry stored before sign-in ids has none: vault writes are refused until the
 					// user signs in again
 					this.signInId = signIn;
+					this.profileMarker = signIn ? marker : null;
 					this.pinsSignIn = ensurePinsSignIn();
 					// No write until a lookup names the active workspace
 					restoreLogin();
@@ -219,10 +230,18 @@ export class AuthState {
 			// sign-in (or signed out) since this attempt wrote its marker, which ends this sign-in
 			// at the proxy. Checked after the last wait, right before anything is published: nothing
 			// of it is stored, so the newer sign-in keeps its marker and profile (F10.2b).
-			if (
-				(meSignIn !== null && meSignIn !== signInId) ||
-				(browser && storedPinsSignIn() !== this.attemptedSignIn)
-			) {
+			const overtaken = browser && storedPinsSignIn() !== this.attemptedSignIn;
+			if ((meSignIn !== null && meSignIn !== signInId) || overtaken) {
+				// The profile lookup still answered for this attempt: the browser's session is this
+				// sign-in (its login answer came last), which no tab shows. It ends, and the browser
+				// is signed out; the other sign-in's marker stays, so one still on its way can finish
+				// (F10.5, owner decision D1 2026-12-14).
+				if (overtaken && meSignIn === signInId) {
+					await this.signOutBrowser(signInId, true);
+					throw new Error(
+						'Another sign-in in this browser replaced this one, and the browser was signed out. Please sign in again.'
+					);
+				}
 				throw new Error(
 					'Another sign-in in this browser replaced this one. Please reload the page.'
 				);
@@ -234,7 +253,8 @@ export class AuthState {
 				// A fresh id together with the new profile: a tab loaded before (which restored the
 				// earlier profile and took the first id) doesn't take this session for its own
 				this.pinsSignIn = startPinsSignIn();
-				localStorage.setItem(STORAGE_KEY, storedEntry(user, signInId));
+				this.profileMarker = this.pinsSignIn;
+				localStorage.setItem(STORAGE_KEY, storedEntry(user, signInId, this.pinsSignIn));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
 		} catch (err) {
@@ -298,12 +318,15 @@ export class AuthState {
 		// The browser's sign-in when the check started (another tab may sign in meanwhile)
 		const signInAt = browser ? storedPinsSignIn() : null;
 		let status: number | null = null;
+		// The proxy's id of the browser's session (F10.5)
+		let sessionSignIn: string | null = null;
 		try {
 			// Call a lightweight endpoint to verify the session is still valid
 			const res = await fetch('/api/proxy?endpoint=ws/get', {
 				method: 'GET'
 			});
 			status = res.status;
+			if (res.ok) sessionSignIn = signInIdOf(res.headers.get(SIGN_IN_HEADER));
 		} catch {
 			// No answer (network error): the session could not be checked
 		}
@@ -325,10 +348,61 @@ export class AuthState {
 			}
 			return;
 		}
+		// The browser's session is another sign-in than the profile this tab restored (e.g. a sign-in
+		// overtaken in another tab whose login answer came last): the browser is signed out, and
+		// the other tabs load the start page (F10.5, owner decision D1 2026-12-14). Only while the
+		// marker is still the one stored with the profile: a sign-in started since (in another tab,
+		// maybe still on its way) holds the session and stores its own profile when it is done.
+		if (
+			browser &&
+			this.signInId !== null &&
+			sessionSignIn !== null &&
+			sessionSignIn !== this.signInId &&
+			this.profileMarker !== null &&
+			storedPinsSignIn() === this.profileMarker
+		) {
+			await this.signOutBrowser(sessionSignIn, false);
+			this.toastState.add(
+				'Signed out',
+				'The session in this browser belonged to another sign-in. Please sign in again.',
+				'info'
+			);
+			return;
+		}
 		// Valid, or not checkable right now (backend or token service down, 5xx,
 		// timeout): keep the session. Only a 401 signs out (FE-10); a later API call
 		// that gets one signs out through authenticatedFetch.
 		this.isAuthenticated.set(true);
+	}
+
+	/**
+	 * Signs the browser out when its session is sign-in `signIn`, which no tab shows (owner decision
+	 * D1): this tab, the proxy's sign-in (only that one: a newer sign-in that holds the browser's
+	 * session by now is left alone, and so are the profile and pins then), the stored profile and
+	 * pins (`keepSignIn`: not the sign-in marker). Other tabs notice the profile going and load the
+	 * start page; they hold no profile then, so nothing signs out again.
+	 */
+	private async signOutBrowser(signIn: string, keepSignIn: boolean) {
+		this.sessionChanges++;
+		this.pinsSignIn = null;
+		this.signInId = null;
+		this.user.set(null);
+		this.isAuthenticated.set(false);
+		let ended = true;
+		try {
+			const res = await fetch('/api/proxy?endpoint=logout', {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { [SIGN_IN_HEADER]: signIn }
+			});
+			const data = await res.json().catch(() => null);
+			ended = data?.ended !== false;
+		} catch {
+			// Not known whether it ended: the profile goes anyway
+		}
+		if (!ended) return;
+		localStorage.removeItem(STORAGE_KEY);
+		clearStoredPins(keepSignIn);
 	}
 
 	/** Removes the browser's profile and pins, as a sign-out does. */

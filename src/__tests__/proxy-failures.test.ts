@@ -687,7 +687,8 @@ describe('session check on page load (FE-10)', () => {
 		expect(read(auth)).toEqual({ isAuthenticated: true, user: { username: 'bob' } });
 		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
 			username: 'bob',
-			signIn: SIGN_IN_ID
+			signIn: SIGN_IN_ID,
+			marker: localStorage.getItem('sindit_canvas_pins_signin')
 		});
 	});
 

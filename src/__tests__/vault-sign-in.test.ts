@@ -49,6 +49,8 @@ let backendCalls: string[];
 let issued: number;
 // Holds the backend's answers to profile lookups until released
 let profileGate: Promise<void> | null;
+// Holds the backend's answer to the workspace lookup (a restored tab's session check)
+let lookupGate: Promise<void> | null;
 
 const handlers = { GET, POST, DELETE } as const;
 
@@ -97,6 +99,7 @@ async function backendFetch(input: string, init: RequestInit): Promise<Response>
 		if (profileGate) await profileGate;
 		return json({ username: user });
 	}
+	if (path === '/ws/get' && lookupGate) await lookupGate;
 	if (path === '/vault/secret') {
 		vaultWrites.push({ user, method: String(init.method), body: JSON.parse(String(init.body)) });
 		return json({ result: true });
@@ -110,6 +113,7 @@ beforeEach(() => {
 	backendCalls = [];
 	issued = 0;
 	profileGate = null;
+	lookupGate = null;
 	localStorage.clear();
 	vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
 		String(input).startsWith(BACKEND)
@@ -357,5 +361,159 @@ describe("tabs can't write to another account's vault (F10.2b)", () => {
 		setWorkspaceUnconfirmed(false);
 		await store(other);
 		expect(vaultWrites.map((w) => w.user)).toEqual(['bob']);
+	});
+});
+
+// Owner decision D1 (2026-12-14, F10.5 round 1 finding 1): a browser session that no tab shows (a
+// sign-in overtaken in its tab whose login answer still set the cookies last) signs the browser out.
+describe('a browser session no tab shows is signed out (F10.5, decision D1)', () => {
+	const MARKER = 'sindit_canvas_pins_signin';
+	const PROFILE = 'sindit_auth_user';
+	const errorOf = (tab: AuthState) => {
+		let error: string | null = null;
+		tab.error.subscribe((v) => (error = v))();
+		return error;
+	};
+	const logouts = () => backendCalls.filter((p) => p === '/token/logout').length;
+	const tokenCookies = () => [...jar.keys()].filter((name) => /token/.test(name));
+	/** Signs in at the proxy as `user` without any tab taking the sign-in (its tab went away). */
+	const orphanSignIn = (user: string) =>
+		pageFetch('/api/proxy?endpoint=login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ username: user, password: PASSWORD })
+		});
+
+	it('signs out when an overtaken sign-in’s login answer set the cookies last', async () => {
+		let releaseLogin!: () => void;
+		const loginHeld = new Promise<void>((r) => (releaseLogin = r));
+		const realFetch = globalThis.fetch;
+		// alice's login reaches the proxy only after bob's sign-in in another tab has finished
+		vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input).includes('endpoint=login') && String(init?.body).includes('"alice"'))
+				await loginHeld;
+			return realFetch(input, init);
+		});
+		const late = new AuthState();
+		const attempt = late.signIn('alice', PASSWORD);
+		const other = await signedInTab('bob');
+		const bobsMarker = localStorage.getItem(MARKER);
+		backendCalls = [];
+		releaseLogin();
+		await attempt;
+
+		expect(errorOf(late)).toMatch(/the browser was signed out\. Please sign in again/);
+		// alice's login ended bob's sign-in at the backend, and the sign-out ends alice's; bob's
+		// profile and pins go, so every tab loads the start page; bob's marker stays
+		expect(logouts()).toBe(2);
+		expect(tokenCookies()).toEqual([]);
+		expect(localStorage.getItem(PROFILE)).toBeNull();
+		expect(localStorage.getItem(MARKER)).toBe(bobsMarker);
+		setWorkspaceUnconfirmed(false);
+		await expect(store(other)).rejects.toBeInstanceOf(SignInChangedError);
+		expect(vaultWrites).toEqual([]);
+		// No loop: a tab loaded now holds no profile and checks nothing
+		backendCalls = [];
+		loadTab();
+		await Promise.resolve();
+		expect(backendCalls).toEqual([]);
+	});
+
+	it('leaves a newer sign-in that holds the session by then alone', async () => {
+		const gate = deferred();
+		profileGate = gate.promise;
+		const late = new AuthState();
+		const attempt = late.signIn('alice', PASSWORD);
+		await vi.waitFor(() => expect(backendCalls).toContain('/users/me'));
+		profileGate = null;
+		const other = await signedInTab('bob');
+		const bobsProfile = localStorage.getItem(PROFILE);
+		backendCalls = [];
+		gate.resolve();
+		await attempt;
+
+		// alice's lookup named alice, but the session is bob's now: the proxy ends nothing
+		expect(logouts()).toBe(0);
+		expect(localStorage.getItem(PROFILE)).toBe(bobsProfile);
+		setWorkspaceUnconfirmed(false);
+		await store(other);
+		expect(vaultWrites.map((w) => w.user)).toEqual(['bob']);
+	});
+
+	it('signs out when a restored profile is of another sign-in than the session', async () => {
+		await signedInTab('bob');
+		await orphanSignIn('alice');
+		backendCalls = [];
+
+		const restored = loadTab();
+		await vi.waitFor(() => expect(localStorage.getItem(PROFILE)).toBeNull());
+		expect(restored.signInId).toBeNull();
+		await vi.waitFor(() => expect(logouts()).toBe(1));
+		expect(tokenCookies()).toEqual([]);
+		expect(localStorage.getItem(MARKER)).toBeNull();
+
+		// No loop: the next load holds no profile and signs nothing out
+		backendCalls = [];
+		loadTab();
+		await Promise.resolve();
+		expect(backendCalls).toEqual([]);
+	});
+
+	it('keeps a restored profile whose sign-in is the session’s, or one stored without an id', async () => {
+		const bob = await signedInTab('bob');
+		const profile = localStorage.getItem(PROFILE);
+		backendCalls = [];
+		loadTab();
+		await vi.waitFor(() => expect(backendCalls).toContain('/ws/get'));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(logouts()).toBe(0);
+		expect(localStorage.getItem(PROFILE)).toBe(profile);
+
+		await orphanSignIn('alice');
+		localStorage.setItem(PROFILE, JSON.stringify({ username: 'bob' }));
+		backendCalls = [];
+		loadTab();
+		await vi.waitFor(() => expect(backendCalls).toContain('/ws/get'));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(logouts()).toBe(0);
+		expect(bob.signInId).not.toBeNull();
+	});
+
+	it('does not sign out when another tab starts a sign-in during the check', async () => {
+		await signedInTab('bob');
+		await orphanSignIn('alice');
+		const gate = deferred();
+		lookupGate = gate.promise;
+		backendCalls = [];
+		loadTab();
+		await vi.waitFor(() => expect(backendCalls).toContain('/ws/get'));
+		// Another tab's sign-in writes its marker; it stores its own profile when it is done
+		localStorage.setItem(MARKER, 'attempt-of-another-tab');
+		gate.resolve();
+		await new Promise((r) => setTimeout(r, 0));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(logouts()).toBe(0);
+		expect(localStorage.getItem(PROFILE)).not.toBeNull();
+	});
+});
+
+describe('a sign-out that names a sign-in (F10.5, decision D1)', () => {
+	it('ends nothing when the browser’s session is another sign-in', async () => {
+		const bob = await signedInTab('bob');
+		const res = await pageFetch('/api/proxy?endpoint=logout', {
+			method: 'POST',
+			headers: { [SIGN_IN_HEADER]: '00000000-0000-4000-8000-0000000000ff' }
+		});
+		expect(await res.json()).toEqual({ success: true, ended: false });
+		expect(backendCalls).not.toContain('/token/logout');
+		setWorkspaceUnconfirmed(false);
+		await store(bob);
+		expect(vaultWrites.map((w) => w.user)).toEqual(['bob']);
+	});
+
+	it('names the session in the workspace lookup', async () => {
+		const bob = await signedInTab('bob');
+		const res = await pageFetch('/api/proxy?endpoint=ws/get');
+		expect(res.headers.get(SIGN_IN_HEADER)).toBe(bob.signInId);
 	});
 });
