@@ -335,6 +335,64 @@ describe('AuthState (FE-07)', () => {
 		expect(loaded.pinsSignIn).not.toBe(signingIn.pinsSignIn);
 	});
 
+	it('gives a tab loaded during the profile lookup no sign-in id of the new session (F10.2)', async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem('sindit_canvas_pins_signin', 'older');
+		let answerProfile!: (r: Response) => void;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((input: RequestInfo | URL) => {
+				const url = String(input);
+				if (url.includes('endpoint=login')) return Promise.resolve(jsonResponse({ success: true }));
+				if (url.includes('endpoint=users/me'))
+					return new Promise<Response>((r) => (answerProfile = r));
+				return Promise.resolve(jsonResponse({}, 200));
+			})
+		);
+		const { AuthState } = await import('$lib/components/states/auth.svelte');
+		const signingIn = new AuthState();
+		const attempt = signingIn.signIn('bob', 'pw');
+		await vi.waitFor(() => expect(answerProfile).toBeDefined());
+
+		// The new cookie is set; another tab is loaded now and restores the earlier profile
+		const loaded = new AuthState();
+		answerProfile(jsonResponse({ username: 'bob' }));
+		await attempt;
+
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(signingIn.pinsSignIn);
+		expect(loaded.pinsSignIn).not.toBe(signingIn.pinsSignIn);
+	});
+
+	it("leaves another tab's sign-in alone when a refusal answers later, also with a deferred cleanup (F10.2)", async () => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem('sindit_canvas_pins_signin', 'older');
+		let answerCheck!: (r: Response) => void;
+		let answerLogin!: (r: Response) => void;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((input: RequestInfo | URL) => {
+				const url = String(input);
+				if (url.includes('endpoint=ws/get')) return new Promise<Response>((r) => (answerCheck = r));
+				if (url.includes('endpoint=login')) return new Promise<Response>((r) => (answerLogin = r));
+				return Promise.resolve(jsonResponse({}, 404));
+			})
+		);
+		const auth = await newAuthState(); // the session check starts
+		const attempt = auth.signIn('alice', 'wrong');
+		answerCheck(jsonResponse({}, 401)); // deferred: the attempt runs
+		await new Promise((r) => setTimeout(r, 0));
+		// Meanwhile another tab signs in as bob and pins a node
+		localStorage.setItem('sindit_canvas_pins_signin', 'bob-sign-in');
+		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'bob' }));
+		localStorage.setItem('sindit_canvas_pins:bob:ws', '{"version":1,"pins":{}}');
+		answerLogin(jsonResponse({ error: 'Sign-in failed' }, 401));
+		await attempt;
+
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe('bob-sign-in');
+		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'bob' });
+		expect(localStorage.getItem('sindit_canvas_pins:bob:ws')).not.toBeNull();
+	});
+
 	it('removes the earlier marker when the new one cannot be written (F10.2)', async () => {
 		localStorage.setItem('sindit_canvas_pins_signin', 'older');
 		const setItem = Storage.prototype.setItem;

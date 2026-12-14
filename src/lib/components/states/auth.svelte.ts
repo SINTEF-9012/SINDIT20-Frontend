@@ -108,8 +108,7 @@ export class AuthState {
 		// marker is the one they started with (F10.2, owner decision 2026-12-14), so it must
 		// change before the cookie does. A failed sign-in leaves it changed: other signed-in tabs
 		// then refuse vault writes and store no pins until they are reloaded.
-		let signInId = browser ? startPinsSignIn() : null;
-		this.attemptedSignIn = signInId;
+		this.attemptedSignIn = browser ? startPinsSignIn() : null;
 		this.signingIn = true;
 		try {
 			// Call backend API for authentication (login endpoint)
@@ -118,12 +117,6 @@ export class AuthState {
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ username, password })
 			});
-			// The answer may have set the new cookie: a fresh id, so a tab loaded during the request
-			// (which took the first id for the session it restored) doesn't take this one for its own
-			if (browser) {
-				signInId = startPinsSignIn();
-				this.attemptedSignIn = signInId;
-			}
 			if (!res.ok) {
 				const data = await res.json().catch(() => null);
 				// Only a 401 means the password was refused; anything else is the service
@@ -160,7 +153,9 @@ export class AuthState {
 			this.user.set(user);
 			this.isAuthenticated.set(true);
 			if (browser) {
-				this.pinsSignIn = signInId;
+				// A fresh id together with the new profile: a tab loaded before (which restored the
+				// earlier profile and took the first id) doesn't take this session for its own
+				this.pinsSignIn = startPinsSignIn();
 				localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
