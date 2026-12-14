@@ -374,6 +374,9 @@ export class AuthState {
 			// A sign-in started since (in another tab, maybe still on its way) holds the session and
 			// stores its own profile when it is done (this tab then reloads): this tab shows none
 			this.signOutTab();
+			// Or another tab has already signed the browser out (it removed the profile and marker
+			// before this check ended, so no storage event follows): this tab goes where it went
+			if (localStorage.getItem(STORAGE_KEY) === null) this.otherSignIn?.();
 			return;
 		}
 		// Valid, or not checkable right now (backend or token service down, 5xx,
