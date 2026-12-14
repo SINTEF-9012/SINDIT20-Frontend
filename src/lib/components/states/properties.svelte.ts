@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { getBackendUri, getNodeDisplayName } from '$lib/utils/uri';
+import { getBackendUri, getNodeDisplayName, linkedUri } from '$lib/utils/uri';
 import { writable, get } from 'svelte/store';
 import { getToastState } from './toast-state.svelte';
 import { failureText } from '$lib/errors';
@@ -53,8 +53,8 @@ type LoadedDatabaseProperty = {
 	propertyName?: string;
 	propertyDescription?: string;
 	description?: string;
-	propertyDataType?: NodeUri;
-	propertyUnit?: NodeUri;
+	propertyDataType?: NodeUri | string;
+	propertyUnit?: NodeUri | string;
 	propertySemanticID?: NodeUri | string;
 	propertyConnection?: NodeUri;
 	propertyValue?: Property['propertyValue'];
@@ -212,13 +212,15 @@ export class Properties {
 		description: string,
 		id?: string,
 		propertyValue?: Property['propertyValue'],
-		propertyValueTimestamp?: Property['propertyValueTimestamp']
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
+		propertyDataTypeURI?: string,
+		propertyUnitURI?: string
 	): S3ObjectProperty {
 		const property = this.propertyObject(
 			propertyName,
 			description,
-			undefined,
-			undefined,
+			propertyDataTypeURI,
+			propertyUnitURI,
 			id,
 			propertyValue,
 			propertyValueTimestamp
@@ -303,8 +305,8 @@ export class Properties {
 				node.uri,
 				propertyName,
 				loadedDescription(node),
-				node.propertyDataType?.uri,
-				node.propertyUnit?.uri,
+				linkedUri(node.propertyDataType),
+				linkedUri(node.propertyUnit),
 				node.propertyValue,
 				node.propertyValueTimestamp,
 				node.propertySemanticID
@@ -316,8 +318,8 @@ export class Properties {
 				node.streamingPath,
 				propertyName,
 				loadedDescription(node),
-				node.propertyDataType?.uri,
-				node.propertyUnit?.uri,
+				linkedUri(node.propertyDataType),
+				linkedUri(node.propertyUnit),
 				node.propertyConnection?.uri,
 				node.propertyValue,
 				node.propertyValueTimestamp,
@@ -335,7 +337,9 @@ export class Properties {
 				node.propertyConnection?.uri,
 				node.propertyValue,
 				node.propertyValueTimestamp,
-				node.propertySemanticID
+				node.propertySemanticID,
+				linkedUri(node.propertyDataType),
+				linkedUri(node.propertyUnit)
 			);
 		} else if (class_type === 'PropertyCollection') {
 			// Add PropertyCollection to properties state so lookups and UI can resolve labels
@@ -346,6 +350,10 @@ export class Properties {
 				description: node.description || node.propertyDescription || '',
 				collectionProperties: node.collectionProperties || []
 			} as PropertyCollection;
+			const dataType = linkedUri(node.propertyDataType);
+			const unit = linkedUri(node.propertyUnit);
+			if (dataType) newProperty.propertyDataType = { uri: dataType };
+			if (unit) newProperty.propertyUnit = { uri: unit };
 			this.addProperty(newProperty);
 		} else {
 			throw new Error(`Invalid property node type '${class_type}'`);
@@ -411,8 +419,8 @@ export class Properties {
 			node.query,
 			propertyName,
 			loadedDescription(node),
-			node.propertyDataType?.uri,
-			node.propertyUnit?.uri,
+			linkedUri(node.propertyDataType),
+			linkedUri(node.propertyUnit),
 			node.propertyConnection?.uri,
 			node.uri,
 			node.propertyValue,
@@ -473,7 +481,9 @@ export class Properties {
 		connectionURI: string | undefined,
 		propertyValue?: Property['propertyValue'],
 		propertyValueTimestamp?: Property['propertyValueTimestamp'],
-		propertySemanticID?: Property['propertySemanticID']
+		propertySemanticID?: Property['propertySemanticID'],
+		propertyDataTypeURI?: string,
+		propertyUnitURI?: string
 	) {
 		const newProperty = this.s3PropertyObject(
 			bucket ?? '',
@@ -483,7 +493,9 @@ export class Properties {
 			description ?? '',
 			id,
 			propertyValue,
-			propertyValueTimestamp
+			propertyValueTimestamp,
+			propertyDataTypeURI,
+			propertyUnitURI
 		);
 		if (propertySemanticID) newProperty.propertySemanticID = propertySemanticID;
 		this.addProperty(newProperty);

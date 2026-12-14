@@ -87,8 +87,8 @@ export interface Property {
 	nodeType: PropertyNodeType;
 	propertyName: string;
 	description: string;
-	propertyDataType?: NodeUri;
-	propertyUnit?: NodeUri;
+	propertyDataType?: NodeUri | string;
+	propertyUnit?: NodeUri | string;
 	propertySemanticID?: NodeUri | string;
 	propertyValue?: StoredValue;
 	propertyValueTimestamp?: string | number;
