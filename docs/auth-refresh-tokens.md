@@ -119,8 +119,10 @@ the `session_id` of the answer's cookies), and the proxy adds it to `users/me` a
 (`x-sindit-sign-in` request header); the proxy forwards a write (any method but GET; vault
 writes since F10.2b, the others since F11.1) or a vault read (F11.1) only when it is the
 request's own `session_id`, and otherwise answers 409 with `x-sindit-sign-in-changed` before
-any token is read or renewed, without calling the backend. Login, logout, the public paths and
-other reads don't need it. The id is no token: it signs nobody in. A tab restored on page load takes
+any token is read or renewed, without calling the backend; in a signed-out browser (no
+`session_id`, or one without its token cookies, as a sign-out leaves it) a request that names no
+id, or the ended sign-in's own, gets 401 instead, as before F11.1 (F11.8). Login, logout, the
+public paths and other reads don't need it. The id is no token: it signs nobody in. A tab restored on page load takes
 the id with the profile, and other open tabs compare the stored profile's id with their own to
 notice another tab's sign-in or sign-out and load the page again (F10.5; README _Sign-in_,
 _Other tabs_).
