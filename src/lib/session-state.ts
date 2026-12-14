@@ -13,7 +13,6 @@ import {
 	backendNodesData,
 	canvasDataLoadedForWorkspace,
 	createLinkMode,
-	createNodeMode,
 	isWorkspaceSelected,
 	rightPanelState,
 	selectedNodes,
@@ -252,7 +251,6 @@ export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
 	backendNodesData.set([]);
 	canvasDataLoadedForWorkspace.set('');
 	selectedNodes.set([]);
-	createNodeMode.set(false);
 	createLinkMode.set(false);
 	rightPanelState.set({ type: null, mode: 'create' });
 	if (end === 'sign-out') {

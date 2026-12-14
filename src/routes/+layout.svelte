@@ -2,7 +2,7 @@
 	import '../app.postcss';
 	import { Avatar } from '@skeletonlabs/skeleton';
 	import { LightSwitch, focusTrap } from '@skeletonlabs/skeleton';
-	import { initializeStores, getDrawerStore, getModalStore, Modal } from '@skeletonlabs/skeleton';
+	import { initializeStores, getModalStore, Modal } from '@skeletonlabs/skeleton';
 	import Toaster from '$lib/components/toaster.svelte';
 	import { setToastState, getToastState } from '$lib/components/states/toast-state.svelte';
 	import { setNodesState, getNodesState } from '$lib/components/states/nodes-state.svelte';
@@ -96,16 +96,13 @@
 	const authError = authState.error;
 	const credentialsRefused = authState.credentialsRefused;
 
-	// Get Drawer Store
-	const drawerStore = getDrawerStore();
 	const modalStore = getModalStore();
 
 	// Sign-out and workspace switch clear every user- and workspace-scoped state (FE-04)
 	const session = setSessionState(
 		{ nodesState, propertiesState, connectionsState, linksState, dataspacesState, toastState },
 		() => {
-			// Drawers and modals may show or act on the previous session's or workspace's data
-			drawerStore.close();
+			// Modals may show or act on the previous session's or workspace's data
 			modalStore.clear();
 		}
 	);

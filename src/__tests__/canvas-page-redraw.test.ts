@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { get } from 'svelte/store';
 import type { StoredNode } from '$lib/utils/canvas-redraw';
-import type { AbstractAsset, Relationship } from '$lib/types';
+import type { AbstractAsset, Link, Relationship } from '$lib/types';
 import { resetSessionState } from '$lib/session-state';
 import {
 	canvasDataLoadedForWorkspace,
@@ -66,13 +66,7 @@ type States = {
 	};
 	linksState: {
 		setRelationships(r: Relationship[]): void;
-		createLink(
-			description: string,
-			weight: number,
-			direction: 'left' | 'right' | 'none',
-			sourceNodeId: string,
-			targetNodeId: string
-		): Promise<void>;
+		links: import('svelte/store').Writable<Link[]>;
 	};
 };
 
@@ -440,7 +434,15 @@ describe('canvas page redraws when the graph changes (FE-02)', () => {
 	});
 
 	it('clears an explicit link whose nodes are gone', async () => {
-		await states.linksState.createLink('feeds', 2, 'right', 'a', 'b');
+		const feeds: Link = {
+			id: 'l1',
+			linkDescription: 'feeds',
+			linkWeight: 2,
+			linkDirection: 'right',
+			sourceNodeId: 'a',
+			targetNodeId: 'b'
+		};
+		states.linksState.links.set([feeds]);
 		await waitFor(() => expect(drawnLinkIds()).toHaveLength(1));
 
 		states.nodesState.deleteAllNodes(); // the explicit link stays in its store
