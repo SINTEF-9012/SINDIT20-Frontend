@@ -286,6 +286,43 @@ describe('AuthState (FE-07)', () => {
 		expect(Object.keys(localStorage)).toEqual(['canvasLayoutType']);
 	});
 
+	it('writes the new sign-in marker before the login request, the cookie changes after (F10.2)', async () => {
+		localStorage.setItem('sindit_canvas_pins_signin', 'older');
+		let markerAtLogin: string | null = 'not sent';
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL) => {
+				if (!String(input).includes('endpoint=login')) return jsonResponse({}, 404);
+				markerAtLogin = localStorage.getItem('sindit_canvas_pins_signin');
+				return jsonResponse({ success: true });
+			})
+		);
+
+		const auth = await newAuthState();
+		await auth.signIn('alice', 'pw');
+
+		expect(markerAtLogin).not.toBe('older');
+		expect(markerAtLogin).not.toBeNull();
+		// The tab's sign-in is the marker written before the request
+		expect(auth.pinsSignIn).toBe(markerAtLogin);
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(markerAtLogin);
+	});
+
+	it('leaves the new marker after a failed sign-in, and the tab signed out (F10.2)', async () => {
+		localStorage.setItem('sindit_canvas_pins_signin', 'older');
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => jsonResponse({ error: 'Sign-in failed' }, 401))
+		);
+
+		const auth = await newAuthState();
+		await auth.signIn('alice', 'wrong');
+
+		// Other signed-in tabs refuse vault writes and store no pins until reloaded
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).not.toBe('older');
+		expect(auth.pinsSignIn).toBeNull();
+	});
+
 	it("leaves a newer sign-in's profile and pins when an old session check gets a 401 (F6.3)", async () => {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
 		let answer!: (r: Response) => void;

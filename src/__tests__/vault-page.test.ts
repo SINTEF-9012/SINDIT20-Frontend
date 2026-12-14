@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
 vi.mock('$apis/sindit-backend/vault', () => api);
 
 import SessionHarness from './harness/SessionHarness.svelte';
+import { AuthState } from '$lib/components/states/auth.svelte';
 import VaultPage from '../routes/vault/+page.svelte';
 
 let container: HTMLElement;
@@ -26,6 +27,8 @@ let session: SessionState;
 let toastTitles: () => string[];
 let toastMessages: () => string[];
 let authState: { pinsSignIn: string | null };
+// Another tab of the same browser (its own auth state, signed out)
+let otherTab: AuthState;
 let unmount: () => void;
 
 const SIGN_IN_KEY = 'sindit_canvas_pins_signin';
@@ -49,6 +52,7 @@ function open(signIn: string | null = 'sign-in-1') {
 				modalStore = s.modalStore;
 				session = s.session;
 				authState = s.authState;
+				otherTab = new AuthState();
 				toastTitles = () => get(s.toastState.toasts).map((t) => t.title);
 				toastMessages = () => get(s.toastState.toasts).map((t) => t.message);
 			}
@@ -642,6 +646,34 @@ describe('vault page: a save checks the sign-in (F10.2)', () => {
 
 		expect(api.storeSecret).not.toHaveBeenCalled();
 		expect(toastTitles()).toEqual(['Secret Not Saved']);
+	});
+
+	it('sends no save or delete while another tab signs in (cookie may have changed, marker written first)', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fireEvent.click(
+			container.querySelector('button[aria-label="Delete the secret at mqtt/broker"]')!
+		);
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		const confirmDelete = modals()[0].response!;
+		modalStore.close();
+		await fillForm('opcua/server', 'made-up');
+		// The other tab's login request is on its way: the proxy may set the new account's
+		// session cookie with any answer from here on
+		const login = vi.fn(() => new Promise<Response>(() => {}));
+		vi.stubGlobal('fetch', login);
+		void otherTab.signIn('someone-else', 'made-up');
+		expect(login).toHaveBeenCalledTimes(1);
+
+		await fireEvent.click(button('Save Secret'));
+		confirmDelete(true);
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(api.deleteSecret).not.toHaveBeenCalled();
+		expect(api.listSecretPaths).toHaveBeenCalledTimes(1);
+		expect(toastTitles()).toEqual(['Secret Not Saved', 'Secret Not Deleted']);
+		vi.unstubAllGlobals();
 	});
 
 	it('saves a new and a replaced path while the sign-in is unchanged', async () => {

@@ -55,6 +55,9 @@ export class AuthState {
 	private sessionChanges = 0;
 	/** The browser sign-in this tab's session belongs to; the canvas stores pins only while it is current */
 	pinsSignIn: string | null = null;
+	// The sign-in id this tab wrote for its last sign-in attempt: a session check doesn't take it
+	// for another tab's sign-in when the attempt failed (F10.2)
+	private attemptedSignIn: string | null = null;
 
 	constructor() {
 		this.toastState = getToastState();
@@ -96,6 +99,13 @@ export class AuthState {
 		this.loading.set(true);
 		this.error.set(null);
 		this.credentialsRefused.set(false);
+		// The new sign-in's marker is written before the login request: the proxy replaces the
+		// browser's session cookie with its answer, and other tabs send vault writes only while the
+		// marker is the one they started with (F10.2, owner decision 2026-12-14), so it must
+		// change before the cookie does. A failed sign-in leaves it changed: other signed-in tabs
+		// then refuse vault writes and store no pins until they are reloaded.
+		const signInId = browser ? startPinsSignIn() : null;
+		this.attemptedSignIn = signInId;
 		try {
 			// Call backend API for authentication (login endpoint)
 			const res = await fetch('/api/proxy?endpoint=login', {
@@ -138,7 +148,7 @@ export class AuthState {
 			this.user.set(user);
 			this.isAuthenticated.set(true);
 			if (browser) {
-				this.pinsSignIn = startPinsSignIn();
+				this.pinsSignIn = signInId;
 				localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
@@ -171,7 +181,12 @@ export class AuthState {
 			this.user.set(null);
 			this.isAuthenticated.set(false);
 			// The browser's profile and pins only if no tab signed in again since the check started
-			if (browser && storedPinsSignIn() === signInAt) {
+			// (its own failed sign-in attempt meanwhile is not another tab's)
+			const signInNow = browser ? storedPinsSignIn() : null;
+			if (
+				browser &&
+				(signInNow === signInAt || (signInNow !== null && signInNow === this.attemptedSignIn))
+			) {
 				localStorage.removeItem(STORAGE_KEY);
 				clearStoredPins(); // as a sign-out does
 			}
