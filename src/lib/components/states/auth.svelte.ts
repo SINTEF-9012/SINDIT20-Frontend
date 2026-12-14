@@ -4,6 +4,7 @@ import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { browser } from '$app/environment';
 import { restoreLogin, startLogin } from '$lib/session-state';
 import { SIGN_IN_HEADER } from '$lib/errors';
+import { provideTabSignIn } from '$lib/tab-sign-in';
 import {
 	clearStoredPins,
 	ensurePinsSignIn,
@@ -527,6 +528,8 @@ const KEY = Symbol('AuthState');
 export function setAuthState() {
 	const state = new AuthState();
 	setContext(KEY, state);
+	// The tab's requests name its sign-in, so the proxy can refuse them for another one (F11.1)
+	provideTabSignIn(() => state.signInId);
 	return state;
 }
 

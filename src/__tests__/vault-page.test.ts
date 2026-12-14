@@ -729,6 +729,31 @@ describe("vault page: the proxy binds writes to the tab's sign-in (F10.2b)", () 
 		expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up', TAB_SIGN_IN_ID);
 	});
 
+	// F11.1: vault reads are bound to the tab's sign-in too
+	it("shows the sign-in message when the proxy refuses the list of another sign-in's tab", async () => {
+		api.listSecretPaths.mockRejectedValue(new SignInChangedError('/api/proxy?endpoint=vault/path'));
+		open();
+
+		await waitFor(() =>
+			expect(toastMessages()).toEqual([`Failed to load vault secrets: ${notConfirmed}`])
+		);
+		expect(container.textContent).not.toContain('mqtt/broker');
+	});
+
+	it("neither asks nor saves when the proxy refuses the save's path lookup", async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		api.listSecretPaths.mockRejectedValue(new SignInChangedError('/api/proxy?endpoint=vault/path'));
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
+		expect(toastMessages()).toEqual([notConfirmed]);
+		expect(modals()).toHaveLength(0);
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(button('Save Secret').disabled).toBe(false);
+	});
+
 	it("shows the sign-in message when the proxy refuses a delete of another sign-in's tab", async () => {
 		api.deleteSecret.mockRejectedValue(new SignInChangedError('/api/proxy?endpoint=vault/secret'));
 		open();

@@ -115,10 +115,12 @@ profile (username, full name, email); the `httpOnly` `api_token` cookie is the o
 the token. The password cookie described above is unchanged.
 Since F10.2b the login answer also names the sign-in's id (`{ success: true, signIn: <id> }`,
 the `session_id` of the answer's cookies), and the proxy adds it to `users/me` answers
-(`x-sindit-sign-in`). The page stores it with the profile and sends it with every vault write
-(`x-sindit-sign-in` request header); the proxy forwards a vault write only when it is the
-request's own `session_id`, and otherwise answers 409 with `x-sindit-sign-in-changed` without
-calling the backend. The id is no token: it signs nobody in. A tab restored on page load takes
+(`x-sindit-sign-in`). The page stores it with the profile and sends it with every request
+(`x-sindit-sign-in` request header); the proxy forwards a write (any method but GET; vault
+writes since F10.2b, the others since F11.1) or a vault read (F11.1) only when it is the
+request's own `session_id`, and otherwise answers 409 with `x-sindit-sign-in-changed` before
+any token is read or renewed, without calling the backend. Login, logout, the public paths and
+other reads don't need it. The id is no token: it signs nobody in. A tab restored on page load takes
 the id with the profile, and other open tabs compare the stored profile's id with their own to
 notice another tab's sign-in or sign-out and load the page again (F10.5; README _Sign-in_,
 _Other tabs_).

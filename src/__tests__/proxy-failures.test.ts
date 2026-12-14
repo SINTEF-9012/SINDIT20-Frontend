@@ -101,7 +101,9 @@ async function callProxy(
 	body?: string
 ) {
 	const url = new URL(pagePath, 'http://frontend.test');
-	const request = new Request(url, { method, body });
+	// The page names its own sign-in (F11.1)
+	const headers = { 'x-sindit-sign-in': cookies.get('session_id') ?? '' };
+	const request = new Request(url, { method, body, headers });
 	return HANDLERS[method]({ request, cookies, url } as never);
 }
 

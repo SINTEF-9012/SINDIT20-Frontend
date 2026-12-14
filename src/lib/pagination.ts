@@ -2,7 +2,7 @@
  * Pagination utilities for handling paginated API responses
  */
 
-import { AuthError, StaleResponseError } from '$lib/errors';
+import { AuthError, SignInChangedError, StaleResponseError } from '$lib/errors';
 
 export interface PaginationOptions {
 	depth?: number;
@@ -168,8 +168,13 @@ export async function fetchWithRetry<T>(
 		} catch (error) {
 			lastError = error instanceof Error ? error : new Error(String(error));
 
-			// Don't retry on authentication errors, nor a request whose sign-in or workspace ended
-			if (error instanceof AuthError || error instanceof StaleResponseError) {
+			// Don't retry on authentication errors, nor a request whose sign-in or workspace ended,
+			// nor one the proxy refused for another sign-in than the tab's (F11.1)
+			if (
+				error instanceof AuthError ||
+				error instanceof StaleResponseError ||
+				error instanceof SignInChangedError
+			) {
 				throw lastError;
 			}
 

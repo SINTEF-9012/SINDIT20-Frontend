@@ -52,7 +52,11 @@ function browser(initial: Record<string, string> = {}) {
 		const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
 		const request = new Request(url, {
 			method,
-			headers: { 'Content-Type': 'application/json' },
+			// The page names the sign-in it holds (F11.1)
+			headers: {
+				'Content-Type': 'application/json',
+				'x-sindit-sign-in': held.get('session_id') ?? ''
+			},
 			body: body === undefined ? undefined : JSON.stringify(body)
 		});
 		const handler = method === 'GET' ? GET : POST;

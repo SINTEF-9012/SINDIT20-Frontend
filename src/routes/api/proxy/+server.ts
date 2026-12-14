@@ -129,13 +129,16 @@ function removeTokens(cookies: Pick<Cookies, 'set'>, session: string) {
 	removeCookie(cookies, refreshCookie(session));
 }
 
-// A vault write (a secret stored or deleted) is bound to the sign-in the page's profile belongs
-// to: the page names it in SIGN_IN_HEADER, and it must be the request's own `session_id`, else
-// another tab's sign-in replaced the cookies and the write would reach that account (F10.2b).
-const isVaultWrite = (target: ProxyTarget, method: string) =>
-	method !== 'GET' && (target.path === 'vault' || target.path.startsWith('vault/'));
+// A write (any request but GET) and a vault read are bound to the sign-in the page's profile
+// belongs to: the page names it in SIGN_IN_HEADER, and it must be the request's own `session_id`,
+// else another tab's sign-in replaced the cookies and the request would reach that account
+// (vault writes F10.2b, the others F11.1). Not bound: other reads, and the sign-in's own requests
+// (login, logout and the public paths are answered before this check; token renewals are the
+// proxy's own).
+const isBoundRequest = (target: ProxyTarget, method: string) =>
+	method !== 'GET' || target.path === 'vault' || target.path.startsWith('vault/');
 
-// The answer to a vault write of another sign-in than the request's: nothing is forwarded
+// The answer to a bound request of another sign-in than the request's: nothing is forwarded
 const signInChangedResponse = () =>
 	json(
 		{ error: "This tab's sign-in is no longer the browser's. Please reload the page." },
@@ -503,8 +506,8 @@ async function handleProxy({
 			dropOtherSignIns(cookies);
 			return notSignedIn();
 		}
-		// Before any token is read or renewed (F10.2b)
-		if (isVaultWrite(target, method) && request.headers.get(SIGN_IN_HEADER) !== session) {
+		// Before any token is read or renewed (F10.2b, F11.1)
+		if (isBoundRequest(target, method) && request.headers.get(SIGN_IN_HEADER) !== session) {
 			return signInChangedResponse();
 		}
 		// The sign-in's own token cookies (FE-11)

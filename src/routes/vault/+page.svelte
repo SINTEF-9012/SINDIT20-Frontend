@@ -15,6 +15,7 @@
 		failureText,
 		loadFailureText,
 		isStaleResponse,
+		SIGN_IN_CHANGED_MESSAGE,
 		SignInChangedError
 	} from '$lib/errors';
 	import {
@@ -106,11 +107,7 @@
 
 	/** Says that a write was not sent because the browser's sign-in is not this tab's. */
 	function signInRefused(title: string) {
-		toastState.add(
-			title,
-			"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.",
-			'warning'
-		);
+		toastState.add(title, SIGN_IN_CHANGED_MESSAGE, 'warning');
 	}
 
 	/**
@@ -177,6 +174,11 @@
 			if (isStaleResponse(err) || err instanceof AuthError || !current()) {
 				if (run === storeRuns) submitting = false;
 				return;
+			}
+			// The proxy refused the lookup: the browser's sign-in is another tab's (F11.1)
+			if (err instanceof SignInChangedError) {
+				submitting = false;
+				return signInRefused('Secret Not Saved');
 			}
 			exists = undefined;
 		}

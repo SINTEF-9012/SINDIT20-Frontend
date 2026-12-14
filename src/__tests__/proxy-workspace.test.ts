@@ -24,17 +24,26 @@ function cookies(username: string) {
 
 function proxyPost(endpoint: string, headers: Record<string, string> = {}, user = 'user-a') {
 	const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
+	const jar = cookies(user);
 	const request = new Request(url, {
 		method: 'POST',
-		headers: { 'Content-Type': 'application/json', ...headers },
+		// The page names its own sign-in (F11.1)
+		headers: {
+			'Content-Type': 'application/json',
+			'x-sindit-sign-in': jar.get('session_id') ?? '',
+			...headers
+		},
 		body: '{}'
 	});
-	return POST({ request, cookies: cookies(user), url } as never);
+	return POST({ request, cookies: jar, url } as never);
 }
 
 function proxyGet(endpoint: string, headers: Record<string, string> = {}, user = 'user-a') {
 	const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
-	return GET({ request: new Request(url, { headers }), cookies: cookies(user), url } as never);
+	const jar = cookies(user);
+	// The page names its own sign-in (F11.1)
+	const named = { 'x-sindit-sign-in': jar.get('session_id') ?? '', ...headers };
+	return GET({ request: new Request(url, { headers: named }), cookies: jar, url } as never);
 }
 
 function deferred<T>() {
