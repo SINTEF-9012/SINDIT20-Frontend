@@ -67,6 +67,10 @@ const AGREEMENTS =
 const OWNED =
 	'owned by another dataspace or workspace. Another dataspace or workspace published this asset on the connector; it is left as it is.';
 const UNKNOWN = 'connector busy <b>later</b>';
+// F13.3 (backend B8.3): only assets and properties are offered; a node of another class listed
+// before stays on the published list and every push reports it as `not publishable`.
+const NOT_PUBLISHABLE_PUSH =
+	"not publishable. This node can't be offered (only assets and properties can): its offer is withdrawn, and unpublishing it removes it from the published list.";
 
 const pump = 'http://sindit#ws-a/pump';
 const valve = 'http://sindit#ws-a/valve';
@@ -118,6 +122,9 @@ describe('the reason shown', () => {
 		expect(dataspaceReasonText('old offer not withdrawn', 'push')).toMatch(
 			/^old offer not withdrawn\. /
 		);
+		expect(dataspaceReasonText('not publishable', 'push')).toBe(NOT_PUBLISHABLE_PUSH);
+		expect(dataspaceReasonText('not publishable', 'publish')).toBe('not publishable');
+		expect(dataspaceReasonText('not publishable', 'unpublish')).toBe('not publishable');
 		expect(dataspaceReasonText(UNKNOWN, 'push')).toBe(UNKNOWN);
 		expect(dataspaceReasonText('constructor', 'unpublish')).toBe('constructor');
 		expect(dataspaceReasonText(undefined, 'unpublish')).toBe(NO_REASON);
@@ -292,6 +299,23 @@ describe('push says why (d8c501f)', () => {
 
 		await waitFor(() => expect(titles()).toContain('Push Incomplete'));
 		expect(toast('Push Incomplete')!.message).toContain(`"${pump}": ${AGREEMENTS}`);
+	});
+
+	it('says a listed node that is not publishable cannot be offered and unpublishing removes it (F13.3)', async () => {
+		const connection = 'http://sindit#ws-a/mqtt-connection';
+		await push({
+			local: 2,
+			remote: 1,
+			published: 1,
+			removed: 0,
+			failed: { [connection]: 'not publishable' }
+		});
+
+		await waitFor(() => expect(titles()).toContain('Push Incomplete'));
+		const line = toast('Push Incomplete')!
+			.message.split('\n')
+			.find((l) => l.startsWith(`"${connection}": `));
+		expect(line).toBe(`"${connection}": ${NOT_PUBLISHABLE_PUSH}`);
 	});
 
 	it('without failed, or with none, as before', async () => {
