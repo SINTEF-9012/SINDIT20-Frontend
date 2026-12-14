@@ -1,4 +1,4 @@
-import { ApiError } from '$lib/errors';
+import { ApiError, SIGN_IN_CHANGED_HEADER } from '$lib/errors';
 
 // Create routes only create (X-01, backend B3.6): a request for a URI the workspace already
 // holds is refused with 409 and nothing is saved, unless it sends `overwrite=true`. A new node
@@ -35,4 +35,33 @@ export async function nodeExistsError(
 		? `${detail.replace(OVERWRITE_ADVICE, '')} Choose another name or URI.`
 		: detail;
 	return new NodeExistsError(message, endpoint);
+}
+
+/** A create-only save's 409 (backend B8.1): a secret is stored at the path and was kept. */
+export class SecretExistsError extends ApiError {
+	constructor(message: string, endpoint?: string) {
+		super(message, 409, endpoint);
+	}
+}
+
+/**
+ * The SecretExistsError of a create-only save's 409 (the backend's `detail`), or undefined for
+ * any other answer, also for the proxy's own 409s (they carry `error`) and its sign-in refusal.
+ */
+export async function secretExistsError(
+	response: Response,
+	url: string
+): Promise<SecretExistsError | undefined> {
+	if (response.status !== 409 || response.headers.get(SIGN_IN_CHANGED_HEADER) === 'true') {
+		return undefined;
+	}
+	let detail: unknown;
+	try {
+		// A copy: the body is read again for any other answer
+		detail = (await response.clone().json())?.detail;
+	} catch {
+		return undefined;
+	}
+	if (typeof detail !== 'string' || !detail.trim()) return undefined;
+	return new SecretExistsError(detail.trim(), url);
 }

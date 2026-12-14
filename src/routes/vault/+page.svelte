@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { deleteSecret, listSecretPaths, storeSecret } from '$apis/sindit-backend/vault';
+	import { SecretExistsError } from '$apis/sindit-backend/create-only';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { getModalStore } from '@skeletonlabs/skeleton';
@@ -79,7 +80,10 @@
 	onMount(loadPaths);
 
 	// The path is trimmed, the value never: spaces can be part of a secret (FE-32). A path that
-	// is already stored is replaced only after the user confirmed it (FE-33).
+	// is already stored is replaced only after the user confirmed it (FE-33). A path the list
+	// shows as free is saved create-only (F13.1): the backend keeps a secret stored there since
+	// (409) and the user is asked as for a listed one. The list check stays for a backend before
+	// B8.1, which ignores the option.
 	// Save attempts are numbered: Cancel and leaving the page end the running one, so a lookup
 	// that answers later neither writes nor asks.
 	let storeRuns = 0;
@@ -197,8 +201,12 @@
 				submitting = false;
 				return;
 			}
-			await saveSecret(path, value, run);
-			return;
+			// Saved create-only; a secret stored there since the list was read (another tab or
+			// client) is kept, and the user is asked as for a listed path (F13.1). Not after
+			// Cancel, leaving the page, a sign-out or another tab's sign-in meanwhile.
+			const kept = await saveSecret(path, value, run, true);
+			if (!kept || !current() || !sameSignIn()) return;
+			exists = true;
 		}
 		submitting = false;
 		// Replacing loses the stored value, so ask also when it can't be told
@@ -216,14 +224,26 @@
 		);
 	}
 
-	async function saveSecret(path: string, value: string, run: number) {
+	/**
+	 * Saves the secret; `createOnly` keeps one stored at the path (F13.1). Resolves true when the
+	 * backend kept such a secret (nothing saved, nothing said yet), else false.
+	 */
+	async function saveSecret(
+		path: string,
+		value: string,
+		run: number,
+		createOnly = false
+	): Promise<boolean> {
 		writing = true;
 		submitting = true;
 		const scope = currentScope();
 		try {
-			await storeSecret(path, value, authState.signInId);
+			const signIn = authState.signInId;
+			// A replace is sent as before B8.1, without the option
+			if (createOnly) await storeSecret(path, value, signIn, { createOnly: true });
+			else await storeSecret(path, value, signIn);
 			// Signed out or switched meanwhile: nothing more to show
-			if (!isCurrentScope(scope)) return;
+			if (!isCurrentScope(scope)) return false;
 			toastState.add('Secret Stored', `Secret at "${path}" has been saved.`, 'info');
 			// Reset the form, masked again for the next secret (FE-49), unless it was cancelled
 			// (and maybe reopened) meanwhile; then refresh the list
@@ -236,14 +256,20 @@
 			await loadPaths();
 		} catch (err) {
 			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
-			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return false;
 			// The proxy refused it: the browser's sign-in is another tab's (F10.2b)
-			if (err instanceof SignInChangedError) return signInRefused('Secret Not Saved');
+			if (err instanceof SignInChangedError) {
+				signInRefused('Secret Not Saved');
+				return false;
+			}
+			// Create-only and a secret is stored there: kept, the caller asks (F13.1)
+			if (createOnly && err instanceof SecretExistsError) return true;
 			toastState.add('Error', `Failed to store secret: ${failureText(err)}`, 'error');
 		} finally {
 			writing = false;
 			submitting = false;
 		}
+		return false;
 	}
 
 	// The backend deletes a secret even while connections, AI deployments or dataspaces use it;

@@ -5,7 +5,7 @@ import type { ModalStore } from '@skeletonlabs/skeleton';
 import type { SessionState } from '$lib/session-state';
 import { ApiError, AuthError, SignInChangedError, StaleResponseError } from '$lib/errors';
 
-// The vault page deletes a secret after a confirmation that names its path (F9.4), keeps spaces in a secret value (FE-32), asks before replacing a stored path
+// The vault page deletes a secret after a confirmation that names its path (F9.4), keeps spaces in a secret value (FE-32), saves a new path create-only (F13.1), asks before replacing a stored path
 // (FE-33), masks the next secret after a save (FE-49) and drops an older list response (FE-50).
 // It sends a save or a delete only while the browser's sign-in is the tab's (F9.4, F10.2).
 // The vault API is mocked; the values are made up.
@@ -20,6 +20,7 @@ vi.mock('$apis/sindit-backend/vault', () => api);
 import SessionHarness from './harness/SessionHarness.svelte';
 import { AuthState } from '$lib/components/states/auth.svelte';
 import VaultPage from '../routes/vault/+page.svelte';
+import { SecretExistsError } from '$apis/sindit-backend/create-only';
 
 let container: HTMLElement;
 let modalStore: ModalStore;
@@ -34,6 +35,8 @@ let unmount: () => void;
 const SIGN_IN_KEY = 'sindit_canvas_pins_signin';
 // The proxy's id of the tab's sign-in (made up), sent with its vault writes (F10.2b)
 const TAB_SIGN_IN_ID = '00000000-0000-4000-8000-000000000001';
+// A path the list shows as free is saved create-only (F13.1)
+const CREATE_ONLY = { createOnly: true };
 
 // The browser's sign-in marker when the page opens, taken as the tab's sign-in (made up; null:
 // none stored)
@@ -107,7 +110,8 @@ describe('vault page', () => {
 			expect(api.storeSecret).toHaveBeenCalledWith(
 				'opcua/server',
 				' made-up value ',
-				TAB_SIGN_IN_ID
+				TAB_SIGN_IN_ID,
+				CREATE_ONLY
 			)
 		);
 	});
@@ -171,7 +175,12 @@ describe('vault page', () => {
 		await fireEvent.click(button('Save Secret'));
 
 		await waitFor(() =>
-			expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up', TAB_SIGN_IN_ID)
+			expect(api.storeSecret).toHaveBeenCalledWith(
+				'opcua/server',
+				'made-up',
+				TAB_SIGN_IN_ID,
+				CREATE_ONLY
+			)
 		);
 		expect(modals()).toHaveLength(0);
 	});
@@ -242,7 +251,12 @@ describe('vault page', () => {
 		await fireEvent.click(button('Save Secret'));
 
 		await waitFor(() =>
-			expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', '   ', TAB_SIGN_IN_ID)
+			expect(api.storeSecret).toHaveBeenCalledWith(
+				'opcua/server',
+				'   ',
+				TAB_SIGN_IN_ID,
+				CREATE_ONLY
+			)
 		);
 	});
 
@@ -697,7 +711,12 @@ describe('vault page: a save checks the sign-in (F10.2)', () => {
 		await fillForm('opcua/server', 'made-up');
 		await fireEvent.click(button('Save Secret'));
 		await waitFor(() =>
-			expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up', TAB_SIGN_IN_ID)
+			expect(api.storeSecret).toHaveBeenCalledWith(
+				'opcua/server',
+				'made-up',
+				TAB_SIGN_IN_ID,
+				CREATE_ONLY
+			)
 		);
 
 		api.listSecretPaths.mockResolvedValue({ secret_paths: ['mqtt/broker', 'opcua/server'] });
@@ -726,7 +745,12 @@ describe("vault page: the proxy binds writes to the tab's sign-in (F10.2b)", () 
 
 		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
 		expect(toastMessages()).toEqual([notConfirmed]);
-		expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up', TAB_SIGN_IN_ID);
+		expect(api.storeSecret).toHaveBeenCalledWith(
+			'opcua/server',
+			'made-up',
+			TAB_SIGN_IN_ID,
+			CREATE_ONLY
+		);
 	});
 
 	// F11.1: vault reads are bound to the tab's sign-in too
@@ -839,8 +863,132 @@ describe("vault page: a path the backend's rules refuse is not sent (F11.6)", ()
 		await fireEvent.click(button('Save Secret'));
 
 		await waitFor(() =>
-			expect(api.storeSecret).toHaveBeenCalledWith('a/b', 'made-up', TAB_SIGN_IN_ID)
+			expect(api.storeSecret).toHaveBeenCalledWith('a/b', 'made-up', TAB_SIGN_IN_ID, CREATE_ONLY)
 		);
 		expect(modals()).toHaveLength(0);
+	});
+});
+
+describe('vault page: a new path is saved create-only (F13.1)', () => {
+	// The backend's 409 for a create-only save of a stored path (B8.1)
+	const exists = () =>
+		new SecretExistsError(
+			'A secret is already stored at this path',
+			'/api/proxy?endpoint=vault/secret'
+		);
+
+	async function saveNewPath() {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+	}
+
+	it('sends a path the list shows as free with create_only, and asks nothing when it is saved', async () => {
+		await saveNewPath();
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Stored']));
+		expect(api.storeSecret).toHaveBeenCalledTimes(1);
+		expect(api.storeSecret).toHaveBeenCalledWith(
+			'opcua/server',
+			'made-up',
+			TAB_SIGN_IN_ID,
+			CREATE_ONLY
+		);
+		expect(modals()).toHaveLength(0);
+	});
+
+	it('asks before replacing when the backend kept a secret stored meanwhile, and replaces without the option only when accepted', async () => {
+		api.storeSecret.mockRejectedValueOnce(exists());
+		await saveNewPath();
+
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		expect(modals()[0].title).toBe('Replace secret?');
+		expect(modals()[0].body).toContain('already stored at &quot;opcua/server&quot;');
+		expect(api.storeSecret).toHaveBeenCalledTimes(1);
+		expect(toastTitles()).toEqual([]);
+		expect(button('Save Secret').disabled).toBe(false);
+
+		modals()[0].response!(true);
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Stored']));
+		expect(api.storeSecret).toHaveBeenCalledTimes(2);
+		expect(api.storeSecret.mock.calls[1]).toEqual(['opcua/server', 'made-up', TAB_SIGN_IN_ID]);
+	});
+
+	it('sends nothing more when the replace is declined', async () => {
+		api.storeSecret.mockRejectedValueOnce(exists());
+		await saveNewPath();
+		await waitFor(() => expect(modals()).toHaveLength(1));
+
+		modals()[0].response!(false);
+		modalStore.close();
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.storeSecret).toHaveBeenCalledTimes(1);
+		expect(toastTitles()).toEqual([]);
+		expect(button('Save Secret').disabled).toBe(false);
+	});
+
+	it('neither asks nor saves when Cancel was clicked before the 409 arrived', async () => {
+		const save = deferred<void>();
+		api.storeSecret.mockReturnValueOnce(save.promise.then(() => Promise.reject(exists())));
+		await saveNewPath();
+		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledTimes(1));
+		await fireEvent.click(button('Cancel'));
+		save.resolve();
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(modals()).toHaveLength(0);
+		expect(api.storeSecret).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not ask when another tab signed in before the 409 arrived', async () => {
+		const save = deferred<void>();
+		api.storeSecret.mockReturnValueOnce(save.promise.then(() => Promise.reject(exists())));
+		await saveNewPath();
+		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledTimes(1));
+		localStorage.setItem(SIGN_IN_KEY, 'sign-in-2');
+		save.resolve();
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
+		expect(modals()).toHaveLength(0);
+		expect(api.storeSecret).toHaveBeenCalledTimes(1);
+	});
+
+	it('sends no replace accepted after another tab signed in', async () => {
+		api.storeSecret.mockRejectedValueOnce(exists());
+		await saveNewPath();
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		localStorage.setItem(SIGN_IN_KEY, 'sign-in-2');
+		modals()[0].response!(true);
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.storeSecret).toHaveBeenCalledTimes(1);
+		expect(toastTitles()).toEqual(['Secret Not Saved']);
+	});
+
+	it("says why for another 409 (the proxy's own), and does not ask", async () => {
+		api.storeSecret.mockRejectedValueOnce(
+			new ApiError('A workspace switch is in progress. Reload the page and try again.', 409)
+		);
+		await saveNewPath();
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Error']));
+		expect(toastMessages()[0]).toContain('A workspace switch is in progress');
+		expect(modals()).toHaveLength(0);
+		expect(api.storeSecret).toHaveBeenCalledTimes(1);
+	});
+
+	it('still asks first for a path the list shows, and replaces without the option (older backend fallback)', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm('mqtt/broker', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		expect(api.storeSecret).not.toHaveBeenCalled();
+
+		modals()[0].response!(true);
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Stored']));
+		expect(api.storeSecret.mock.calls).toEqual([['mqtt/broker', 'made-up', TAB_SIGN_IN_ID]]);
 	});
 });
