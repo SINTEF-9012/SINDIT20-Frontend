@@ -45,7 +45,7 @@
 		withStringKey,
 		withoutBlankKey
 	} from '$lib/utils/json-key';
-	import { failureText, lookupFailureText } from '$lib/errors';
+	import { failureText, lookupFailureText, SignInChangedError } from '$lib/errors';
 	import type {
 		AbstractAssetProperty,
 		AbstractRelationship,
@@ -670,16 +670,24 @@
 				// Link the chosen properties one by one; the asset shows only the links written
 				const linkedProps: Array<{ uri: string }> = [];
 				const failedLinks: string[] = [];
+				// Why linking stopped: the browser's sign-in is no longer the tab's (F11.1)
+				let linkingStopped: string | null = null;
 				for (const { id, name } of chosen) {
 					try {
 						await addPropertyToAssetNode(uri, id);
 						linkedProps.push({ uri: getBackendUri(id) });
 					} catch (err) {
+						if (err instanceof SignInChangedError) {
+							linkingStopped = failureText(err);
+							break;
+						}
 						failedLinks.push(`${name} (${failureText(err)})`);
 					}
 					// No more links once the backend may be in another workspace
 					if (!isCurrentScope(scope)) return;
 				}
+				// Also after a refused link (the loop's check was skipped)
+				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode({
 					id: localId,
 					nodeType: 'AbstractAsset',
@@ -689,6 +697,15 @@
 					assetProperties: linkedProps,
 					assetType: type
 				});
+				if (linkingStopped !== null) {
+					// No more writes, nor a read of the browser's other account
+					toastState.add(
+						'Properties Not Linked',
+						`Asset "${displayName}" was created, but linking its properties stopped: ${linkingStopped}`,
+						'error'
+					);
+					return;
+				}
 				if (failedLinks.length > 0) {
 					toastState.add(
 						'Properties Not Linked',

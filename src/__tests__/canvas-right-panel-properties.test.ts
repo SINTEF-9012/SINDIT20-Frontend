@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
+import { get, type Readable } from 'svelte/store';
+import { SIGN_IN_CHANGED_MESSAGE, SignInChangedError } from '$lib/errors';
 import { nodeClasses, rightPanelState } from '$lib/stores';
 import { addNodesToStates } from '$lib/utils';
 
@@ -66,6 +68,7 @@ const loaded = [
 ];
 
 let container: HTMLElement;
+let toasts: () => Array<{ title: string; message: string }>;
 
 beforeEach(async () => {
 	for (const fn of Object.values(backend)) fn.mockReset().mockResolvedValue({});
@@ -74,8 +77,10 @@ beforeEach(async () => {
 		nodesState: LoaderStates[1];
 		propertiesState: LoaderStates[2];
 		connectionsState: LoaderStates[3];
+		toastState: { toasts: Readable<Array<{ title: string; message: string }>> };
 	};
 	({ container } = render(RightPanelHarness, { props: { onStates: (s) => (states = s) } }));
+	toasts = () => get(states.toastState.toasts);
 	await addNodesToStates(
 		loaded,
 		states.nodesState,
@@ -125,6 +130,33 @@ describe('right panel property choices (FE-03)', () => {
 
 		await waitFor(() => expect(backend.addPropertyToAssetNode).toHaveBeenCalledTimes(2));
 		expect(backend.addPropertyToAssetNode.mock.calls.map((c) => c[1])).toEqual(['ws/db', 'ws/ts']);
+	});
+
+	// F11.1: the proxy refused a link for another sign-in than the tab's
+	it('stops linking at a refused link, says so once and reads nothing', async () => {
+		backend.addPropertyToAssetNode.mockRejectedValue(
+			new SignInChangedError('/api/proxy?endpoint=kg/asset_property')
+		);
+		rightPanelState.set({ type: 'node', mode: 'create' });
+		await waitFor(() => expect(listedProperties()).toHaveLength(2));
+		await fireEvent.click(checkbox('DatabaseProperty'));
+		await fireEvent.click(checkbox('TimeseriesProperty'));
+		const label = container.querySelector<HTMLInputElement>('#rp-asset-label')!;
+		label.value = 'Pump 2';
+		await fireEvent.input(label);
+		await tick();
+		const create = Array.from(container.querySelectorAll('button')).find(
+			(b) => b.textContent?.trim() === 'Create Node'
+		)!;
+		await fireEvent.click(create);
+
+		await waitFor(() => expect(toasts()).toHaveLength(1));
+		expect(toasts()[0]).toMatchObject({
+			title: 'Properties Not Linked',
+			message: `Asset "Pump 2" was created, but linking its properties stopped: ${SIGN_IN_CHANGED_MESSAGE}`
+		});
+		expect(backend.addPropertyToAssetNode).toHaveBeenCalledTimes(1);
+		expect(backend.getNode).not.toHaveBeenCalled();
 	});
 
 	it('offers them to a property collection', async () => {

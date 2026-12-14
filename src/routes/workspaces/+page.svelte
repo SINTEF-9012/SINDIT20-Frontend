@@ -20,7 +20,8 @@
 		UNEXPECTED_ERROR_MESSAGE,
 		failureText,
 		loadFailureText,
-		isStaleResponse
+		isStaleResponse,
+		SignInChangedError
 	} from '$lib/errors';
 	import { get } from 'svelte/store';
 	import { onMount } from 'svelte';
@@ -111,6 +112,12 @@
 			toastState.add('Workspace Switched', `Switched to workspace: ${workspace.name}`, 'info');
 		} catch (err) {
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
+			// The proxy refused it for another sign-in than the tab's, before the backend: nothing
+			// switched, and the active workspace of the browser's other account says nothing (F11.1)
+			if (err instanceof SignInChangedError) {
+				toastState.add('Error', `Failed to switch workspace: ${failureText(err)}`, 'error');
+				return;
+			}
 			if (err) console.error('Error switching workspace:', err);
 			const active = await settleFailedSwitch(previous, scope);
 			// Signed out meanwhile
@@ -246,6 +253,11 @@
 			return true;
 		} catch (err) {
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return true;
+			// Refused by the proxy before the backend, as for a switch (F11.1)
+			if (err instanceof SignInChangedError) {
+				toastState.add('Error', `Failed to create workspace: ${failureText(err)}`, 'error');
+				return false;
+			}
 			if (err) console.error('Error creating workspace:', err);
 			const active = await settleFailedSwitch(previous, scope);
 			if (!isCurrentLogin(login)) return true;

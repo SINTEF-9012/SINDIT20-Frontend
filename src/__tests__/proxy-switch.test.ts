@@ -25,13 +25,18 @@ function cookies(username: string) {
 
 function proxyRequest(endpoint: string, username: string, body: BodyInit = '{}') {
 	const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
+	const jar = cookies(username);
 	const request = new Request(url, {
 		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
+		// The page names its own sign-in (F11.1)
+		headers: {
+			'Content-Type': 'application/json',
+			'x-sindit-sign-in': jar.get('session_id') ?? ''
+		},
 		body,
 		duplex: 'half'
 	} as RequestInit);
-	return POST({ request, cookies: cookies(username), url } as never);
+	return POST({ request, cookies: jar, url } as never);
 }
 
 function proxyGet(endpoint: string, username: string) {

@@ -129,13 +129,16 @@ function removeTokens(cookies: Pick<Cookies, 'set'>, session: string) {
 	removeCookie(cookies, refreshCookie(session));
 }
 
-// A vault write (a secret stored or deleted) is bound to the sign-in the page's profile belongs
-// to: the page names it in SIGN_IN_HEADER, and it must be the request's own `session_id`, else
-// another tab's sign-in replaced the cookies and the write would reach that account (F10.2b).
-const isVaultWrite = (target: ProxyTarget, method: string) =>
-	method !== 'GET' && (target.path === 'vault' || target.path.startsWith('vault/'));
+// A write (any request but GET) and a vault read are bound to the sign-in the page's profile
+// belongs to: the page names it in SIGN_IN_HEADER, and it must be the request's own `session_id`,
+// else another tab's sign-in replaced the cookies and the request would reach that account
+// (vault writes F10.2b, the others F11.1). Not bound: other reads, and the sign-in's own requests
+// (login, logout and the public paths are answered before this check; token renewals are the
+// proxy's own).
+const isBoundRequest = (target: ProxyTarget, method: string) =>
+	method !== 'GET' || target.path === 'vault' || target.path.startsWith('vault/');
 
-// The answer to a vault write of another sign-in than the request's: nothing is forwarded
+// The answer to a bound request of another sign-in than the request's: nothing is forwarded
 const signInChangedResponse = () =>
 	json(
 		{ error: "This tab's sign-in is no longer the browser's. Please reload the page." },
@@ -499,12 +502,18 @@ async function handleProxy({
 		// A session from before refresh tokens keeps the password in a cookie: it is signed
 		// out, and the user signs in once again (X-03)
 		const session = signInOf(cookies);
+		const bound = isBoundRequest(target, method);
+		// A bound request naming a sign-in while the browser holds none: not the tab's sign-in,
+		// rather than a 401, which the page takes for the end of the browser's (shared) sign-in
+		if (!session && bound && request.headers.get(SIGN_IN_HEADER) !== null) {
+			return signInChangedResponse();
+		}
 		if (!session || OLD_SESSION_COOKIES.some((name) => cookies.get(name) !== undefined)) {
 			dropOtherSignIns(cookies);
 			return notSignedIn();
 		}
-		// Before any token is read or renewed (F10.2b)
-		if (isVaultWrite(target, method) && request.headers.get(SIGN_IN_HEADER) !== session) {
+		// Before any token is read or renewed (F10.2b, F11.1)
+		if (bound && request.headers.get(SIGN_IN_HEADER) !== session) {
 			return signInChangedResponse();
 		}
 		// The sign-in's own token cookies (FE-11)
@@ -546,6 +555,9 @@ async function handleProxy({
 				tokens,
 				cookies
 			);
+			// A vault read is of one sign-in: never kept by a cache, so it can't be given to a
+			// request that the check above would refuse (F11.1)
+			if (bound && method === 'GET') res.headers.set('Cache-Control', 'no-store');
 			// The profile names the sign-in it is of, so a page can tell a lookup answered for
 			// another sign-in than its own (F10.2b); so does the workspace lookup a restored tab
 			// checks its session with (F10.5)

@@ -111,22 +111,31 @@ export const TOKENS_RENEWED_HEADER = 'x-sindit-tokens-renewed';
 export const WORKSPACE_REFUSED_HEADER = 'x-sindit-workspace-refused';
 
 /**
- * Header of a vault write (`POST`/`DELETE` under `vault`) naming the proxy sign-in the tab's
- * profile belongs to (the login answer's `signIn`); the proxy forwards the write only if it is
- * the sign-in of the request's own session cookie (F10.2b). Never in a URL or a log.
+ * Header of a page request naming the proxy sign-in the tab's profile belongs to (the login
+ * answer's `signIn`); the proxy forwards a write (any method but GET) or a vault read only if it
+ * is the sign-in of the request's own session cookie (vault writes F10.2b, the others F11.1).
+ * Never in a URL or a log.
  */
 export const SIGN_IN_HEADER = 'x-sindit-sign-in';
 
 /**
- * Header of the proxy's 409 to a vault write whose `SIGN_IN_HEADER` is missing or names another
- * sign-in than the browser's session cookie (another tab signed in since): nothing was sent.
+ * Header of the proxy's 409 to a write or vault read whose `SIGN_IN_HEADER` is missing or names
+ * another sign-in than the browser's session cookie (another tab signed in since): nothing was
+ * sent.
  */
 export const SIGN_IN_CHANGED_HEADER = 'x-sindit-sign-in-changed';
 
-/** Thrown for a vault write the proxy refused because the browser's sign-in is not the tab's. */
+/** What a page says for a request not sent because the browser's sign-in is not the tab's. */
+export const SIGN_IN_CHANGED_MESSAGE =
+	"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.";
+
+/**
+ * Thrown for a write or vault read the proxy refused because the browser's sign-in is not the
+ * tab's (F10.2b, F11.1): nothing was sent.
+ */
 export class SignInChangedError extends SinditError {
 	constructor(url: string) {
-		super("The browser's sign-in is not this tab's", 'SIGN_IN_CHANGED', { url });
+		super(SIGN_IN_CHANGED_MESSAGE, 'SIGN_IN_CHANGED', { url });
 	}
 }
 
@@ -209,7 +218,8 @@ export function failureText(error: unknown): string {
 /**
  * Why a load failed, for a page or panel (F9.1): the message of a failed request (an API
  * client's says the backend's reason, that it is unavailable, or the status; or that the server
- * could not be reached, or the session was renewed); anything else, such as a configuration or
+ * could not be reached, the session was renewed, or the tab's sign-in is no longer the browser's);
+ * anything else, such as a configuration or
  * processing error, has a fixed message.
  */
 export function loadFailureText(error: unknown): string {
@@ -217,6 +227,7 @@ export function loadFailureText(error: unknown): string {
 		error instanceof ApiError ||
 		error instanceof NetworkError ||
 		error instanceof SessionRenewedError ||
+		error instanceof SignInChangedError ||
 		error instanceof AuthError;
 	if (fromRequest && error.message.trim()) return error.message;
 	return UNEXPECTED_ERROR_MESSAGE;

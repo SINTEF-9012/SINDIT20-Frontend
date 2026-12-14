@@ -7,6 +7,7 @@ import * as metamodel from '$apis/sindit-backend/metamodel';
 import * as vault from '$apis/sindit-backend/vault';
 import * as workspace from '$apis/sindit-backend/workspace';
 import { signInCookies } from './harness/sign-in-cookies';
+import { provideTabSignIn } from '$lib/tab-sign-in';
 
 // FE-08: the proxy forwards only known backend paths and methods, after normalising the
 // path; the public health exception is exactly health/live and health/ready.
@@ -62,8 +63,10 @@ function signedOutCookies() {
 // Sends a page request (a URL relative to the frontend) through the proxy handler and
 // returns the response and the mocked backend fetch.
 // Stands for the id of the request's own sign-in in a page request's `x-sindit-sign-in` header
-// (vault writes, F10.2b): replaced by the cookie's `session_id` when sent through the proxy.
+// (writes and vault reads, F10.2b, F11.1): replaced by the cookie's `session_id` when sent through the proxy.
 const OWN_SIGN_IN = 'own-sign-in';
+// The tab's sign-in, which the API clients name in every request (F11.1)
+provideTabSignIn(() => OWN_SIGN_IN);
 
 async function throughProxy(
 	method: Method,
@@ -401,8 +404,8 @@ describe('endpoint query passes through unchanged (FE-12)', () => {
 			{ type_uri: NODE_URI, depth: '2', skip: '5', limit: '20' }
 		]
 	])('%s sends the URI to the backend unchanged', async (_, call, path, params) => {
-		const [{ url, method, body }] = await pageRequests(call);
-		const { res, backendFetch } = await throughProxy(method, url, { body });
+		const [{ url, method, body, headers }] = await pageRequests(call);
+		const { res, backendFetch } = await throughProxy(method, url, { body, headers });
 
 		expect(res.status).toBe(200);
 		const backend = new URL(backendUrl(backendFetch));
