@@ -8,7 +8,14 @@
 	import { getAuthState } from '$lib/components/states/auth.svelte';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
-	import { ApiError, AuthError, failureText, loadFailureText, isStaleResponse } from '$lib/errors';
+	import {
+		ApiError,
+		AuthError,
+		failureText,
+		loadFailureText,
+		isStaleResponse,
+		SignInChangedError
+	} from '$lib/errors';
 	import {
 		KeyIcon,
 		PlusIcon,
@@ -96,23 +103,44 @@
 		return true;
 	}
 
+	/** Says that a write was not sent because the browser's sign-in is not this tab's. */
+	function signInRefused(title: string) {
+		toastState.add(
+			title,
+			"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.",
+			'warning'
+		);
+	}
+
 	/**
 	 * Takes the tab's sign-in when the user starts a write (a save or a delete); the returned check
 	 * tells, right before the write is sent, whether the browser's sign-in is still that one, and
 	 * says so under `refusedTitle` if not. Another tab's sign-in replaces the cookies the proxy
 	 * sends, so the write would reach another account's vault. Without a marker (browser storage
-	 * not writable) a change can't be told, so nothing is sent (F9.4, F10.2).
+	 * not writable) a change can't be told, so nothing is sent (F9.4, F10.2). The proxy checks the
+	 * write's sign-in id as well (F10.2b); a tab that has none (restored from a profile stored
+	 * before sign-in ids) sends nothing and asks to sign in again.
 	 */
 	function signInCheck(refusedTitle: string): () => boolean {
 		const signIn = authState.pinsSignIn;
+		const signInId = authState.signInId;
 		return () => {
-			if (signIn !== null && authState.pinsSignIn === signIn && storedPinsSignIn() === signIn)
+			if (signInId === null) {
+				toastState.add(
+					refusedTitle,
+					"This tab's sign-in could not be confirmed. Sign out and sign in again to change the vault.",
+					'warning'
+				);
+				return false;
+			}
+			if (
+				signIn !== null &&
+				authState.pinsSignIn === signIn &&
+				storedPinsSignIn() === signIn &&
+				authState.signInId === signInId
+			)
 				return true;
-			toastState.add(
-				refusedTitle,
-				"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.",
-				'warning'
-			);
+			signInRefused(refusedTitle);
 			return false;
 		};
 	}
@@ -183,7 +211,7 @@
 		submitting = true;
 		const scope = currentScope();
 		try {
-			await storeSecret(path, value);
+			await storeSecret(path, value, authState.signInId);
 			// Signed out or switched meanwhile: nothing more to show
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Secret Stored', `Secret at "${path}" has been saved.`, 'info');
@@ -199,6 +227,8 @@
 		} catch (err) {
 			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
 			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			// The proxy refused it: the browser's sign-in is another tab's (F10.2b)
+			if (err instanceof SignInChangedError) return signInRefused('Secret Not Saved');
 			toastState.add('Error', `Failed to store secret: ${failureText(err)}`, 'error');
 		} finally {
 			writing = false;
@@ -231,7 +261,7 @@
 		const scope = currentScope();
 		writing = true;
 		try {
-			await deleteSecret(path);
+			await deleteSecret(path, authState.signInId);
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Secret Deleted', `Secret at "${path}" has been deleted.`, 'info');
 			// No list to read again once the page is gone
@@ -239,6 +269,7 @@
 		} catch (err) {
 			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
 			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			if (err instanceof SignInChangedError) return signInRefused('Secret Not Deleted');
 			if (err instanceof ApiError && err.statusCode === 404) {
 				// Deleted meanwhile (another tab) or never stored: the list is read again
 				toastState.add('Secret Not Found', `No secret is stored at "${path}".`, 'warning');

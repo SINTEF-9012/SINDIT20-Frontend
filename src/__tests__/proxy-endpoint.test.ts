@@ -61,16 +61,31 @@ function signedOutCookies() {
 
 // Sends a page request (a URL relative to the frontend) through the proxy handler and
 // returns the response and the mocked backend fetch.
+// Stands for the id of the request's own sign-in in a page request's `x-sindit-sign-in` header
+// (vault writes, F10.2b): replaced by the cookie's `session_id` when sent through the proxy.
+const OWN_SIGN_IN = 'own-sign-in';
+
 async function throughProxy(
 	method: Method,
 	pagePath: string,
-	{ signedIn = true, body }: { signedIn?: boolean; body?: BodyInit | null } = {}
+	{
+		signedIn = true,
+		body,
+		headers
+	}: { signedIn?: boolean; body?: BodyInit | null; headers?: HeadersInit } = {}
 ) {
 	const backendFetch = vi.fn().mockResolvedValue(jsonResponse({ ok: true }));
 	vi.stubGlobal('fetch', backendFetch);
 	const url = new URL(pagePath, 'http://frontend.test');
-	const request = new Request(url, { method, body: method === 'GET' ? undefined : body });
 	const cookies = signedIn ? signedInCookies() : signedOutCookies();
+	const sent = new Headers(headers);
+	if (sent.get('x-sindit-sign-in') === OWN_SIGN_IN)
+		sent.set('x-sindit-sign-in', cookies.get('session_id') ?? '');
+	const request = new Request(url, {
+		method,
+		headers: sent,
+		body: method === 'GET' ? undefined : body
+	});
 	const res = await HANDLERS[method]({ request, cookies, url } as never);
 	return { res, backendFetch };
 }
@@ -88,7 +103,8 @@ async function pageRequests(call: () => Promise<unknown>) {
 	return pageFetch.mock.calls.map(([url, options]) => ({
 		url: url as string,
 		method: ((options as RequestInit | undefined)?.method ?? 'GET') as Method,
-		body: (options as RequestInit | undefined)?.body ?? null
+		body: (options as RequestInit | undefined)?.body ?? null,
+		headers: (options as RequestInit | undefined)?.headers
 	}));
 }
 
@@ -222,7 +238,8 @@ describe('proxy allowlist (FE-08)', () => {
 	it('forwards DELETE vault/secret with its body, logging the path only', async () => {
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		const { res, backendFetch } = await throughProxy('DELETE', '/api/proxy?endpoint=vault/secret', {
-			body: JSON.stringify({ secret_path: 'made-up/path' })
+			body: JSON.stringify({ secret_path: 'made-up/path' }),
+			headers: { 'x-sindit-sign-in': OWN_SIGN_IN }
 		});
 
 		expect(res.status).toBe(200);
@@ -295,8 +312,8 @@ describe('proxy forwards every call the frontend makes (FE-08)', () => {
 		['metamodel.getAllUnits', () => metamodel.getAllUnits()],
 		['metamodel.searchUnits', () => metamodel.searchUnits('degree & more')],
 		['vault.listSecretPaths', () => vault.listSecretPaths()],
-		['vault.storeSecret', () => vault.storeSecret('a/b', 'x+y&z')],
-		['vault.deleteSecret', () => vault.deleteSecret('a/b')],
+		['vault.storeSecret', () => vault.storeSecret('a/b', 'x+y&z', OWN_SIGN_IN)],
+		['vault.deleteSecret', () => vault.deleteSecret('a/b', OWN_SIGN_IN)],
 		['workspace.getWorkspace', () => workspace.getWorkspace()],
 		['workspace.listWorkspaces', () => workspace.listWorkspaces()],
 		['workspace.switchWorkspace', () => workspace.switchWorkspace(NODE_URI)]
@@ -315,9 +332,9 @@ describe('proxy forwards every call the frontend makes (FE-08)', () => {
 	it.each(clientCalls)('%s', async (_, call) => {
 		const requests = await pageRequests(call);
 		expect(requests.length).toBeGreaterThan(0);
-		for (const { url, method, body } of requests) {
+		for (const { url, method, body, headers } of requests) {
 			const asked = new URL(url, 'http://frontend.test').searchParams.get('endpoint') ?? '';
-			const { res, backendFetch } = await throughProxy(method, url, { body });
+			const { res, backendFetch } = await throughProxy(method, url, { body, headers });
 			expect(res.status, `${method} ${url}`).not.toBe(403);
 			expect(res.status, `${method} ${url}`).not.toBe(400);
 			const backend = new URL(backendUrl(backendFetch));
