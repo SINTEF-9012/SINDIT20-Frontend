@@ -5,6 +5,7 @@
 	import LoadError from '$lib/components/load-error.svelte';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { confirmDialog } from '$lib/utils/confirm';
+	import { secretPathProblem } from '$lib/utils/vault-path';
 	import { getAuthState } from '$lib/components/states/auth.svelte';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
@@ -149,6 +150,13 @@
 		const path = newPath.trim();
 		const value = newValue;
 		if (!path || !value || writing) return;
+		// A path the backend's rules refuse is not sent, nor looked up; the input stays as typed
+		// (F11.6)
+		const problem = secretPathProblem(path);
+		if (problem) {
+			toastState.add('Secret Not Saved', `${problem}.`, 'warning');
+			return;
+		}
 		const sameSignIn = signInCheck('Secret Not Saved');
 		// Another tab signed in already: no lookup in that account's vault either
 		if (!sameSignIn()) return;
@@ -385,9 +393,14 @@
 								name="secret-path"
 								type="text"
 								bind:value={newPath}
-								placeholder="/path/to/secret"
+								placeholder="path/to/secret"
+								aria-describedby="secret-path-hint"
 								class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
 							/>
+							<p id="secret-path-hint" class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+								Segments separated by /, no leading or trailing slash (for example
+								<span class="font-mono">mqtt/broker</span>).
+							</p>
 						</div>
 						<div>
 							<label
