@@ -219,8 +219,16 @@
 		if (authState.signInAfterUpdate) {
 			signInNotice = SIGN_IN_AFTER_UPDATE;
 			showSignInModal = true;
+			// Released at the start page only; if the navigation fails, the start page is loaded
+			// (the notice goes then: the profile is already removed)
 			if (holdPage)
-				Promise.resolve(goto('/', { replaceState: true })).finally(() => (holdPage = false));
+				Promise.resolve(goto('/', { replaceState: true })).then(
+					() => {
+						if (window.location.pathname === '/') holdPage = false;
+						else loadPage('/');
+					},
+					() => loadPage('/')
+				);
 		}
 	});
 
@@ -271,6 +279,7 @@
 				// The password is not kept once it has been used
 				signInPassword = '';
 				signInNotice = '';
+				holdPage = false;
 				showSignInModal = false;
 				goto('/workspaces');
 			} else {

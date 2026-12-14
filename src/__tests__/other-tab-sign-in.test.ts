@@ -369,10 +369,29 @@ describe('a profile stored before this version (F11.5)', () => {
 		// The page of the URL the tab loaded doesn't mount (nor send its requests) on the way
 		expect(onStates).not.toHaveBeenCalled();
 
+		window.history.replaceState(null, '', '/');
 		navigation.resolve();
 		await waitFor(() => expect(onStates).toHaveBeenCalledTimes(1));
 		expect(dialog()?.textContent).toContain(NOTICE);
+		expect(loadPage).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		['fails', () => Promise.reject(new Error('navigation failed'))],
+		['ends elsewhere', () => Promise.resolve()]
+	])(
+		'loads the start page, still not mounting that page, when the navigation %s',
+		async (_, nav) => {
+			window.history.replaceState(null, '', '/vault');
+			localStorage.setItem(KEY, entry('user-a'));
+			vi.mocked(goto).mockImplementationOnce(nav);
+			const onStates = vi.fn();
+			({ container } = render(LayoutHarness, { props: { onStates } }));
+			await waitFor(() => expect(loadPage).toHaveBeenCalledWith('/'));
+			expect(loadPage).toHaveBeenCalledTimes(1);
+			expect(onStates).not.toHaveBeenCalled();
+		}
+	);
 
 	it('drops the notice once the sign-in succeeds', async () => {
 		localStorage.setItem(KEY, entry('user-a'));

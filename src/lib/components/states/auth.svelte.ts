@@ -110,6 +110,9 @@ export function storedProfileUsername(): string | null {
 	}
 }
 
+const STORAGE_REFUSED =
+	'This browser could not store the sign-in (its site storage is not writable). Please allow it and sign in again.';
+
 export class AuthState {
 	user = writable<AuthUser | null>(null);
 	isAuthenticated = writable<boolean>(false);
@@ -202,6 +205,8 @@ export class AuthState {
 		this.attemptedSignIn = browser ? startPinsSignIn() : null;
 		this.signingIn = true;
 		try {
+			// Without a stored marker the profile couldn't be stored either (F11.5): no login is sent
+			if (browser && !this.attemptedSignIn) throw new Error(STORAGE_REFUSED);
 			// Call backend API for authentication (login endpoint)
 			const res = await fetch('/api/proxy?endpoint=login', {
 				method: 'POST',
@@ -274,10 +279,11 @@ export class AuthState {
 			// earlier profile and took the first id) doesn't take this session for its own. A profile
 			// stored without it would count as signed out (F11.5), so the sign-in fails without it.
 			const marker = browser ? startPinsSignIn() : null;
-			if (browser && !marker)
-				throw new Error(
-					'This browser could not store the sign-in (its site storage is not writable). Please allow it and sign in again.'
-				);
+			if (browser && !marker) {
+				// The proxy has signed in already: that sign-in ends too
+				await this.sendLogout(signInId);
+				throw new Error(STORAGE_REFUSED);
+			}
 			this.user.set(user);
 			this.signInId = signInId;
 			this.isAuthenticated.set(true);
@@ -463,6 +469,11 @@ export class AuthState {
 	 */
 	private async endEarlierSession(signIn: string | null) {
 		if (!signIn && storedEntrySignIn() !== null) return;
+		await this.sendLogout(signIn);
+	}
+
+	// A logout that names the sign-in to end (the proxy ends only that one), or by the cookies alone
+	private async sendLogout(signIn: string | null) {
 		try {
 			await fetch('/api/proxy?endpoint=logout', {
 				method: 'POST',

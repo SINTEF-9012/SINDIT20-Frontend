@@ -567,6 +567,33 @@ describe('a browser session no tab shows is signed out (F10.5, decision D1)', ()
 		expect(localStorage.getItem(PROFILE)).toBe(current);
 	});
 
+	it('ends the proxy sign-in when its marker cannot be stored after the login (F11.5)', async () => {
+		const setItem = Storage.prototype.setItem;
+		let markerWrites = 0;
+		const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+			this: Storage,
+			key: string,
+			value: string
+		) {
+			// The marker written before the login is stored; the one after it is refused
+			if (key === MARKER && ++markerWrites === 2) throw new Error('QuotaExceededError');
+			setItem.call(this, key, value);
+		});
+		let tab!: AuthState;
+		try {
+			tab = new AuthState();
+			await tab.signIn('bob', PASSWORD);
+		} finally {
+			refused.mockRestore();
+		}
+		expect(get(tab.isAuthenticated)).toBe(false);
+		expect(errorOf(tab)).toMatch(/could not store the sign-in/);
+		expect(localStorage.getItem(PROFILE)).toBeNull();
+		// The proxy's sign-in made by the login is ended, named by its id: no session is left
+		expect(logouts()).toBe(1);
+		expect(tokenCookies()).toEqual([]);
+	});
+
 	it('restores a current profile without asking to sign in again (F11.5)', async () => {
 		await signedInTab('bob');
 		const restored = loadTab();

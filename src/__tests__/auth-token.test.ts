@@ -432,7 +432,7 @@ describe('AuthState (FE-07)', () => {
 		expect(localStorage.getItem('sindit_canvas_pins:bob:ws')).not.toBeNull();
 	});
 
-	it('removes the earlier marker when the new one cannot be written (F10.2)', async () => {
+	it('removes the earlier marker and sends no login when the new one cannot be written (F10.2, F11.5)', async () => {
 		localStorage.setItem('sindit_canvas_pins_signin', 'older');
 		const setItem = Storage.prototype.setItem;
 		const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
@@ -457,7 +457,9 @@ describe('AuthState (FE-07)', () => {
 			const auth = await newAuthState();
 			await auth.signIn('alice', 'pw');
 
-			expect(markerAtLogin).toBeNull();
+			// No login: its profile could not be stored with a marker
+			expect(markerAtLogin).toBe('not sent');
+			expect(localStorage.getItem('sindit_canvas_pins_signin')).toBeNull();
 			expect(auth.pinsSignIn).toBeNull();
 			// A profile without its marker would count as signed out (F11.5): the sign-in fails
 			// and stores none
