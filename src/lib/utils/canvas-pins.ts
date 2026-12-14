@@ -121,12 +121,15 @@ export function ensurePinsSignIn(): string | null {
 	return storedPinsSignIn() ?? startPinsSignIn();
 }
 
-/** Removes every user's stored pins and the sign-in id (on sign-out). */
-export function clearStoredPins(): void {
+/**
+ * Removes every user's stored pins and the sign-in id (on sign-out); `keepSignIn` leaves the id,
+ * e.g. of another tab's sign-in under way.
+ */
+export function clearStoredPins(keepSignIn = false): void {
 	const store = storage();
 	if (!store) return;
 	try {
-		store.removeItem(SIGN_IN_KEY);
+		if (!keepSignIn) store.removeItem(SIGN_IN_KEY);
 		const keys: string[] = [];
 		for (let i = 0; i < store.length; i++) {
 			const key = store.key(i);

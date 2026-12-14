@@ -168,7 +168,13 @@ describe('AuthState (FE-07)', () => {
 			expect(value).not.toContain(TOKEN);
 		}
 		const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-		expect(Object.keys(saved).sort()).toEqual(['email', 'full_name', 'signIn', 'username']);
+		expect(Object.keys(saved).sort()).toEqual([
+			'email',
+			'full_name',
+			'marker',
+			'signIn',
+			'username'
+		]);
 		expect(saved.signIn).toBe(SIGN_IN_ID);
 		setItem.mockRestore();
 	});
@@ -194,7 +200,8 @@ describe('AuthState (FE-07)', () => {
 		expect(isAuthenticated).toBe(true);
 		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
 			username: 'alice',
-			signIn: SIGN_IN_ID
+			signIn: SIGN_IN_ID,
+			marker: localStorage.getItem('sindit_canvas_pins_signin')
 		});
 	});
 
@@ -498,7 +505,8 @@ describe('AuthState (FE-07)', () => {
 				expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(auth.pinsSignIn);
 				expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
 					username: 'bob',
-					signIn: SIGN_IN_ID
+					signIn: SIGN_IN_ID,
+					marker: localStorage.getItem('sindit_canvas_pins_signin')
 				});
 			} else {
 				// As a 401 without the attempt: the browser's profile, pins and id go
