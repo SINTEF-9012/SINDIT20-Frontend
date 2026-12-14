@@ -36,6 +36,7 @@
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { getAllDataTypes, getAllUnits, searchUnits } from '$apis/sindit-backend/metamodel';
 	import UriCombobox from '$lib/components/uri-combobox.svelte';
+	import LookupFailed from '$lib/components/lookup-failed.svelte';
 	import { focusOnMount } from '$lib/utils/focus';
 	import {
 		jsonWithoutBlankKey,
@@ -44,7 +45,7 @@
 		withStringKey,
 		withoutBlankKey
 	} from '$lib/utils/json-key';
-	import { failureText } from '$lib/errors';
+	import { failureText, lookupFailureText } from '$lib/errors';
 	import type {
 		AbstractAssetProperty,
 		AbstractRelationship,
@@ -214,12 +215,54 @@
 	let availableDataTypes: ReturnedDataTypeAllDataTypes[] = [];
 	let availableUnits: ReturnedDataTypeAllUnits[] = [];
 
-	async function loadMetamodel() {
+	// Why a list could not be loaded, or a unit field's latest search failed: a hint under the
+	// field, whose URI can still be typed (F10.1)
+	let dataTypesFailure: string | null = null;
+	let unitsFailure: string | null = null;
+	let propUnitSearchFailure: string | null = null;
+	let relUnitSearchFailure: string | null = null;
+
+	/** Starts a load; the check it returns says whether it is still the latest, in its scope. */
+	function loadCounter() {
+		let latest = 0;
+		return () => {
+			const load = ++latest;
+			const scope = currentScope();
+			return () => load === latest && isCurrentScope(scope);
+		};
+	}
+	const startDataTypesLoad = loadCounter();
+	const startUnitsLoad = loadCounter();
+
+	async function loadDataTypes() {
+		const current = startDataTypesLoad();
 		try {
-			[availableDataTypes, availableUnits] = await Promise.all([getAllDataTypes(), getAllUnits()]);
-		} catch {
-			// Non-critical — user can still type URIs manually
+			const dataTypes = await getAllDataTypes();
+			if (!current()) return;
+			availableDataTypes = dataTypes;
+			dataTypesFailure = null;
+		} catch (error) {
+			if (current()) dataTypesFailure = lookupFailureText(error);
 		}
+	}
+
+	async function loadUnits() {
+		const current = startUnitsLoad();
+		try {
+			const units = await getAllUnits();
+			if (!current()) return;
+			availableUnits = units;
+			unitsFailure = null;
+		} catch (error) {
+			if (current()) unitsFailure = lookupFailureText(error);
+		}
+	}
+
+	// Each list on its own: a field shows its suggestions, or why they are missing, as soon as
+	// its own list answers
+	function loadMetamodel() {
+		void loadDataTypes();
+		void loadUnits();
 	}
 
 	// A metamodel item may come without a label (or name): its URI stands in for it
@@ -237,6 +280,12 @@
 		uri: u.uri,
 		label: `${labelOrUri(u.prefName, u.uri)}${u.code ? ' [' + u.code + ']' : ''}`
 	}));
+
+	// A unit field's failed search says why; else a failed list of units
+	$: propUnitHint = propUnitSearchFailure ?? unitsFailure;
+	$: relUnitHint = relUnitSearchFailure ?? unitsFailure;
+	const searchFailureText = (failure: { error: unknown } | null) =>
+		failure ? lookupFailureText(failure.error) : null;
 
 	// Adapter: unit search function for UriCombobox (uses backend search endpoint)
 	async function unitSearchFn(q: string): Promise<Array<{ uri: string; label: string }>> {
@@ -1227,6 +1276,9 @@
 		prevPanelType = $rightPanelState.type;
 		prevPanelMode = $rightPanelState.mode;
 		prevPanelData = $rightPanelState.data;
+		// A search of the form shown before says nothing about this one
+		propUnitSearchFailure = null;
+		relUnitSearchFailure = null;
 		if ($rightPanelState.type === 'node') {
 			focusFirstField = true;
 			allConnections = connectionsState.getAllConnectionNodes();
@@ -1237,7 +1289,7 @@
 				.getAllVisualizableNodes()
 				.filter((n) => isVisualizablePropertyType(n.nodeType));
 			loadWorkspacePrefix();
-			if (availableDataTypes.length === 0) loadMetamodel();
+			if (availableDataTypes.length === 0 || availableUnits.length === 0) loadMetamodel();
 			if ($rightPanelState.mode === 'update' && $rightPanelState.data) {
 				// Pre-fill from existing node data
 				prefillFormFromNode($rightPanelState.data as NodeFormData);
@@ -1524,7 +1576,16 @@
 								bind:value={propertyDataTypeUri}
 								staticItems={dataTypeItems}
 								placeholder="urn:samm:org.eclipse.esmf.samm:unit:2.1.0#..."
+								describedBy={dataTypesFailure ? 'rp-prop-datatype-lookup' : undefined}
 							/>
+							{#if dataTypesFailure}
+								<LookupFailed
+									id="rp-prop-datatype-lookup"
+									what="Data types"
+									reason={dataTypesFailure}
+									typed="a URI"
+								/>
+							{/if}
 						</div>
 						<div class="field">
 							<label for="rp-prop-unit" class="field-label">Unit URI</label>
@@ -1534,7 +1595,17 @@
 								staticItems={unitItems}
 								searchFn={unitSearchFn}
 								placeholder="Search by name, e.g. metre, pascal..."
+								onSearchEnd={(failure) => (propUnitSearchFailure = searchFailureText(failure))}
+								describedBy={propUnitHint ? 'rp-prop-unit-lookup' : undefined}
 							/>
+							{#if propUnitHint}
+								<LookupFailed
+									id="rp-prop-unit-lookup"
+									what="Units"
+									reason={propUnitHint}
+									typed="a URI"
+								/>
+							{/if}
 						</div>
 						<div class="field">
 							<label for="rp-prop-semantic" class="field-label">Semantic ID URI</label>
@@ -1863,7 +1934,17 @@
 								staticItems={unitItems}
 								searchFn={unitSearchFn}
 								placeholder="Search by name, e.g. metre, pascal..."
+								onSearchEnd={(failure) => (relUnitSearchFailure = searchFailureText(failure))}
+								describedBy={relUnitHint ? 'rp-rel-unit-lookup' : undefined}
 							/>
+							{#if relUnitHint}
+								<LookupFailed
+									id="rp-rel-unit-lookup"
+									what="Units"
+									reason={relUnitHint}
+									typed="a URI"
+								/>
+							{/if}
 						</div>
 					</div>
 

@@ -12,6 +12,7 @@ import {
 } from '$lib/stores';
 import { resetSessionState, type SessionStates } from '$lib/session-state';
 import { SessionRenewedError } from '$lib/errors';
+import { SERVICE_UNAVAILABLE_MESSAGE, readFailed } from '$apis/sindit-backend/failure';
 
 // Live values on the canvas (F8.2, decision 25): while the canvas is open and the tab visible,
 // the streaming properties' values are read again (one request) and shown in the stores, the
@@ -292,6 +293,29 @@ describe('live values on the canvas (F8.2)', () => {
 			window.removeEventListener('sindit:unauthorized', unauthorized);
 		}
 	});
+	it.each([
+		[
+			'503',
+			() =>
+				new Response(JSON.stringify({ detail: 'GraphDB at 10.0.0.5 refused' }), { status: 503 }),
+			SERVICE_UNAVAILABLE_MESSAGE
+		],
+		[
+			'a text detail',
+			() => new Response(JSON.stringify({ detail: 'Graph store is busy' }), { status: 500 }),
+			'Graph store is busy'
+		]
+	])('says why the last read failed (F10.1, %s)', async (_name, answer, reason) => {
+		await openWithTemperature(21.5);
+		backend.getNodesByClass.mockImplementation(async () => {
+			throw await readFailed(answer(), '/api/proxy?endpoint=kg/nodes_by_class');
+		});
+		await waitFor(() =>
+			expect(notice()).toBe(`Live values could not be updated; trying again. ${reason}`)
+		);
+		expect(notice()).not.toMatch(/10\.0\.0\.5|api\/proxy|endpoint/);
+	});
+
 	it('reads no more, and drops an answer, once another tab replaced the browser’s sign-in', async () => {
 		// The page's sign-in, as the browser holds it
 		localStorage.setItem('sindit_canvas_pins_signin', 'sign-in-1');

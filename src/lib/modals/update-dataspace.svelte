@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
-	import { failureText, isStaleResponse } from '$lib/errors';
+	import { failureText, isStaleResponse, lookupFailureText } from '$lib/errors';
+	import LookupFailed from '$lib/components/lookup-failed.svelte';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
@@ -21,6 +22,8 @@
 
 	let dataspace: DataspaceManagement | null = null;
 	let vaultPaths: string[] = [];
+	// Why the vault's paths could not be listed: a hint under the path fields (F10.1)
+	let vaultPathsFailure: string | null = null;
 	// A previously saved value the backend doesn't understand (e.g. "api_key"), kept
 	// selectable so opening and saving the modal doesn't silently change it.
 	let legacyAuthType = '';
@@ -59,8 +62,9 @@
 		try {
 			const result = await listSecretPaths();
 			vaultPaths = result.secret_paths ?? [];
-		} catch (_) {
-			// non-critical
+		} catch (err) {
+			// The paths can still be typed
+			vaultPathsFailure = lookupFailureText(err);
 		}
 	});
 
@@ -245,7 +249,16 @@
 						bind:value={form.authenticationKeyPath}
 						placeholder="/path/to/key"
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						aria-describedby={vaultPathsFailure ? 'upd-ds-auth-key-lookup' : undefined}
 					/>
+					{#if vaultPathsFailure}
+						<LookupFailed
+							id="upd-ds-auth-key-lookup"
+							what="Vault paths"
+							reason={vaultPathsFailure}
+							typed="a path"
+						/>
+					{/if}
 				{/if}
 			</div>
 
@@ -313,7 +326,16 @@
 						bind:value={form.sinditCallbackKeyPath}
 						placeholder="/path/to/callback-key"
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						aria-describedby={vaultPathsFailure ? 'upd-ds-callback-key-lookup' : undefined}
 					/>
+					{#if vaultPathsFailure}
+						<LookupFailed
+							id="upd-ds-callback-key-lookup"
+							what="Vault paths"
+							reason={vaultPathsFailure}
+							typed="a path"
+						/>
+					{/if}
 				{/if}
 			</div>
 		</div>
