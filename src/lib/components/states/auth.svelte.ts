@@ -52,22 +52,44 @@ function markerOf(value: unknown): string | null {
 	return typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : null;
 }
 
-// The sign-in a profile belongs to: the proxy's id, or for a profile stored without one (before
-// F10.2b) its username, so another user's profile replacing it counts as another sign-in
-function signInKey(user: AuthUser, signIn: string | null): string {
-	return signIn ?? `profile:${user.username}`;
+interface StoredEntry {
+	user: AuthUser;
+	signIn: string;
+	marker: string;
 }
 
-/** The sign-in a stored profile entry belongs to (`signInKey`), or null for no profile. */
-function entrySignIn(saved: string | null): string | null {
+/**
+ * A stored profile entry with the proxy's sign-in id and the sign-in marker, or null. An entry
+ * stored before sign-in ids (F10.2b) or markers (F10.5) lacks one of them and counts as signed out
+ * (F11.5, owner decision 2026-12-14): its session can't be checked against the proxy's.
+ */
+function parseEntry(saved: string | null): StoredEntry | null {
 	if (!saved) return null;
 	try {
 		const value = JSON.parse(saved);
 		const user = toProfile(value);
-		return user ? signInKey(user, signInIdOf(value?.signIn)) : null;
+		const signIn = signInIdOf(value?.signIn);
+		const marker = markerOf(value?.marker);
+		return user && signIn && marker ? { user, signIn, marker } : null;
 	} catch {
 		return null;
 	}
+}
+
+// A stored entry that holds a profile but isn't complete (stored before sign-in ids or markers):
+// the proxy's sign-in id it names, if any; null for no profile at all
+function olderEntry(saved: string): { signIn: string | null } | null {
+	try {
+		const value = JSON.parse(saved);
+		return toProfile(value) ? { signIn: signInIdOf(value?.signIn) } : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The proxy's sign-in id of a stored profile entry, or null for none (or one stored before). */
+function entrySignIn(saved: string | null): string | null {
+	return parseEntry(saved)?.signIn ?? null;
 }
 
 function storedEntrySignIn(): string | null {
@@ -82,11 +104,14 @@ function storedEntrySignIn(): string | null {
 export function storedProfileUsername(): string | null {
 	try {
 		const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem(STORAGE_KEY);
-		return saved ? (toProfile(JSON.parse(saved))?.username ?? null) : null;
+		return parseEntry(saved)?.user.username ?? null;
 	} catch {
 		return null;
 	}
 }
+
+const STORAGE_REFUSED =
+	'This browser could not store the sign-in (its site storage is not writable). Please allow it and sign in again.';
 
 export class AuthState {
 	user = writable<AuthUser | null>(null);
@@ -117,9 +142,14 @@ export class AuthState {
 	// Told when another tab signs in or out (F10.5); a change seen during this tab's own sign-in
 	// attempt is checked once the attempt has ended
 	private otherSignIn: (() => void) | null = null;
-	// The sign-in marker stored with the restored profile (null: none stored, as before F10.5)
+	// The sign-in marker stored with the restored profile (null: no profile restored)
 	private profileMarker: string | null = null;
 	private checkAfterAttempt = false;
+	/**
+	 * The page loaded with a profile stored before sign-in ids or markers, which counts as signed
+	 * out (F11.5): the layout shows the sign-in dialog and says that a new sign-in is needed.
+	 */
+	signInAfterUpdate = false;
 
 	constructor() {
 		this.toastState = getToastState();
@@ -127,18 +157,9 @@ export class AuthState {
 		if (browser) {
 			const savedUser = localStorage.getItem(STORAGE_KEY);
 			if (savedUser) {
-				let user: AuthUser | null = null;
-				let signIn: string | null = null;
-				let marker: string | null = null;
-				try {
-					const saved = JSON.parse(savedUser);
-					user = toProfile(saved);
-					signIn = signInIdOf(saved?.signIn);
-					marker = markerOf(saved?.marker);
-				} catch {
-					// Not valid JSON: the entry is removed below
-				}
-				if (user) {
+				const entry = parseEntry(savedUser);
+				if (entry) {
+					const { user, signIn, marker } = entry;
 					const profile = storedEntry(user, signIn, marker);
 					if (profile !== savedUser) {
 						// Rewrite the entry so a token saved by an earlier version is dropped
@@ -150,17 +171,23 @@ export class AuthState {
 						}
 					}
 					this.user.set(user);
-					// An entry stored before sign-in ids has none: vault writes are refused until the
-					// user signs in again
 					this.signInId = signIn;
-					this.profileMarker = signIn ? marker : null;
+					this.profileMarker = marker;
 					this.pinsSignIn = ensurePinsSignIn();
 					// No write until a lookup names the active workspace
 					restoreLogin();
 					// Validate the session cookie before setting authenticated
 					this.validateSession();
 				} else {
+					// A profile stored before sign-in ids or markers counts as signed out (F11.5): it is
+					// removed, its proxy session ended, and the page asks to sign in again. Other tabs
+					// take its removal for no change. Not JSON or no profile: removed, nothing else.
+					const older = olderEntry(savedUser);
 					localStorage.removeItem(STORAGE_KEY);
+					if (older) {
+						this.signInAfterUpdate = true;
+						void this.endEarlierSession(older.signIn);
+					}
 				}
 			}
 		}
@@ -178,6 +205,8 @@ export class AuthState {
 		this.attemptedSignIn = browser ? startPinsSignIn() : null;
 		this.signingIn = true;
 		try {
+			// Without a stored marker the profile couldn't be stored either (F11.5): no login is sent
+			if (browser && !this.attemptedSignIn) throw new Error(STORAGE_REFUSED);
 			// Call backend API for authentication (login endpoint)
 			const res = await fetch('/api/proxy?endpoint=login', {
 				method: 'POST',
@@ -246,15 +275,22 @@ export class AuthState {
 					'Another sign-in in this browser replaced this one. Please reload the page.'
 				);
 			}
+			// A fresh id together with the new profile: a tab loaded before (which restored the
+			// earlier profile and took the first id) doesn't take this session for its own. A profile
+			// stored without it would count as signed out (F11.5), so the sign-in fails without it.
+			const marker = browser ? startPinsSignIn() : null;
+			if (browser && !marker) {
+				// The proxy has signed in already: that sign-in ends too
+				await this.sendLogout(signInId);
+				throw new Error(STORAGE_REFUSED);
+			}
 			this.user.set(user);
 			this.signInId = signInId;
 			this.isAuthenticated.set(true);
 			if (browser) {
-				// A fresh id together with the new profile: a tab loaded before (which restored the
-				// earlier profile and took the first id) doesn't take this session for its own
-				this.pinsSignIn = startPinsSignIn();
-				this.profileMarker = this.pinsSignIn;
-				localStorage.setItem(STORAGE_KEY, storedEntry(user, signInId, this.pinsSignIn));
+				this.pinsSignIn = marker;
+				this.profileMarker = marker;
+				localStorage.setItem(STORAGE_KEY, storedEntry(user, signInId, marker));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
 		} catch (err) {
@@ -279,8 +315,9 @@ export class AuthState {
 	 * (`sindit_auth_user`) no longer belongs to the sign-in this tab shows (F10.5). The entry is
 	 * written once per successful sign-in, together with the proxy's id of it, and removed on
 	 * sign-out: a failed or overtaken attempt doesn't change it, a tab that loads and rewrites the
-	 * same sign-in's entry is ignored, and `storage` events come from other tabs only, so this
-	 * tab's own sign-in or sign-out never calls it. During this tab's own sign-in attempt the
+	 * same sign-in's entry is ignored (so is removing or writing a profile stored before sign-in
+	 * ids or markers while this tab shows none: it counts as signed out, F11.5), and `storage`
+	 * events come from other tabs only, so this tab's own sign-in or sign-out never calls it. During this tab's own sign-in attempt the
 	 * check waits until the attempt has ended (reloading then could take the earlier profile for
 	 * the attempt's new session). Returns a function that stops watching.
 	 */
@@ -301,15 +338,14 @@ export class AuthState {
 		};
 	}
 
-	// The browser's stored sign-in no longer the one this tab shows (`signInKey`; null when signed
-	// out): tell the watcher
+	// The browser's stored sign-in no longer the one this tab shows (its proxy id; null when signed
+	// out, or for a profile stored before sign-in ids or markers): tell the watcher
 	private checkOtherTabs() {
 		if (this.signingIn) {
 			this.checkAfterAttempt = true;
 			return;
 		}
-		const user = get(this.user);
-		const shown = user ? signInKey(user, this.signInId) : null;
+		const shown = get(this.user) ? this.signInId : null;
 		if (storedEntrySignIn() !== shown) this.otherSignIn?.();
 	}
 
@@ -421,6 +457,32 @@ export class AuthState {
 		localStorage.removeItem(STORAGE_KEY);
 		clearStoredPins(keepSignIn);
 		return true;
+	}
+
+	/**
+	 * Ends the proxy session of a profile stored before this version, once, when the page drops it
+	 * (F11.5, owner decision 2026-12-14, round 1 of !67): a logout that names the profile's sign-in
+	 * id if it has one (the proxy ends only that sign-in), else one by the cookies alone. That one
+	 * is not sent once another tab has stored a current profile (its sign-in holds the cookies);
+	 * a sign-in of another tab still on its way can be ended (accepted: the user signs in again).
+	 * A failure changes nothing: the page shows the sign-in dialog either way.
+	 */
+	private async endEarlierSession(signIn: string | null) {
+		if (!signIn && storedEntrySignIn() !== null) return;
+		await this.sendLogout(signIn);
+	}
+
+	// A logout that names the sign-in to end (the proxy ends only that one), or by the cookies alone
+	private async sendLogout(signIn: string | null) {
+		try {
+			await fetch('/api/proxy?endpoint=logout', {
+				method: 'POST',
+				credentials: 'same-origin',
+				...(signIn ? { headers: { [SIGN_IN_HEADER]: signIn } } : {})
+			});
+		} catch {
+			// Not ended: the session ends at its expiry or the next sign-in
+		}
 	}
 
 	// This tab shows no sign-in; the browser's storage is left alone

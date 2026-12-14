@@ -14,6 +14,7 @@ import {
 	type SessionStates
 } from '$lib/session-state';
 import { WORKSPACE_REFUSED_HEADER } from '$lib/errors';
+import { storedProfile } from './harness/stored-profile';
 
 // A workspace per browser tab (X-06, decision 12 as changed 2026-12-08): each tab keeps its
 // workspace and sends it with every request as `X-Workspace`; a new tab starts at the default;
@@ -333,7 +334,7 @@ describe('a workspace the backend refuses (X-06)', () => {
 	let states!: SessionStates;
 
 	async function openSignedIn() {
-		localStorage.setItem('sindit_auth_user', JSON.stringify({ username: 'user-a' }));
+		localStorage.setItem('sindit_auth_user', storedProfile({ username: 'user-a' }));
 		render(LayoutHarness, { props: { onStates: (s: SessionStates) => (states = s) } });
 	}
 

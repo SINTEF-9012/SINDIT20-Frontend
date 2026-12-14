@@ -18,6 +18,7 @@ import {
 	type SessionStates
 } from '$lib/session-state';
 import { writable } from 'svelte/store';
+import { storedProfile } from './harness/stored-profile';
 
 // Every API call goes through authenticatedFetch, which ties its answer to the session scope
 // and the sign-in it was sent in (FE-04, FE-05): an answer from an earlier scope is not
@@ -61,7 +62,7 @@ beforeEach(() => {
 	vi.stubGlobal('fetch', fetchMock);
 	unauthorized = vi.fn();
 	window.addEventListener('sindit:unauthorized', unauthorized);
-	localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-b' }));
+	localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'user-b' }));
 	// A sign-in (`startLogin`) leaves the workspace unconfirmed until a lookup; these tests
 	// start with it confirmed
 	setWorkspaceUnconfirmed(false);
