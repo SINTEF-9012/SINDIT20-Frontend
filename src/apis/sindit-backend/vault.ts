@@ -1,5 +1,6 @@
 import { authenticatedFetch } from '$lib/api-client';
 import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
+import { secretExistsError } from '$apis/sindit-backend/create-only';
 import { SIGN_IN_CHANGED_HEADER, SIGN_IN_HEADER, SignInChangedError } from '$lib/errors';
 
 const API_BASE_URL = '/api/proxy';
@@ -25,19 +26,33 @@ export async function listSecretPaths(): Promise<{ secret_paths: string[] }> {
 	return response.json();
 }
 
+/**
+ * Stores a secret at `secretPath`, replacing one stored there. With `createOnly` (F13.1, backend
+ * B8.1) a stored secret is kept instead: the backend checks and writes in one step and answers
+ * 409, thrown as SecretExistsError. A backend before B8.1 ignores the option and replaces.
+ */
 export async function storeSecret(
 	secretPath: string,
 	secretValue: string,
-	signIn: string | null
+	signIn: string | null,
+	options: { createOnly?: boolean } = {}
 ): Promise<{ result: boolean }> {
 	// Secret goes in the body, never the URL: URLs are written to access logs.
 	const url = `${API_BASE_ENDPOINT}/secret`;
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
 		headers: writeHeaders(signIn),
-		body: JSON.stringify({ secret_path: secretPath, secret_value: secretValue })
+		body: JSON.stringify({
+			secret_path: secretPath,
+			secret_value: secretValue,
+			...(options.createOnly ? { create_only: true } : {})
+		})
 	});
 	if (!response.ok) {
+		if (options.createOnly) {
+			const exists = await secretExistsError(response, url);
+			if (exists) throw exists;
+		}
 		throw await writeFailed(response, url);
 	}
 	return response.json();
