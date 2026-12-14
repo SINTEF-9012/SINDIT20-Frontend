@@ -7,6 +7,7 @@ import { ApiError, AuthError, StaleResponseError } from '$lib/errors';
 
 // The vault page deletes a secret after a confirmation that names its path (F9.4), keeps spaces in a secret value (FE-32), asks before replacing a stored path
 // (FE-33), masks the next secret after a save (FE-49) and drops an older list response (FE-50).
+// It sends a save or a delete only while the browser's sign-in is the tab's (F9.4, F10.2).
 // The vault API is mocked; the values are made up.
 
 const api = vi.hoisted(() => ({
@@ -27,7 +28,13 @@ let toastMessages: () => string[];
 let authState: { pinsSignIn: string | null };
 let unmount: () => void;
 
-function open() {
+const SIGN_IN_KEY = 'sindit_canvas_pins_signin';
+
+// The browser's sign-in marker when the page opens, taken as the tab's sign-in (made up; null:
+// none stored)
+function open(signIn: string | null = 'sign-in-1') {
+	if (signIn) localStorage.setItem(SIGN_IN_KEY, signIn);
+	else localStorage.removeItem(SIGN_IN_KEY);
 	({ container, unmount } = render(SessionHarness, {
 		props: {
 			page: VaultPage,
@@ -47,6 +54,7 @@ function open() {
 			}
 		}
 	}));
+	authState.pinsSignIn = signIn;
 }
 
 const modals = () => get(modalStore);
@@ -77,6 +85,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
+	localStorage.removeItem(SIGN_IN_KEY);
 });
 
 describe('vault page', () => {
@@ -369,18 +378,11 @@ describe('vault page: delete a secret (F9.4)', () => {
 			`button[aria-label="Delete the secret at ${path}"]`
 		) as HTMLButtonElement;
 
-	// The browser's sign-in, as a signed-in tab holds it (made up)
 	async function openWith(paths: string[], signIn: string | null = 'sign-in-1') {
-		if (signIn) localStorage.setItem('sindit_canvas_pins_signin', signIn);
 		api.listSecretPaths.mockResolvedValue({ secret_paths: paths });
-		open();
-		authState.pinsSignIn = signIn;
+		open(signIn);
 		await waitFor(() => expect(container.textContent).toContain(paths[0]));
 	}
-
-	afterEach(() => {
-		localStorage.removeItem('sindit_canvas_pins_signin');
-	});
 
 	it('asks first, naming the path and what stops working, and deletes only when confirmed', async () => {
 		await openWith(['mqtt/broker', 'opcua/server']);
@@ -465,7 +467,7 @@ describe('vault page: delete a secret (F9.4)', () => {
 		await fireEvent.click(deleteButton('mqtt/broker'));
 		await waitFor(() => expect(modals()).toHaveLength(1));
 		// Another tab signs in: the cookies the proxy sends are that sign-in's now
-		localStorage.setItem('sindit_canvas_pins_signin', 'sign-in-2');
+		localStorage.setItem(SIGN_IN_KEY, 'sign-in-2');
 		modals()[0].response!(true);
 		await new Promise((r) => setTimeout(r, 0));
 
@@ -556,5 +558,88 @@ describe('vault page: delete a secret (F9.4)', () => {
 		await new Promise((r) => setTimeout(r, 0));
 
 		expect(api.listSecretPaths).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('vault page: a save checks the sign-in (F10.2)', () => {
+	const notSaved =
+		"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.";
+
+	it('sends no save of a new path after another tab signed in', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm('opcua/server', 'made-up');
+		// Another tab signs in: the cookies the proxy sends are that sign-in's now
+		localStorage.setItem(SIGN_IN_KEY, 'sign-in-2');
+		await fireEvent.click(button('Save Secret'));
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
+		expect(toastMessages()).toEqual([notSaved]);
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(button('Save Secret').disabled).toBe(false);
+	});
+
+	it('sends no save of a new path when another tab signs in during the path check', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		const check = deferred<{ secret_paths: string[] }>();
+		api.listSecretPaths.mockReturnValueOnce(check.promise);
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalledTimes(2));
+		localStorage.setItem(SIGN_IN_KEY, 'sign-in-2');
+		check.resolve({ secret_paths: ['mqtt/broker'] });
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
+		expect(api.storeSecret).not.toHaveBeenCalled();
+	});
+
+	it('sends no replacing save confirmed after another tab signed in', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm('mqtt/broker', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		localStorage.setItem(SIGN_IN_KEY, 'sign-in-2');
+		modals()[0].response!(true);
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(toastTitles()).toEqual(['Secret Not Saved']);
+		expect(toastMessages()).toEqual([notSaved]);
+	});
+
+	it.each([
+		['a new path', 'opcua/server'],
+		['a stored path, confirmed', 'mqtt/broker']
+	])('sends no save of %s when the browser holds no sign-in marker to check', async (_, path) => {
+		open(null);
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm(path, 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		if (path === 'mqtt/broker') {
+			await waitFor(() => expect(modals()).toHaveLength(1));
+			modals()[0].response!(true);
+		}
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
+		expect(api.storeSecret).not.toHaveBeenCalled();
+	});
+
+	it('saves a new and a replaced path while the sign-in is unchanged', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm('opcua/server', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('opcua/server', 'made-up'));
+
+		api.listSecretPaths.mockResolvedValue({ secret_paths: ['mqtt/broker', 'opcua/server'] });
+		await waitFor(() => expect(button('Add Secret')).toBeTruthy());
+		await fillForm('mqtt/broker', 'made-up-2');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		modals()[0].response!(true);
+		await waitFor(() => expect(api.storeSecret).toHaveBeenCalledWith('mqtt/broker', 'made-up-2'));
+		expect(toastTitles()).toEqual(['Secret Stored', 'Secret Stored']);
 	});
 });
