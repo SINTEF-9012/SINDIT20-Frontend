@@ -156,9 +156,9 @@ export class AuthState {
 			}
 			// Accept only the proxy's acknowledgement, not any 2xx page
 			const data = await res.json().catch(() => null);
-			if (data?.success !== true) throw new Error('Sign-in failed');
-			// The proxy's id of this sign-in (F10.2b)
-			const signInId = signInIdOf(data.signIn);
+			// The proxy's id of this sign-in, needed for vault writes (F10.2b)
+			const signInId = signInIdOf(data?.signIn);
+			if (data?.success !== true || !signInId) throw new Error('Sign-in failed');
 			// A new session exists from here on (a failed attempt changes nothing)
 			this.sessionChanges++;
 			this.clearAfterAttempt = false;
@@ -175,9 +175,14 @@ export class AuthState {
 				// The email and full name are optional; sign in without them
 			}
 			const meSignIn = meRes?.ok ? meRes.headers.get(SIGN_IN_HEADER) : null;
-			// Answered for another sign-in: another tab signed in after this one's login answer,
-			// which ended this sign-in at the proxy. Nothing of it is published or stored (F10.2b).
-			if (meSignIn !== null && meSignIn !== signInId) {
+			// Superseded: the profile was answered for another sign-in, or another tab has started a
+			// sign-in (or signed out) since this attempt wrote its marker, which ends this sign-in
+			// at the proxy. Nothing of it is published or stored, so the newer sign-in keeps its
+			// marker and profile (F10.2b).
+			if (
+				(meSignIn !== null && meSignIn !== signInId) ||
+				(browser && storedPinsSignIn() !== this.attemptedSignIn)
+			) {
 				throw new Error(
 					'Another sign-in in this browser replaced this one. Please reload the page.'
 				);

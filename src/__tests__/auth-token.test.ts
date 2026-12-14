@@ -178,7 +178,7 @@ describe('AuthState (FE-07)', () => {
 			'fetch',
 			vi.fn(async (input: RequestInfo | URL) =>
 				String(input).includes('endpoint=login')
-					? jsonResponse({ success: true })
+					? jsonResponse({ success: true, signIn: SIGN_IN_ID })
 					: jsonResponse({}, 404)
 			)
 		);
@@ -192,7 +192,31 @@ describe('AuthState (FE-07)', () => {
 		auth.error.subscribe((v) => (error = v))();
 		expect(error).toBeNull();
 		expect(isAuthenticated).toBe(true);
-		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'alice' });
+		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
+			username: 'alice',
+			signIn: SIGN_IN_ID
+		});
+	});
+
+	it.each([
+		['no sign-in id', { success: true }],
+		['a sign-in id that is not one', { success: true, signIn: 'not-an-id' }]
+	])('stays signed out when the login acknowledgement has %s (F10.2b)', async (_, answer) => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL) =>
+				String(input).includes('endpoint=login') ? jsonResponse(answer) : jsonResponse({}, 503)
+			)
+		);
+
+		const auth = await newAuthState();
+		await auth.signIn('alice', 'pw');
+
+		let isAuthenticated = true;
+		auth.isAuthenticated.subscribe((v) => (isAuthenticated = v))();
+		expect(isAuthenticated).toBe(false);
+		expect(auth.signInId).toBeNull();
+		expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
 	});
 
 	it('stays signed out when the login answer is not the proxy acknowledgement', async () => {
@@ -300,7 +324,7 @@ describe('AuthState (FE-07)', () => {
 			vi.fn(async (input: RequestInfo | URL) => {
 				if (!String(input).includes('endpoint=login')) return jsonResponse({}, 404);
 				markerAtLogin = localStorage.getItem('sindit_canvas_pins_signin');
-				return jsonResponse({ success: true });
+				return jsonResponse({ success: true, signIn: SIGN_IN_ID });
 			})
 		);
 
@@ -334,7 +358,7 @@ describe('AuthState (FE-07)', () => {
 		// Another tab is loaded now: it restores the stored session and takes the pending id
 		const loaded = new AuthState();
 		expect(loaded.pinsSignIn).toBe(localStorage.getItem('sindit_canvas_pins_signin'));
-		answerLogin(jsonResponse({ success: true }));
+		answerLogin(jsonResponse({ success: true, signIn: SIGN_IN_ID }));
 		await attempt;
 
 		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(signingIn.pinsSignIn);
@@ -349,7 +373,8 @@ describe('AuthState (FE-07)', () => {
 			'fetch',
 			vi.fn((input: RequestInfo | URL) => {
 				const url = String(input);
-				if (url.includes('endpoint=login')) return Promise.resolve(jsonResponse({ success: true }));
+				if (url.includes('endpoint=login'))
+					return Promise.resolve(jsonResponse({ success: true, signIn: SIGN_IN_ID }));
 				if (url.includes('endpoint=users/me'))
 					return new Promise<Response>((r) => (answerProfile = r));
 				return Promise.resolve(jsonResponse({}, 200));
@@ -416,7 +441,7 @@ describe('AuthState (FE-07)', () => {
 			vi.fn(async (input: RequestInfo | URL) => {
 				if (String(input).includes('endpoint=login'))
 					markerAtLogin = localStorage.getItem('sindit_canvas_pins_signin');
-				return jsonResponse({ success: true });
+				return jsonResponse({ success: true, signIn: SIGN_IN_ID });
 			})
 		);
 
@@ -462,14 +487,19 @@ describe('AuthState (FE-07)', () => {
 			expect(localStorage.getItem('sindit_canvas_pins:alice:ws')).not.toBeNull();
 
 			answerLogin(
-				accepted ? jsonResponse({ success: true }) : jsonResponse({ error: 'Sign-in failed' }, 401)
+				accepted
+					? jsonResponse({ success: true, signIn: SIGN_IN_ID })
+					: jsonResponse({ error: 'Sign-in failed' }, 401)
 			);
 			await attempt;
 
 			if (accepted) {
 				expect(auth.pinsSignIn).not.toBeNull();
 				expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(auth.pinsSignIn);
-				expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'bob' });
+				expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
+					username: 'bob',
+					signIn: SIGN_IN_ID
+				});
 			} else {
 				// As a 401 without the attempt: the browser's profile, pins and id go
 				expect(localStorage.getItem(STORAGE_KEY)).toBeNull();

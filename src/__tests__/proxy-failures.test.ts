@@ -12,6 +12,8 @@ import { signInCookies } from './harness/sign-in-cookies';
 
 const BACKEND = 'http://backend.test';
 const STORAGE_KEY = 'sindit_auth_user';
+// A proxy sign-in id (made up, F10.2b)
+const SIGN_IN_ID = '00000000-0000-4000-8000-0000000000a1';
 
 vi.mock('$env/dynamic/public', () => ({
 	env: { PUBLIC_SINDIT_BACKEND_API: 'http://backend.test' }
@@ -634,7 +636,7 @@ describe('session check on page load (FE-10)', () => {
 			if (input.includes('endpoint=ws/get')) return check;
 			if (input.includes('endpoint=login')) {
 				return loginAccepted
-					? jsonResponse({ success: true })
+					? jsonResponse({ success: true, signIn: SIGN_IN_ID })
 					: jsonResponse({ error: 'Invalid username or password' }, 401);
 			}
 			if (input.includes('endpoint=users/me')) return jsonResponse({ username: 'bob' });
@@ -683,7 +685,10 @@ describe('session check on page load (FE-10)', () => {
 		await settle();
 
 		expect(read(auth)).toEqual({ isAuthenticated: true, user: { username: 'bob' } });
-		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'bob' });
+		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
+			username: 'bob',
+			signIn: SIGN_IN_ID
+		});
 	});
 
 	it.each([500, 502, 503, 504])('stays signed in when the check answers %i', async (status) => {

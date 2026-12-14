@@ -249,24 +249,40 @@ describe("tabs can't write to another account's vault (F10.2b)", () => {
 		expect(vaultWrites.map((w) => w.user)).toEqual(['bob']);
 	});
 
-	it("refuses a late sign-in's writes after another tab signed in meanwhile (finding 5)", async () => {
+	it('discards a late sign-in after another tab signed in meanwhile, which keeps its own (finding 5)', async () => {
 		const gate = deferred();
 		profileGate = gate.promise;
 		const late = new AuthState();
 		const attempt = late.signIn('alice', PASSWORD);
 		await vi.waitFor(() => expect(backendCalls).toContain('/users/me'));
-		// Another tab signs in as bob while alice's lookup is pending
+		// Another tab signs in as bob while alice's lookup (sent with alice's cookie) is pending
 		profileGate = null;
 		const other = await signedInTab('bob');
+		const bobsMarker = localStorage.getItem('sindit_canvas_pins_signin');
+		const bobsProfile = localStorage.getItem('sindit_auth_user');
 		gate.resolve();
 		await attempt;
 		setWorkspaceUnconfirmed(false);
 
+		let authenticated = true;
+		late.isAuthenticated.subscribe((v) => (authenticated = v))();
+		expect(authenticated).toBe(false);
 		await expect(store(late)).rejects.toBeInstanceOf(SignInChangedError);
 		await expect(remove(late)).rejects.toBeInstanceOf(SignInChangedError);
 		expect(vaultWrites).toEqual([]);
+		// bob's marker and profile stay: his tab's page check passes, also after a reload
+		expect(localStorage.getItem('sindit_canvas_pins_signin')).toBe(bobsMarker);
+		expect(localStorage.getItem('sindit_auth_user')).toBe(bobsProfile);
+		expect(other.pinsSignIn).toBe(bobsMarker);
 		await store(other);
-		expect(vaultWrites.map((w) => w.user)).toEqual(['bob']);
+		const reloaded = loadTab();
+		expect(reloaded.pinsSignIn).toBe(bobsMarker);
+		expect(reloaded.signInId).toBe(other.signInId);
+		await remove(reloaded);
+		expect(vaultWrites.map((w) => [w.user, w.method])).toEqual([
+			['bob', 'POST'],
+			['bob', 'DELETE']
+		]);
 	});
 
 	it("discards a sign-in whose profile lookup answered for another tab's newer sign-in", async () => {

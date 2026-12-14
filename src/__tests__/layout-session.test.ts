@@ -27,6 +27,8 @@ vi.mock('$app/environment', () => ({ browser: true }));
 import LayoutHarness from './harness/LayoutHarness.svelte';
 
 const STORAGE_KEY = 'sindit_auth_user';
+// A proxy sign-in id (made up, F10.2b)
+const SIGN_IN_ID = '00000000-0000-4000-8000-0000000000a1';
 let states!: SessionStates;
 let container: HTMLElement;
 // The workspace the proxy reports as active
@@ -52,7 +54,7 @@ function proxy(url: string): Response {
 		if (lookupFails) return jsonResponse({ error: 'Bad Gateway' }, 502);
 		return jsonResponse({ name: activeWorkspace, uri: `http://sindit#${activeWorkspace}` });
 	}
-	if (url.includes('endpoint=login')) return jsonResponse({ success: true });
+	if (url.includes('endpoint=login')) return jsonResponse({ success: true, signIn: SIGN_IN_ID });
 	if (url.includes('endpoint=users/me')) return jsonResponse({});
 	if (url.includes('endpoint=logout')) return jsonResponse({ success: true });
 	if (url.includes('endpoint=kg/unavailable')) return jsonResponse({ error: 'Bad Gateway' }, 502);
