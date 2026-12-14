@@ -492,3 +492,26 @@ describe('create reads the backend answer (FE-52)', () => {
 		expect(list[0]).toMatchObject({ id: DS, label: 'EDC A', isActive: false });
 	});
 });
+
+describe('vault path placeholders the backend accepts (F11.7)', () => {
+	// Typed paths, shown when the vault lists no paths: no leading slash, as the vault page.
+	it.each([
+		['create', CreateNewDataspace, 'createNewDataspace', 'ds'],
+		['update', UpdateDataspace, 'updateDataspace', 'upd-ds']
+	] as const)('the %s dialog suggests relative key paths', async (_, modal, component, prefix) => {
+		api.listSecretPaths.mockResolvedValue({ secret_paths: [] });
+		openModal(modal, {
+			type: 'component',
+			component,
+			meta: { dataspace: { id: DS, label: 'EDC A', endpoint: 'https://edc.example' } }
+		});
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(field<HTMLInputElement>(`${prefix}-callback-key`).tagName).toBe('INPUT')
+		);
+		expect(field<HTMLInputElement>(`${prefix}-auth-key`).placeholder).toBe('path/to/key');
+		expect(field<HTMLInputElement>(`${prefix}-callback-key`).placeholder).toBe(
+			'path/to/callback-key'
+		);
+	});
+});
