@@ -15,6 +15,11 @@ import {
 	type DataspacePushResult
 } from '$apis/sindit-backend/dataspace';
 
+/** A push's counts, and each node whose offer is not as listed with its reason, if given. */
+export type DataspacePush = Omit<DataspacePushResult, 'failed'> & {
+	failed: Map<string, string | undefined>;
+};
+
 const DATASPACES_STATE_KEY = Symbol('dataspaces');
 
 export class DataspacesState {
@@ -83,16 +88,24 @@ export class DataspacesState {
 
 	/**
 	 * Pushes the dataspace's published nodes to its connector again (backend `sync`, FE-51):
-	 * offers them anew and removes offers the dataspace no longer lists. Returns what it did,
-	 * or undefined when the answer doesn't say.
+	 * offers them anew and removes offers the dataspace no longer lists. Returns the counts,
+	 * and in `failed` each node whose offer is not as listed with the backend's reason
+	 * (undefined: none given; backend d8c501f, F12.1; empty when the answer has no `failed`),
+	 * or undefined when the answer doesn't give the counts.
 	 */
-	async push(id: string): Promise<DataspacePushResult | undefined> {
+	async push(id: string): Promise<DataspacePush | undefined> {
 		const scope = currentScope();
 		const result = await syncDataspaceQuery(id);
 		throwIfStale(scope, 'dataspace push');
 		const counts = ['local', 'remote', 'published', 'removed'] as const;
 		const answer = result as Partial<Record<string, unknown>> | null | undefined;
-		return counts.every((k) => Number.isInteger(answer?.[k])) ? result : undefined;
+		if (!counts.every((k) => Number.isInteger(answer?.[k]))) return undefined;
+		const failedAnswer = failedObject(result.failed);
+		const failed = new Map(
+			Object.keys(failedAnswer ?? {}).map((uri) => [uri, reasonOf(failedAnswer!, uri)])
+		);
+		const { local, remote, published, removed } = result;
+		return { local, remote, published, removed, failed };
 	}
 
 	async delete(id: string) {
@@ -104,20 +117,35 @@ export class DataspacesState {
 
 	/**
 	 * Unpublishes an asset. The backend drops it from the dataspace's list whatever the
-	 * connector did and names the assets the connector confirmed removing (FE-16): one it
-	 * didn't confirm may still be offered to partners, so it stays in the list shown (until
-	 * the list is loaded again); those asked for and confirmed leave it. Returns the URIs asked for (the asset and the answer's
-	 * `requested`) that the answer does not name as unpublished (F9.3; it gives no reasons):
-	 * none when the unpublish succeeded.
+	 * connector did and names the assets the connector deleted (FE-16), and since d8c501f the
+	 * reason for each other one (`failed`, F12.1). Returns the URIs asked for (the asset and the
+	 * answer's `requested`) not named as unpublished (none when the unpublish succeeded), their
+	 * `reasons` (undefined when the answer has no `failed`, as 2.2.0's), and those whose offer
+	 * partners may still see (`stillOffered`: all of them without reasons; with reasons, all
+	 * but `agreements kept` and `not published`). Those asked for whose offer is gone leave the
+	 * list shown; the others stay until the list is loaded again.
 	 */
-	async unpublishAsset(dataspaceId: string, assetUri: string): Promise<string[]> {
+	async unpublishAsset(
+		dataspaceId: string,
+		assetUri: string
+	): Promise<{
+		notUnpublished: string[];
+		reasons: Map<string, string> | undefined;
+		stillOffered: string[];
+	}> {
 		const scope = currentScope();
 		const result = await unpublishFromDataspaceQuery(dataspaceId, [assetUri]);
 		throwIfStale(scope, 'dataspace unpublish');
 		const confirmed = new Set(uriList(result?.unpublished));
 		const asked = [...new Set([assetUri, ...uriList(result?.requested)])];
-		// Those asked for and confirmed leave the list shown
-		const removed = new Set(asked.filter((u) => confirmed.has(u)));
+		const notUnpublished = asked.filter((u) => !confirmed.has(u));
+		const reasons = failedObject(result?.failed)
+			? failureReasons(result.failed, notUnpublished)
+			: undefined;
+		const stillOffered = notUnpublished.filter((u) => !OFFER_GONE.has(reasons?.get(u) ?? ''));
+		// Those asked for whose offer is gone leave the list shown
+		const offered = new Set(stillOffered);
+		const removed = new Set(asked.filter((u) => !offered.has(u)));
 		const current = this.getDataspace(dataspaceId);
 		if (current && removed.size > 0) {
 			const updated: DataspaceManagement = {
@@ -126,7 +154,7 @@ export class DataspacesState {
 			};
 			this.updateDataspace(updated);
 		}
-		return asked.filter((u) => !confirmed.has(u));
+		return { notUnpublished, reasons, stillOffered };
 	}
 
 	/**
@@ -229,17 +257,34 @@ function uriList(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((u): u is string => typeof u === 'string') : [];
 }
 
+/** An unpublish reason after which the connector offers the asset no more (F12.1). */
+const OFFER_GONE = new Set(['agreements kept', 'not published']);
+
+/** An answer's `failed` (URI -> reason), if it is an object. */
+function failedObject(failed: unknown): Record<string, unknown> | undefined {
+	return failed && typeof failed === 'object' && !Array.isArray(failed)
+		? (failed as Record<string, unknown>)
+		: undefined;
+}
+
+/** The reason `failed` gives for `uri`: a text that isn't blank, trimmed; else undefined. */
+function reasonOf(failed: Record<string, unknown>, uri: string): string | undefined {
+	if (!Object.hasOwn(failed, uri)) return undefined;
+	const reason: unknown = failed[uri];
+	return typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
+}
+
 /**
- * The reasons a publish answer's `failed` (URI -> reason) gives for the URIs not published: the
- * text ones that aren't blank, trimmed; anything else (not an object, other URIs) is left out.
+ * The reasons an answer's `failed` (URI -> reason) gives for the URIs not done: the text ones
+ * that aren't blank, trimmed; anything else (not an object, other URIs) is left out.
  */
 function failureReasons(failed: unknown, uris: string[]): Map<string, string> {
 	const reasons = new Map<string, string>();
-	if (!failed || typeof failed !== 'object' || Array.isArray(failed)) return reasons;
+	const answer = failedObject(failed);
+	if (!answer) return reasons;
 	for (const uri of uris) {
-		if (!Object.hasOwn(failed, uri)) continue;
-		const reason: unknown = (failed as Record<string, unknown>)[uri];
-		if (typeof reason === 'string' && reason.trim()) reasons.set(uri, reason.trim());
+		const reason = reasonOf(answer, uri);
+		if (reason) reasons.set(uri, reason);
 	}
 	return reasons;
 }

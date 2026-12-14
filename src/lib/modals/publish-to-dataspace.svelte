@@ -6,6 +6,7 @@
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import { getAllNodes } from '$apis/sindit-backend/kg';
+	import { dataspaceReasonText } from '$lib/utils/dataspace-reasons';
 
 	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
 	export let parent: { buttonTextCancel: string };
@@ -39,9 +40,9 @@
 	let publishing = false;
 	let searchQuery = '';
 	let selected = new Set<string>();
-	// The nodes the last publish did not publish, each with the backend's reason (F8.7)
+	// The nodes the last publish did not publish, each with the backend's reason (F8.7), a known
+	// one explained (F12.1)
 	let failures: { uri: string; label: string; reason: string }[] = [];
-	const NO_REASON = 'not confirmed by the connector';
 
 	// While a publish runs the dialog stays open, so its result is shown (decision 27): Cancel
 	// and x are disabled, and Escape and a click on the backdrop, which Skeleton's modal handles
@@ -166,7 +167,7 @@
 			failures = notPublished.map((uri) => ({
 				uri,
 				label: labels.get(uri) ?? '',
-				reason: reasons.get(uri) ?? NO_REASON
+				reason: dataspaceReasonText(reasons.get(uri), 'publish')
 			}));
 			toastState.add(
 				published.length > 0 ? 'Partly Published' : 'Not Published',

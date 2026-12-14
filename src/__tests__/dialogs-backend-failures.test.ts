@@ -345,7 +345,7 @@ describe('dataspace results (FE-16)', () => {
 			);
 		});
 
-		it('names a node the answer gives no reason for as not confirmed', async () => {
+		it('names a node the answer gives no reason for as such (F12.1)', async () => {
 			api.publishToDataspace.mockResolvedValue({
 				requested: [a, b],
 				published: [a],
@@ -354,7 +354,7 @@ describe('dataspace results (FE-16)', () => {
 			await publishBoth();
 
 			await waitFor(() => expect(titles()).toContain('Partly Published'));
-			expect(failures()).toEqual([`Valve ${b}: not confirmed by the connector`]);
+			expect(failures()).toEqual([`Valve ${b}: no reason given`]);
 		});
 
 		it('shows a reason as text, never as markup', async () => {

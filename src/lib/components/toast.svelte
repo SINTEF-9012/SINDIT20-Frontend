@@ -29,7 +29,8 @@
 	class="relative flex min-h-16 min-w-60 max-w-xs flex-col justify-center rounded-md border border-black {backgroundColorClass} p-3 shadow-md break-words"
 >
 	<span class="text-sm font-medium text-slate-900 dark:text-slate-100">{toast.title}</span>
-	<span class="text-xs text-slate-800 dark:text-slate-200 break-words whitespace-pre-line"
+	<span
+		class="max-h-60 overflow-y-auto text-xs text-slate-800 dark:text-slate-200 break-words whitespace-pre-line"
 		>{toast.message}</span
 	>
 	<button
