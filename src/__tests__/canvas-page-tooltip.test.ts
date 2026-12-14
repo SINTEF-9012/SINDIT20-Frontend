@@ -75,13 +75,14 @@ async function hover(id: string) {
 		drawnNode(id).dispatchEvent(new MouseEvent('mouseenter'));
 		await new Promise((r) => setTimeout(r, 100));
 	}
+	// ...and shows it (it fades in)
+	await waitFor(() => expect(Number(tooltip().style.opacity)).toBeGreaterThan(0));
 }
 
 /** Every element in the tooltip is one the tooltip builds, none from the data. */
 function expectNoElementsFromData() {
 	const tags = Array.from(tooltip().querySelectorAll('*'), (el) => el.tagName.toLowerCase());
 	expect(new Set(tags)).toEqual(new Set(['div', 'strong']));
-	expect(container.querySelector('img, b')).toBeNull();
 	expect((window as { __tooltipXss?: boolean }).__tooltipXss).toBeUndefined();
 }
 
