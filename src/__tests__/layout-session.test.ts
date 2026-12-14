@@ -285,6 +285,29 @@ describe('sign-in dialog (F6.2)', () => {
 		await fireEvent.keyDown(user, { key: 'Enter' });
 		expect(dialog()).not.toBeNull();
 	});
+
+	it('still closes with Escape after a click on its text (F10.3)', async () => {
+		await openSignIn();
+		expect(dialog()!.getAttribute('tabindex')).toBe('-1');
+		dialog()!.focus(); // what a browser does for a click on the heading
+		expect(container.ownerDocument.activeElement).toBe(dialog());
+		await fireEvent.keyDown(dialog()!, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(container.ownerDocument.activeElement).toBe(button('Sign in'));
+	});
+
+	it('keeps Tab and Shift+Tab inside it after a click on its text (F10.3)', async () => {
+		await openSignIn();
+		const doc = container.ownerDocument;
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		const submit = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+		dialog()!.focus();
+		await fireEvent.keyDown(dialog()!, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc.activeElement).toBe(submit);
+		dialog()!.focus();
+		await fireEvent.keyDown(dialog()!, { key: 'Tab', code: 'Tab' });
+		expect(doc.activeElement).toBe(close);
+	});
 });
 
 describe('sign-in failures (X-03)', () => {
@@ -434,6 +457,97 @@ describe('Log Out (FE-04)', () => {
 		await waitFor(() => expect(button('Sign in')).not.toBeNull());
 		expectNothingOfTheSession();
 		await waitFor(() => expect(toastTitles()).toEqual(['Signed out']));
+		expect(calls('logout')).toHaveLength(1);
+		expect(container.ownerDocument.querySelector('[role="dialog"]')).toBeNull();
+	});
+});
+
+describe('account dialog (F10.3)', () => {
+	const doc = () => container.ownerDocument;
+	const dialog = () => doc().querySelector<HTMLElement>('[role="dialog"]');
+	const inDialog = (text: string) =>
+		Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent?.trim() === text)!;
+
+	async function openAccount() {
+		await openSignedIn();
+		(doc().activeElement as HTMLElement | null)?.blur(); // a click may not focus it (Safari)
+		await fireEvent.click(button('Account')!);
+		expect(dialog()).not.toBeNull();
+	}
+
+	it('is a labelled modal dialog that starts at its Close button', async () => {
+		await openAccount();
+		expect(dialog()!.getAttribute('aria-modal')).toBe('true');
+		const title = doc().getElementById(dialog()!.getAttribute('aria-labelledby')!);
+		expect(title?.textContent?.trim()).toBe('Account');
+		expect(doc().activeElement?.getAttribute('aria-label')).toBe('Close');
+		expect(dialog()!.parentElement!.getAttribute('role')).toBe('presentation');
+		expect(dialog()!.parentElement!.hasAttribute('tabindex')).toBe(false);
+	});
+
+	it('stays open for clicks inside it outside its buttons', async () => {
+		await openAccount();
+		await fireEvent.click(dialog()!);
+		await fireEvent.click(doc().getElementById('account-title')!);
+		await fireEvent.click(Array.from(dialog()!.querySelectorAll('span')).at(-1)!);
+		expect(dialog()).not.toBeNull();
+		expect(calls('logout')).toHaveLength(0);
+	});
+
+	it('still closes with Escape after a click on its text', async () => {
+		await openAccount();
+		// A browser focuses the nearest focusable ancestor of the clicked text: the dialog
+		expect(dialog()!.getAttribute('tabindex')).toBe('-1');
+		dialog()!.focus();
+		expect(doc().activeElement).toBe(dialog());
+		await fireEvent.keyDown(dialog()!, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc().activeElement).toBe(button('Account'));
+	});
+
+	it('keeps Tab and Shift+Tab inside it after a click on its text', async () => {
+		await openAccount();
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		dialog()!.focus();
+		await fireEvent.keyDown(dialog()!, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc().activeElement).toBe(inDialog('Log Out'));
+		dialog()!.focus();
+		await fireEvent.keyDown(dialog()!, { key: 'Tab', code: 'Tab' });
+		expect(doc().activeElement).toBe(close);
+	});
+
+	it('closes with Escape, a click outside it and its Close button', async () => {
+		await openAccount();
+		await fireEvent.keyDown(doc().activeElement!, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+
+		await fireEvent.click(button('Account')!);
+		await fireEvent.click(dialog()!.parentElement!); // the backdrop
+		expect(dialog()).toBeNull();
+
+		await fireEvent.click(button('Account')!);
+		await fireEvent.click(dialog()!.querySelector('button[aria-label="Close"]')!);
+		expect(dialog()).toBeNull();
+		expect(button('Account')).not.toBeNull(); // still signed in
+		expect(calls('logout')).toHaveLength(0);
+	});
+
+	it('keeps the focus inside it and gives it back to the Account button', async () => {
+		await openAccount();
+		const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+		const logOut = inDialog('Log Out');
+		await fireEvent.keyDown(close, { key: 'Tab', code: 'Tab', shiftKey: true });
+		expect(doc().activeElement).toBe(logOut);
+		await fireEvent.keyDown(logOut, { key: 'Tab', code: 'Tab' });
+		expect(doc().activeElement).toBe(close);
+
+		await fireEvent.keyDown(close, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc().activeElement).toBe(button('Account'));
+
+		await fireEvent.click(button('Account')!);
+		await fireEvent.click(dialog()!.parentElement!);
+		expect(doc().activeElement).toBe(button('Account'));
 	});
 });
 

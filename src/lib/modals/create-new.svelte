@@ -46,65 +46,70 @@
 		modalStore.close();
 	}
 
+	// Escape cancels as the Cancel button does. Listened for on the window ahead of Skeleton's own
+	// Escape handler (capture) and kept from it: that would call the opener's response with `false`
+	// (it expects a name), or close the next queued dialog too.
 	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && isFormValid) handleCreate();
-		if (event.key === 'Escape') handleCancel();
+		if (event.key !== 'Escape') return;
+		event.stopPropagation();
+		handleCancel();
 	}
 </script>
 
+<svelte:window on:keydown|capture={handleKeydown} />
+
 {#if $modalStore[0]}
-	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+	<!-- Skeleton's modal is the dialog (named by the opener's `title`); this is its content -->
 	<div
-		role="dialog"
-		aria-modal="true"
 		class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-8 w-full max-w-md mx-auto"
-		on:keydown={handleKeydown}
 	>
-		<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">New Workspace</h2>
+		<!-- Enter in the name field submits the form -->
+		<form on:submit|preventDefault={handleCreate}>
+			<h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">New Workspace</h2>
 
-		<div class="space-y-4">
-			<div>
-				<label
-					for="ws-name"
-					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-				>
-					Workspace Name <span class="text-red-500">*</span>
-				</label>
-				<input
-					id="ws-name"
-					name="ws-name"
-					type="text"
-					bind:value={workspaceName}
-					placeholder="my-workspace"
-					use:focusOnMount
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-					aria-invalid={nameError ? 'true' : undefined}
-					aria-describedby={nameError ? 'ws-name-error' : undefined}
-				/>
-				{#if nameError}
-					<p id="ws-name-error" class="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
-						{nameError}
-					</p>
-				{/if}
+			<div class="space-y-4">
+				<div>
+					<label
+						for="ws-name"
+						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+					>
+						Workspace Name <span class="text-red-500">*</span>
+					</label>
+					<input
+						id="ws-name"
+						name="ws-name"
+						type="text"
+						bind:value={workspaceName}
+						placeholder="my-workspace"
+						use:focusOnMount
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						aria-invalid={nameError ? 'true' : undefined}
+						aria-describedby={nameError ? 'ws-name-error' : undefined}
+					/>
+					{#if nameError}
+						<p id="ws-name-error" class="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
+							{nameError}
+						</p>
+					{/if}
+				</div>
 			</div>
-		</div>
 
-		<div class="flex justify-end gap-3 mt-8">
-			<button
-				type="button"
-				on:click={handleCancel}
-				class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors"
-			>
-				{parent.buttonTextCancel}
-			</button>
-			<button
-				type="button"
-				on:click={handleCreate}
-				disabled={!isFormValid || submitting}
-				class="px-4 py-2 rounded-xl text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-			>
-				{submitting ? 'Creating…' : 'Create Workspace'}
-			</button>
-		</div>
+			<div class="flex justify-end gap-3 mt-8">
+				<button
+					type="button"
+					on:click={handleCancel}
+					class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors"
+				>
+					{parent.buttonTextCancel}
+				</button>
+				<button
+					type="submit"
+					disabled={!isFormValid || submitting}
+					class="px-4 py-2 rounded-xl text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+				>
+					{submitting ? 'Creating…' : 'Create Workspace'}
+				</button>
+			</div>
+		</form>
 	</div>
 {/if}

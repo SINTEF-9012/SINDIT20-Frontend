@@ -22,6 +22,8 @@
 	const modalCreateNewDashboard: ModalSettings = {
 		type: 'component',
 		component: 'createNew',
+		// The dialog's accessible name (Skeleton's modal is the dialog); the heading it shows
+		title: 'New Workspace',
 		meta: { name: 'dashboard' },
 		response: (data: { name: string }) => {
 			addDashboard(data.name);
