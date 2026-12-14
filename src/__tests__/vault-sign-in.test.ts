@@ -511,6 +511,25 @@ describe('a browser session no tab shows is signed out (F10.5, decision D1)', ()
 		expect(restored.signInId).toBeNull();
 	});
 
+	it('sends both tabs to the start page when two find the session at once', async () => {
+		await signedInTab('bob');
+		await orphanSignIn('alice');
+		const gate = deferred();
+		lookupGate = gate.promise;
+		const first = loadTab();
+		const second = loadTab();
+		const changed = [vi.fn(), vi.fn()];
+		first.watchOtherTabs(changed[0]);
+		second.watchOtherTabs(changed[1]);
+		lookupGate = null;
+		gate.resolve();
+
+		await vi.waitFor(() => expect(changed[0]).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(changed[1]).toHaveBeenCalledTimes(1));
+		expect(localStorage.getItem(PROFILE)).toBeNull();
+		expect(tokenCookies()).toEqual([]);
+	});
+
 	it('leaves a sign-in stored by another tab while the logout was on its way', async () => {
 		await signedInTab('bob');
 		await orphanSignIn('alice');

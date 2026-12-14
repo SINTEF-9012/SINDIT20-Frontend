@@ -389,7 +389,7 @@ export class AuthState {
 	 * pins (`keepSignIn`: not the sign-in marker). Other tabs notice the profile going and load the
 	 * start page; they hold no profile then, so nothing signs out again. Nor are they removed when
 	 * another tab has stored a profile or written a marker while the logout was on its way.
-	 * Returns whether the profile and pins were removed.
+	 * Returns whether the profile is gone (removed here, or already by another tab).
 	 */
 	private async signOutBrowser(signIn: string, keepSignIn: boolean): Promise<boolean> {
 		this.signOutTab();
@@ -409,6 +409,9 @@ export class AuthState {
 			// Not known whether it ended: the profile goes anyway
 		}
 		if (!ended) return false;
+		// Already removed (another tab that found the same session): nothing left to remove, and this
+		// tab goes to the start page as well
+		if (localStorage.getItem(STORAGE_KEY) === null) return true;
 		// Another tab signed in or started to meanwhile: its profile, pins and marker stay
 		if (localStorage.getItem(STORAGE_KEY) !== profileBefore || storedPinsSignIn() !== markerBefore)
 			return false;
