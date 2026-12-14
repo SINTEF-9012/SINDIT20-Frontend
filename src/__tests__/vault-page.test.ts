@@ -764,3 +764,58 @@ describe("vault page: the proxy binds writes to the tab's sign-in (F10.2b)", () 
 		expect(api.listSecretPaths).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe("vault page: a path the backend's rules refuse is not sent (F11.6)", () => {
+	const pathInput = () => container.querySelector('#secret-path') as HTMLInputElement;
+
+	it('suggests a path without a leading slash and says how paths are written', async () => {
+		open();
+		await fireEvent.click(button('Add Secret'));
+
+		expect(pathInput().placeholder).toBe('path/to/secret');
+		const hint = container.querySelector(`#${pathInput().getAttribute('aria-describedby')}`);
+		expect(hint?.textContent).toContain('separated by /');
+		expect(hint?.textContent).toContain('no leading or trailing slash');
+	});
+
+	it.each([
+		['/a/b', 'empty segment'],
+		['a//b', 'empty segment'],
+		['a/b/', 'empty segment'],
+		['a/../b', "'.' or '..' segment"],
+		['a/./b', "'.' or '..' segment"],
+		['a\\b', 'backslash']
+	])('refuses %s without a request, says why and keeps the input', async (path, reason) => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		const loads = api.listSecretPaths.mock.calls.length;
+
+		await fillForm(path, 'made-up');
+		await fireEvent.click(button('Save Secret'));
+
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
+		expect(toastMessages()[0]).toContain(reason);
+		expect(api.listSecretPaths).toHaveBeenCalledTimes(loads);
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(modals()).toHaveLength(0);
+		expect(pathInput().value).toBe(path);
+		expect(button('Save Secret').disabled).toBe(false);
+	});
+
+	it('saves the corrected path afterwards', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+
+		await fillForm('/a/b', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
+
+		await fireEvent.input(pathInput(), { target: { value: 'a/b' } });
+		await fireEvent.click(button('Save Secret'));
+
+		await waitFor(() =>
+			expect(api.storeSecret).toHaveBeenCalledWith('a/b', 'made-up', TAB_SIGN_IN_ID)
+		);
+		expect(modals()).toHaveLength(0);
+	});
+});
