@@ -55,6 +55,7 @@
 		workspaceSwitching
 	} from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
+	import CanvasHelp from './CanvasHelp.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
 	import {
@@ -2647,23 +2648,8 @@
 						</div>
 					{/if}
 
-					<!-- Graph Help Overlay -->
-					<div class="graph-help-overlay">
-						<div class="help-content">
-							<div class="help-item">
-								<span class="help-key">Double-click node</span>
-								<span class="help-desc">Pin/unpin node position</span>
-							</div>
-							<div class="help-item">
-								<span class="help-key">Shift + drag</span>
-								<span class="help-desc">Pin node in new position</span>
-							</div>
-							<div class="help-item">
-								<span class="help-key">Hover</span>
-								<span class="help-desc">View node/link details</span>
-							</div>
-						</div>
-					</div>
+					<!-- Help, behind a "?" button; open by itself on the first visit (F10.5b) -->
+					<CanvasHelp graph={svgContainer} />
 				</div>
 			</div>
 
@@ -3232,7 +3218,6 @@
 		opacity: 0.8;
 	}
 
-	/* Help Overlay Styles */
 	.live-values-notice {
 		position: absolute;
 		bottom: 20px;
@@ -3245,49 +3230,5 @@
 		font-size: 12px;
 		z-index: 5;
 		pointer-events: none;
-	}
-
-	.graph-help-overlay {
-		position: absolute;
-		bottom: 80px;
-		right: 20px;
-		background: rgba(15, 23, 42, 0.85);
-		padding: 12px;
-		border-radius: 8px;
-		box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-		max-width: 280px;
-		z-index: 5;
-		opacity: 0.6;
-		transition: opacity 0.2s ease;
-	}
-
-	.graph-help-overlay:hover {
-		opacity: 1;
-	}
-
-	.help-content {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.help-item {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-	}
-
-	.help-key {
-		font-size: 12px;
-		font-weight: 600;
-		color: #f8f9fa;
-		background: rgba(255, 255, 255, 0.15);
-		padding: 2px 6px;
-		border-radius: 4px;
-	}
-
-	.help-desc {
-		font-size: 12px;
-		color: #cbd5e1;
 	}
 </style>
