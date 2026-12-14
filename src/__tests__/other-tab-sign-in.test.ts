@@ -332,13 +332,22 @@ describe('a profile stored before this version (F11.5)', () => {
 		expect(loadPage).not.toHaveBeenCalled();
 	});
 
-	it('takes a tab on another page to the start page', async () => {
-		window.history.replaceState(null, '', '/canvas');
+	it('takes a tab on another page to the start page, not mounting that page', async () => {
+		window.history.replaceState(null, '', '/vault');
 		localStorage.setItem(KEY, entry('user-a'));
-		open();
+		const navigation = deferred<void>();
+		vi.mocked(goto).mockReturnValueOnce(navigation.promise);
+		const onStates = vi.fn();
+		({ container } = render(LayoutHarness, { props: { onStates } }));
 		await waitFor(() => expect(dialog()?.textContent).toContain(NOTICE));
 		expect(goto).toHaveBeenCalledTimes(1);
 		expect(goto).toHaveBeenCalledWith('/', { replaceState: true });
+		// The page of the URL the tab loaded doesn't mount (nor send its requests) on the way
+		expect(onStates).not.toHaveBeenCalled();
+
+		navigation.resolve();
+		await waitFor(() => expect(onStates).toHaveBeenCalledTimes(1));
+		expect(dialog()?.textContent).toContain(NOTICE);
 	});
 
 	it('drops the notice once the sign-in succeeds', async () => {

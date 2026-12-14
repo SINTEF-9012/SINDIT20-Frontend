@@ -265,15 +265,21 @@ export class AuthState {
 					'Another sign-in in this browser replaced this one. Please reload the page.'
 				);
 			}
+			// A fresh id together with the new profile: a tab loaded before (which restored the
+			// earlier profile and took the first id) doesn't take this session for its own. A profile
+			// stored without it would count as signed out (F11.5), so the sign-in fails without it.
+			const marker = browser ? startPinsSignIn() : null;
+			if (browser && !marker)
+				throw new Error(
+					'This browser could not store the sign-in (its site storage is not writable). Please allow it and sign in again.'
+				);
 			this.user.set(user);
 			this.signInId = signInId;
 			this.isAuthenticated.set(true);
 			if (browser) {
-				// A fresh id together with the new profile: a tab loaded before (which restored the
-				// earlier profile and took the first id) doesn't take this session for its own
-				this.pinsSignIn = startPinsSignIn();
-				this.profileMarker = this.pinsSignIn;
-				localStorage.setItem(STORAGE_KEY, storedEntry(user, signInId, this.pinsSignIn));
+				this.pinsSignIn = marker;
+				this.profileMarker = marker;
+				localStorage.setItem(STORAGE_KEY, storedEntry(user, signInId, marker));
 			}
 			this.toastState.add('Signed in', `Welcome back, ${user.full_name || username}!`, 'info');
 		} catch (err) {

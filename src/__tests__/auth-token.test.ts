@@ -1,5 +1,6 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { POST } from '../routes/api/proxy/+server';
+import { get } from 'svelte/store';
 import { storedProfile } from './harness/stored-profile';
 
 // FE-07: the access token lives only in the HTTP-only `api_token_<sign-in>` cookie set by
@@ -458,6 +459,13 @@ describe('AuthState (FE-07)', () => {
 
 			expect(markerAtLogin).toBeNull();
 			expect(auth.pinsSignIn).toBeNull();
+			// A profile without its marker would count as signed out (F11.5): the sign-in fails
+			// and stores none
+			expect(get(auth.isAuthenticated)).toBe(false);
+			expect(get(auth.user)).toBeNull();
+			expect(auth.signInId).toBeNull();
+			expect(get(auth.error)).toMatch(/could not store the sign-in/);
+			expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
 		} finally {
 			refused.mockRestore();
 		}

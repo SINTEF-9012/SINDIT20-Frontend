@@ -219,7 +219,8 @@
 		if (authState.signInAfterUpdate) {
 			signInNotice = SIGN_IN_AFTER_UPDATE;
 			showSignInModal = true;
-			if (window.location.pathname !== '/') goto('/', { replaceState: true });
+			if (holdPage)
+				Promise.resolve(goto('/', { replaceState: true })).finally(() => (holdPage = false));
 		}
 	});
 
@@ -254,6 +255,9 @@
 	const SIGN_IN_AFTER_UPDATE =
 		'SINDIT was updated, so this browser needs a new sign-in. Please sign in again.';
 	let signInNotice = '';
+	// Not the page the tab was loaded at while it goes to the start page: that page would already
+	// send its requests for a sign-in the tab no longer shows (F11.5)
+	let holdPage = authState.signInAfterUpdate && window.location.pathname !== '/';
 
 	// Use $authError, $authLoading, $isAuthenticated for reactivity
 
@@ -414,7 +418,9 @@
 	<!-- Page Content -->
 	<!-- Main Content Area -->
 	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[72px]">
-		<slot />
+		{#if !holdPage}
+			<slot />
+		{/if}
 
 		<!-- Footer with workspace and backend status -->
 		<footer
