@@ -686,6 +686,8 @@
 					// No more links once the backend may be in another workspace
 					if (!isCurrentScope(scope)) return;
 				}
+				// Also after a refused link (the loop's check was skipped)
+				if (!isCurrentScope(scope)) return;
 				nodesState.addVisualizableNode({
 					id: localId,
 					nodeType: 'AbstractAsset',
