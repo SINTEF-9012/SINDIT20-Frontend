@@ -52,6 +52,35 @@ export async function secretExistsError(
 	response: Response,
 	url: string
 ): Promise<SecretExistsError | undefined> {
+	const detail = await createOnlyConflict(response);
+	return detail === undefined ? undefined : new SecretExistsError(detail, url);
+}
+
+/** A create-only workspace's 409 (backend B8.2): the account has one of that name; none was made. */
+export class WorkspaceExistsError extends ApiError {
+	constructor(message: string, endpoint?: string) {
+		super(message, 409, endpoint);
+	}
+}
+
+/**
+ * The WorkspaceExistsError of a create-only switch's 409 (the backend's `detail`), or undefined
+ * for any other answer, also for the proxy's own 409s (they carry `error`) and its sign-in
+ * refusal.
+ */
+export async function workspaceExistsError(
+	response: Response,
+	url: string
+): Promise<WorkspaceExistsError | undefined> {
+	const detail = await createOnlyConflict(response);
+	return detail === undefined ? undefined : new WorkspaceExistsError(detail, url);
+}
+
+/**
+ * The backend's text `detail` of a create-only request's 409, or undefined for any other answer:
+ * the proxy's own 409s carry `error`, its sign-in refusal its header.
+ */
+async function createOnlyConflict(response: Response): Promise<string | undefined> {
 	if (response.status !== 409 || response.headers.get(SIGN_IN_CHANGED_HEADER) === 'true') {
 		return undefined;
 	}
@@ -62,6 +91,5 @@ export async function secretExistsError(
 	} catch {
 		return undefined;
 	}
-	if (typeof detail !== 'string' || !detail.trim()) return undefined;
-	return new SecretExistsError(detail.trim(), url);
+	return typeof detail === 'string' && detail.trim() ? detail.trim() : undefined;
 }

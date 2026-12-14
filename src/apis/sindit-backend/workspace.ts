@@ -1,5 +1,6 @@
 import { authenticatedFetch } from '$lib/api-client';
 import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
+import { workspaceExistsError } from '$apis/sindit-backend/create-only';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = '/api/proxy';
@@ -25,10 +26,22 @@ export async function listWorkspaces() {
 	return response.json();
 }
 
-export async function switchWorkspace(workspaceUri: string) {
+/**
+ * Makes the workspace the active one, creating it if the account has none of that name. With
+ * `createOnly` (F13.2, backend B8.2) a name in use is not opened: the backend answers 409, thrown
+ * as WorkspaceExistsError, and nothing changes. A backend before B8.2 ignores the option and
+ * opens it. A 403 (the account refused, e.g. a username collision) is thrown as an ApiError with
+ * the backend's reason; nothing was switched.
+ */
+export async function switchWorkspace(
+	workspaceUri: string,
+	options: { createOnly?: boolean } = {}
+) {
 	const endpoint = 'switch';
 	const base_url = `${API_BASE_ENDPOINT}/${endpoint}`;
-	const url = `${base_url}?workspace_name=${encodeURIComponent(workspaceUri)}`;
+	const url =
+		`${base_url}?workspace_name=${encodeURIComponent(workspaceUri)}` +
+		(options.createOnly ? '&create_only=true' : '');
 	// The switch itself is the one write sent while a switch runs
 	const response = await authenticatedFetch(
 		url,
@@ -41,6 +54,10 @@ export async function switchWorkspace(workspaceUri: string) {
 		true
 	);
 	if (!response.ok) {
+		if (options.createOnly) {
+			const exists = await workspaceExistsError(response, url);
+			if (exists) throw exists;
+		}
 		throw await requestFailed(response, url);
 	}
 	return response.json();

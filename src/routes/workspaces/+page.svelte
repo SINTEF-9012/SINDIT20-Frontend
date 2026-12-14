@@ -16,6 +16,7 @@
 		setWorkspaceUnconfirmed
 	} from '$lib/session-state';
 	import {
+		ApiError,
 		AuthError,
 		UNEXPECTED_ERROR_MESSAGE,
 		failureText,
@@ -27,6 +28,7 @@
 	import { onMount } from 'svelte';
 	import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
 	import { switchWorkspace, listWorkspaces } from '$apis/sindit-backend/workspace';
+	import { WorkspaceExistsError } from '$apis/sindit-backend/create-only';
 	import { getCurrentWorkspace } from '$lib/utils';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
@@ -114,7 +116,7 @@
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return;
 			// The proxy refused it for another sign-in than the tab's, before the backend: nothing
 			// switched, and the active workspace of the browser's other account says nothing (F11.1)
-			if (err instanceof SignInChangedError) {
+			if (err instanceof SignInChangedError || isAccountRefusal(err)) {
 				toastState.add('Error', `Failed to switch workspace: ${failureText(err)}`, 'error');
 				return;
 			}
@@ -131,6 +133,15 @@
 		} finally {
 			endWorkspaceSwitch(token);
 		}
+	}
+
+	/**
+	 * The backend's 403 to a switch or create: the account is refused (a username collision,
+	 * backend B8.2) and nothing was switched. Never F7.2's refusal of the tab's workspace: the
+	 * switch names none in its header, so the proxy marks none of its answers (X-06).
+	 */
+	function isAccountRefusal(err: unknown): boolean {
+		return err instanceof ApiError && err.statusCode === 403;
 	}
 
 	/**
@@ -201,7 +212,10 @@
 		try {
 			await writesSettled();
 			if (!isCurrentScope(scope)) return true;
-			const created = await switchWorkspace(workspaceName);
+			// Create-only (F13.2, backend B8.2): a name in use answers 409 instead of opening it,
+			// also one another tab created since the list check. A backend before B8.2 ignores the
+			// option: the list check above is all there is
+			const created = await switchWorkspace(workspaceName, { createOnly: true });
 			if (!isCurrentScope(scope)) return true;
 			// The backend is in the new workspace now: clear the previous one's data
 			session.reset('workspace');
@@ -255,6 +269,24 @@
 			if (isStaleResponse(err) || !isCurrentScope(scope)) return true;
 			// Refused by the proxy before the backend, as for a switch (F11.1)
 			if (err instanceof SignInChangedError) {
+				toastState.add('Error', `Failed to create workspace: ${failureText(err)}`, 'error');
+				return false;
+			}
+			// The account has a workspace of that name (F13.2): nothing was created or switched,
+			// the tab keeps its workspace. The list is read again so it can be selected there
+			if (err instanceof WorkspaceExistsError) {
+				const listedIn = currentScope();
+				await getWorkspaces();
+				if (!isCurrentScope(listedIn)) return true;
+				toastState.add(
+					'Workspace Exists',
+					`A workspace named "${storedWorkspaceName(workspaceName)}" already exists; none was created. Select it in the list to open it.`,
+					'error'
+				);
+				return false;
+			}
+			// The backend refused the account (F13.2): nothing was created or switched
+			if (isAccountRefusal(err)) {
 				toastState.add('Error', `Failed to create workspace: ${failureText(err)}`, 'error');
 				return false;
 			}

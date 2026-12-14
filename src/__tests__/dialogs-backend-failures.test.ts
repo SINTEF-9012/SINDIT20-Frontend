@@ -496,7 +496,7 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 		settings.response!({ name: 'line 9' });
 
 		await waitFor(() => expect(titles()).toContain('Workspace Active'));
-		expect(api.switchWorkspace).toHaveBeenCalledWith('line 9');
+		expect(api.switchWorkspace).toHaveBeenCalledWith('line 9', { createOnly: true });
 		expect(toasts().find((t) => t.title === 'Workspace Active')?.message).toContain('"line-9"');
 		expect(get(selectedWorkspace)).toBe('line-9');
 		expect(api.getWorkspace.mock.calls.length).toBe(lookups);
@@ -692,7 +692,9 @@ describe('the new-workspace dialog on the workspaces and dashboards pages (F11.3
 
 		await submitName('line 9');
 
-		await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledWith('line 9'));
+		await waitFor(() =>
+			expect(api.switchWorkspace).toHaveBeenCalledWith('line 9', { createOnly: true })
+		);
 	});
 
 	it('closing the dashboards dialog by its backdrop throws nothing and adds nothing', async () => {
