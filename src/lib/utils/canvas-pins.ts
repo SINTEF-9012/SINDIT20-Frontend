@@ -95,15 +95,23 @@ function newId(): string {
 		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-/** Starts a new sign-in id (on sign-in); null if storage fails (no pins are written then). */
+/**
+ * Starts a new sign-in id (on sign-in); null if storage fails (no pins are written then, and
+ * the earlier id is removed: no tab takes the new sign-in for the one it started with).
+ */
 export function startPinsSignIn(): string | null {
 	const id = newId();
+	const store = storage();
+	if (!store) return null;
 	try {
-		const store = storage();
-		if (!store) return null;
 		store.setItem(SIGN_IN_KEY, id);
 		return id;
 	} catch {
+		try {
+			store.removeItem(SIGN_IN_KEY);
+		} catch {
+			// Storage not usable at all
+		}
 		return null;
 	}
 }
