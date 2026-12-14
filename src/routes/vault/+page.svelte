@@ -122,6 +122,8 @@
 		const value = newValue;
 		if (!path || !value || writing) return;
 		const sameSignIn = signInCheck('Secret Not Saved');
+		// Another tab signed in already: no lookup in that account's vault either
+		if (!sameSignIn()) return;
 		const run = ++storeRuns;
 		const scope = currentScope();
 		// Still the user's current save, in the session it was started in (not after a sign-out)
@@ -146,9 +148,14 @@
 			if (run === storeRuns) submitting = false;
 			return;
 		}
+		// Another tab signed in during the check: neither ask nor save
+		if (!sameSignIn()) {
+			submitting = false;
+			return;
+		}
 		if (exists === false) {
-			// Another tab signed in, or a delete was confirmed during the check
-			if (!sameSignIn() || writeRunning()) {
+			// A delete was confirmed during the check
+			if (writeRunning()) {
 				submitting = false;
 				return;
 			}

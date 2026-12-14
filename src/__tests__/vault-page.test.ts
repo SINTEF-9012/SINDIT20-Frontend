@@ -576,15 +576,20 @@ describe('vault page: a save checks the sign-in (F10.2)', () => {
 		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
 		expect(toastMessages()).toEqual([notSaved]);
 		expect(api.storeSecret).not.toHaveBeenCalled();
+		// Nor looks the path up in the other sign-in's vault
+		expect(api.listSecretPaths).toHaveBeenCalledTimes(1);
 		expect(button('Save Secret').disabled).toBe(false);
 	});
 
-	it('sends no save of a new path when another tab signs in during the path check', async () => {
+	it.each([
+		['a new path', 'opcua/server'],
+		['a stored path (no dialog)', 'mqtt/broker']
+	])('sends no save of %s when another tab signs in during the path check', async (_, path) => {
 		open();
 		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
 		const check = deferred<{ secret_paths: string[] }>();
 		api.listSecretPaths.mockReturnValueOnce(check.promise);
-		await fillForm('opcua/server', 'made-up');
+		await fillForm(path, 'made-up');
 		await fireEvent.click(button('Save Secret'));
 		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalledTimes(2));
 		localStorage.setItem(SIGN_IN_KEY, 'sign-in-2');
@@ -592,6 +597,7 @@ describe('vault page: a save checks the sign-in (F10.2)', () => {
 
 		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
 		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(modals()).toHaveLength(0);
 	});
 
 	it('sends no replacing save confirmed after another tab signed in', async () => {
@@ -611,19 +617,31 @@ describe('vault page: a save checks the sign-in (F10.2)', () => {
 
 	it.each([
 		['a new path', 'opcua/server'],
-		['a stored path, confirmed', 'mqtt/broker']
+		['a stored path', 'mqtt/broker']
 	])('sends no save of %s when the browser holds no sign-in marker to check', async (_, path) => {
 		open(null);
 		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
 		await fillForm(path, 'made-up');
 		await fireEvent.click(button('Save Secret'));
-		if (path === 'mqtt/broker') {
-			await waitFor(() => expect(modals()).toHaveLength(1));
-			modals()[0].response!(true);
-		}
 
 		await waitFor(() => expect(toastTitles()).toEqual(['Secret Not Saved']));
 		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(api.listSecretPaths).toHaveBeenCalledTimes(1);
+		expect(modals()).toHaveLength(0);
+	});
+
+	it('sends no replacing save confirmed after the marker was removed (another tab signed out)', async () => {
+		open();
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		await fillForm('mqtt/broker', 'made-up');
+		await fireEvent.click(button('Save Secret'));
+		await waitFor(() => expect(modals()).toHaveLength(1));
+		localStorage.removeItem(SIGN_IN_KEY);
+		modals()[0].response!(true);
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(api.storeSecret).not.toHaveBeenCalled();
+		expect(toastTitles()).toEqual(['Secret Not Saved']);
 	});
 
 	it('saves a new and a replaced path while the sign-in is unchanged', async () => {
