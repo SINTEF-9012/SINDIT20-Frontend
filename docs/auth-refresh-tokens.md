@@ -128,8 +128,9 @@ sign-in to end (`x-sindit-sign-in`): the proxy ends it only if it is the request
 `session_id`, else answers `{ success: true, ended: false }` (owner decision D1, README _Sign-in_,
 _A session no tab shows_).
 A profile stored before the id or the sign-in marker (no `signIn` or `marker`) can't be checked
-that way and counts as signed out: the tab removes it without a logout and asks for a new sign-in
-(F11.5, README _Sign-in_, _Upgrading_).
+that way and counts as signed out: the tab removes it, ends its session with a logout (naming the
+profile's id if it has one, otherwise by the cookies alone) and asks for a new sign-in (F11.5,
+README _Sign-in_, _Upgrading_).
 
 ## Why it is not a quick fix
 

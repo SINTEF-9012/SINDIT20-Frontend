@@ -76,12 +76,14 @@ function parseEntry(saved: string | null): StoredEntry | null {
 	}
 }
 
-// Whether a stored entry holds a profile at all, complete or not
-function hasProfile(saved: string): boolean {
+// A stored entry that holds a profile but isn't complete (stored before sign-in ids or markers):
+// the proxy's sign-in id it names, if any; null for no profile at all
+function olderEntry(saved: string): { signIn: string | null } | null {
 	try {
-		return toProfile(JSON.parse(saved)) !== null;
+		const value = JSON.parse(saved);
+		return toProfile(value) ? { signIn: signInIdOf(value?.signIn) } : null;
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -175,11 +177,14 @@ export class AuthState {
 					this.validateSession();
 				} else {
 					// A profile stored before sign-in ids or markers counts as signed out (F11.5): it is
-					// removed without a logout (its proxy session ends at its expiry or the next sign-in),
-					// and the page asks to sign in again. Other tabs take its removal for no change.
-					// Not JSON or no profile: removed as well, without a message.
-					if (hasProfile(savedUser)) this.signInAfterUpdate = true;
+					// removed, its proxy session ended, and the page asks to sign in again. Other tabs
+					// take its removal for no change. Not JSON or no profile: removed, nothing else.
+					const older = olderEntry(savedUser);
 					localStorage.removeItem(STORAGE_KEY);
+					if (older) {
+						this.signInAfterUpdate = true;
+						void this.endEarlierSession(older.signIn);
+					}
 				}
 			}
 		}
@@ -446,6 +451,27 @@ export class AuthState {
 		localStorage.removeItem(STORAGE_KEY);
 		clearStoredPins(keepSignIn);
 		return true;
+	}
+
+	/**
+	 * Ends the proxy session of a profile stored before this version, once, when the page drops it
+	 * (F11.5, owner decision 2026-12-14, round 1 of !67): a logout that names the profile's sign-in
+	 * id if it has one (the proxy ends only that sign-in), else one by the cookies alone. That one
+	 * is not sent once another tab has stored a current profile (its sign-in holds the cookies);
+	 * a sign-in of another tab still on its way can be ended (accepted: the user signs in again).
+	 * A failure changes nothing: the page shows the sign-in dialog either way.
+	 */
+	private async endEarlierSession(signIn: string | null) {
+		if (!signIn && storedEntrySignIn() !== null) return;
+		try {
+			await fetch('/api/proxy?endpoint=logout', {
+				method: 'POST',
+				credentials: 'same-origin',
+				...(signIn ? { headers: { [SIGN_IN_HEADER]: signIn } } : {})
+			});
+		} catch {
+			// Not ended: the session ends at its expiry or the next sign-in
+		}
 	}
 
 	// This tab shows no sign-in; the browser's storage is left alone

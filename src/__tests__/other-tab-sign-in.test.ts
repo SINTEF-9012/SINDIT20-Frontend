@@ -323,13 +323,37 @@ describe('a profile stored before this version (F11.5)', () => {
 		await waitFor(() => expect(dialog()?.textContent).toContain(NOTICE));
 		expect(button('Sign in')).not.toBeNull();
 		expect(localStorage.getItem(KEY)).toBeNull();
-		// No logout and no session check: the proxy session ends at its expiry or the next sign-in
-		const endpoints = fetchMock.mock.calls.map(([url]) => String(url));
-		expect(endpoints.filter((url) => !url.includes('endpoint=health/'))).toEqual([]);
-		// Already at the start page; nothing reloads
+		// One logout ends its proxy session (named by its sign-in id if it has one); no session check
+		const sent = fetchMock.mock.calls.filter(([url]) => !String(url).includes('endpoint=health/'));
+		expect(sent.map(([url]) => String(url))).toEqual(['/api/proxy?endpoint=logout']);
+		const signIn = 'signIn' in stored ? stored.signIn : undefined;
+		expect(sent[0][1]?.headers).toEqual(signIn ? { 'x-sindit-sign-in': signIn } : undefined);
+		// Already at the start page; nothing reloads, and its removal seen by another tab (here: as
+		// this one would see another tab's) reloads nothing either
+		otherTabWrites(KEY, null);
 		expect(goto).not.toHaveBeenCalled();
 		expect(reloadPage).not.toHaveBeenCalled();
 		expect(loadPage).not.toHaveBeenCalled();
+		expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('logout'))).toHaveLength(1);
+	});
+
+	it('shows the sign-in dialog when the logout fails', async () => {
+		localStorage.setItem(KEY, entry('user-a'));
+		fetchMock.mockImplementation(async (url: string | URL) => {
+			if (String(url).includes('endpoint=logout')) throw new TypeError('Failed to fetch');
+			return proxy(String(url));
+		});
+		open();
+		await waitFor(() => expect(dialog()?.textContent).toContain(NOTICE));
+		expect(localStorage.getItem(KEY)).toBeNull();
+	});
+
+	it('sends no logout for a current profile or none', async () => {
+		open();
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		cleanup();
+		await openSignedIn();
+		expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('logout'))).toEqual([]);
 	});
 
 	it('takes a tab on another page to the start page, not mounting that page', async () => {
