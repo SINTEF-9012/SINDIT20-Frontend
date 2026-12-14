@@ -119,6 +119,36 @@ describe('the proxy binds writes and vault reads to the request’s sign-in (F11
 		}
 	);
 
+	it('a vault read is never kept by a cache', async () => {
+		const { res } = await throughProxy('GET', 'vault/path', 'own');
+		expect(res.status).toBe(200);
+		expect(res.headers.get('Cache-Control')).toBe('no-store');
+	});
+
+	it.each<[Method, string]>([
+		['POST', 'kg/node'],
+		['GET', 'vault/path']
+	])(
+		'refuses %s %s naming a sign-in while the browser holds none (409, not 401)',
+		async (method, endpoint) => {
+			const url = new URL(`http://frontend.test/api/proxy?endpoint=${endpoint}`);
+			const cookies = { get: () => undefined, getAll: () => [], set: vi.fn() };
+			const request = (headers: Record<string, string>) =>
+				new Request(url, { method, headers, body: method === 'GET' ? undefined : '{}' });
+			const named = await HANDLERS[method]({
+				request: request({ [SIGN_IN_HEADER]: OTHER_SIGN_IN }),
+				cookies,
+				url
+			} as never);
+			expect(named.status).toBe(409);
+			expect(named.headers.get(SIGN_IN_CHANGED_HEADER)).toBe('true');
+			// A signed-out tab names none: signed out, as before
+			const unnamed = await HANDLERS[method]({ request: request({}), cookies, url } as never);
+			expect(unnamed.status).toBe(401);
+			expect(backendFetch).not.toHaveBeenCalled();
+		}
+	);
+
 	it('refuses before renewing the tokens: no refresh is spent, no cookie set', async () => {
 		const { res, cookies } = await throughProxy('POST', 'kg/node', 'other', { expired: true });
 		expect(res.status).toBe(409);

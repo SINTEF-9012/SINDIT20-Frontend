@@ -18,7 +18,11 @@ import {
 	type SessionState,
 	type SessionStates
 } from '$lib/session-state';
-import { WorkspaceSwitchRunningError } from '$lib/errors';
+import {
+	SIGN_IN_CHANGED_MESSAGE,
+	SignInChangedError,
+	WorkspaceSwitchRunningError
+} from '$lib/errors';
 import type { AbstractAsset, DataspaceManagement } from '$lib/types';
 
 // Switching the workspace on the workspaces page (FE-04, FE-05): the previous workspace's
@@ -248,6 +252,50 @@ describe('opening the page and creating a workspace (FE-04, FE-05)', () => {
 		expect(get(selectedWorkspace)).toBe('');
 		// Which workspace is active is unknown: writes stay refused
 		expect(get(workspaceUnconfirmed)).toBe(true);
+	});
+});
+
+// F11.1: the proxy refused the switch or create for another sign-in than the tab's, before the
+// backend; the active workspace of the browser's (other) account must not count as the answer
+describe('a switch or create refused for another sign-in', () => {
+	const refused = () => new SignInChangedError('/api/proxy?endpoint=ws/switch');
+	const messages = () => get(states.toastState.toasts).map((t) => t.message);
+
+	it('a switch: says why, keeps the workspace, no lookup taken for success', async () => {
+		await openWorkspaces();
+		const lookups = api.getWorkspace.mock.calls.length;
+		// The other account's active workspace has the name asked for
+		api.getWorkspace.mockResolvedValue(workspaces[1]);
+		api.switchWorkspace.mockRejectedValue(refused());
+
+		await fireEvent.click(switchButton('ws-b'));
+
+		await waitFor(() =>
+			expect(messages()).toContain(`Failed to switch workspace: ${SIGN_IN_CHANGED_MESSAGE}`)
+		);
+		expect(toastTitles()).not.toContain('Workspace Switched');
+		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect(get(workspaceUnconfirmed)).toBe(false);
+	});
+
+	it('a create: says why, no lookup taken for success', async () => {
+		await openWorkspaces();
+		const lookups = api.getWorkspace.mock.calls.length;
+		api.getWorkspace.mockResolvedValue({ name: 'ws-new', uri: 'http://sindit#ws-new' });
+		api.switchWorkspace.mockRejectedValue(refused());
+		const create = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Create Workspace')
+		)!;
+		await fireEvent.click(create);
+		get(states.modalStore)[0].response!({ name: 'ws-new' });
+
+		await waitFor(() =>
+			expect(messages()).toContain(`Failed to create workspace: ${SIGN_IN_CHANGED_MESSAGE}`)
+		);
+		expect(toastTitles()).not.toContain('Workspace Active');
+		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+		expect(get(selectedWorkspace)).toBe('ws-a');
 	});
 });
 

@@ -502,12 +502,18 @@ async function handleProxy({
 		// A session from before refresh tokens keeps the password in a cookie: it is signed
 		// out, and the user signs in once again (X-03)
 		const session = signInOf(cookies);
+		const bound = isBoundRequest(target, method);
+		// A bound request naming a sign-in while the browser holds none: not the tab's sign-in,
+		// rather than a 401, which the page takes for the end of the browser's (shared) sign-in
+		if (!session && bound && request.headers.get(SIGN_IN_HEADER) !== null) {
+			return signInChangedResponse();
+		}
 		if (!session || OLD_SESSION_COOKIES.some((name) => cookies.get(name) !== undefined)) {
 			dropOtherSignIns(cookies);
 			return notSignedIn();
 		}
 		// Before any token is read or renewed (F10.2b, F11.1)
-		if (isBoundRequest(target, method) && request.headers.get(SIGN_IN_HEADER) !== session) {
+		if (bound && request.headers.get(SIGN_IN_HEADER) !== session) {
 			return signInChangedResponse();
 		}
 		// The sign-in's own token cookies (FE-11)
@@ -549,6 +555,9 @@ async function handleProxy({
 				tokens,
 				cookies
 			);
+			// A vault read is of one sign-in: never kept by a cache, so it can't be given to a
+			// request that the check above would refuse (F11.1)
+			if (bound && method === 'GET') res.headers.set('Cache-Control', 'no-store');
 			// The profile names the sign-in it is of, so a page can tell a lookup answered for
 			// another sign-in than its own (F10.2b); so does the workspace lookup a restored tab
 			// checks its session with (F10.5)
