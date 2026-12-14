@@ -15,9 +15,9 @@
 		{ key: 'Double-click canvas', desc: 'Clear selection, close side panel' },
 		{ key: 'Hover', desc: 'View node/link details (once the graph is still)' }
 	];
-	// Pointer and touch start every drag and click, the wheel every zoom; caught before the
-	// graph's own handlers, which stop some of them
-	const GRAPH_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'wheel'];
+	// Pointer and touch start every drag and click, the wheel every zoom; a click also comes
+	// alone (assistive technology); caught before the graph's own handlers, which stop some
+	const GRAPH_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'click'];
 
 	let open = false;
 	let wrapper: HTMLElement;
@@ -89,6 +89,19 @@
 
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div class="canvas-help" bind:this={wrapper} on:keydown={onKeydown}>
+	<!-- Before the box, so reading on after opening reaches the help; shown below it -->
+	<button
+		type="button"
+		class="help-toggle"
+		bind:this={toggleButton}
+		aria-expanded={open}
+		aria-controls="canvas-help"
+		aria-label="Canvas help"
+		title="Canvas help"
+		on:click={toggle}
+	>
+		?
+	</button>
 	<div
 		id="canvas-help"
 		class="graph-help-overlay"
@@ -111,18 +124,6 @@
 			{/each}
 		</div>
 	</div>
-	<button
-		type="button"
-		class="help-toggle"
-		bind:this={toggleButton}
-		aria-expanded={open}
-		aria-controls="canvas-help"
-		aria-label="Canvas help"
-		title="Canvas help"
-		on:click={toggle}
-	>
-		?
-	</button>
 </div>
 
 <style>
@@ -133,9 +134,16 @@
 		right: 20px;
 		z-index: 15;
 		display: flex;
-		flex-direction: column;
+		flex-direction: column-reverse;
 		align-items: flex-end;
 		gap: 8px;
+		/* The strip beside the "?" button stays part of the graph */
+		pointer-events: none;
+	}
+
+	.graph-help-overlay,
+	.help-toggle {
+		pointer-events: auto;
 	}
 
 	.graph-help-overlay {

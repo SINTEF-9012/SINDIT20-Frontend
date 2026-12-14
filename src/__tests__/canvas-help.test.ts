@@ -69,7 +69,8 @@ describe('canvas help (F10.5b)', () => {
 		['a drag or click', (el: HTMLElement) => fireEvent.pointerDown(el)],
 		['a mouse press', (el: HTMLElement) => fireEvent.mouseDown(el)],
 		['a touch', (el: HTMLElement) => fireEvent.touchStart(el)],
-		['a zoom', (el: HTMLElement) => fireEvent.wheel(el, { deltaY: 100 })]
+		['a zoom', (el: HTMLElement) => fireEvent.wheel(el, { deltaY: 100 })],
+		['a click alone (assistive technology)', (el: HTMLElement) => fireEvent.click(el)]
 	])('closes on the first visit at the first graph interaction: %s', async (_, interact) => {
 		open();
 		await tick();
@@ -77,7 +78,7 @@ describe('canvas help (F10.5b)', () => {
 		// On an element inside the graph whose own handler stops the event (as d3's do)
 		const node = document.createElement('div');
 		graph.appendChild(node);
-		for (const type of ['pointerdown', 'mousedown', 'touchstart', 'wheel'])
+		for (const type of ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'click'])
 			node.addEventListener(type, (e) => e.stopImmediatePropagation());
 		await interact(node);
 		expect(isOpen()).toBe(false);
@@ -127,6 +128,11 @@ describe('canvas help (F10.5b)', () => {
 		await fireEvent.click(toggle());
 		expect(isOpen()).toBe(false);
 		expect(toggle().getAttribute('aria-expanded')).toBe('false');
+	});
+
+	it('puts the "?" button before the box, so reading on after it reaches the help', () => {
+		open();
+		expect(toggle().compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it('a box the user opened stays open past the timeout and graph interactions', async () => {
@@ -186,6 +192,7 @@ describe('canvas help (F10.5b)', () => {
 		const remove = vi.spyOn(graph, 'removeEventListener');
 		cleanup();
 		expect(remove.mock.calls.map((c) => c[0]).sort()).toEqual([
+			'click',
 			'mousedown',
 			'pointerdown',
 			'touchstart',
