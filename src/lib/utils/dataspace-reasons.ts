@@ -37,6 +37,12 @@ const EXPLANATIONS: Record<DataspaceAction, Map<string, string>> = {
 		['agreements kept', AGREEMENTS_KEPT],
 		[OWNED_ELSEWHERE, OWNED_ELSEWHERE_TEXT],
 		[
+			// Backend B8.3: only assets and properties are offered; a node of another class listed
+			// before stays on the published list, and every push reports it, until it is unpublished.
+			'not publishable',
+			"This node can't be offered (only assets and properties can): its offer is withdrawn, and unpublishing it removes it from the published list."
+		],
+		[
 			'old offer not withdrawn',
 			'The node is offered, but its earlier offer (under the old asset id) is still on the connector; push again to withdraw it.'
 		]
