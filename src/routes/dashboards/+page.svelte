@@ -25,8 +25,9 @@
 		// The dialog's accessible name (Skeleton's modal is the dialog); the heading it shows
 		title: 'New Workspace',
 		meta: { name: 'dashboard' },
-		response: (data: { name: string }) => {
-			addDashboard(data.name);
+		// Skeleton answers a close by the backdrop with no name (`undefined`): nothing to add (F11.3)
+		response: (data?: { name?: unknown }) => {
+			if (typeof data?.name === 'string' && data.name) addDashboard(data.name);
 		}
 	};
 

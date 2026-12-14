@@ -2,7 +2,13 @@
 	// Gives a page (or no page) the states and the session the root layout normally sets, and
 	// hands them to the test.
 	import type { ComponentType } from 'svelte';
-	import { initializeStores, getModalStore, type ModalStore } from '@skeletonlabs/skeleton';
+	import {
+		initializeStores,
+		getModalStore,
+		Modal,
+		type ModalComponent,
+		type ModalStore
+	} from '@skeletonlabs/skeleton';
 	import { setToastState } from '$lib/components/states/toast-state.svelte';
 	import { setNodesState } from '$lib/components/states/nodes-state.svelte';
 	import { setConnectionsState } from '$lib/components/states/connections.svelte';
@@ -13,6 +19,8 @@
 	import { setAuthState } from '$lib/components/states/auth.svelte';
 
 	export let page: ComponentType | null = null;
+	// Shows the dialogs the page opens in Skeleton's Modal, as the root layout does (backdrop)
+	export let modals: Record<string, ModalComponent> | null = null;
 	export let onStates: (
 		states: SessionStates & {
 			session: SessionState;
@@ -44,4 +52,7 @@
 
 {#if page}
 	<svelte:component this={page} />
+{/if}
+{#if modals}
+	<Modal transitions={false} components={modals} />
 {/if}
