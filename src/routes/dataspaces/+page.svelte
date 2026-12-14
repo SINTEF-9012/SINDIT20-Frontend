@@ -11,6 +11,7 @@
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { confirmDialog } from '$lib/utils/confirm';
+	import { reasonLines } from '$lib/utils/dataspace-reasons';
 	import {
 		RefreshCwIcon,
 		CheckCircleIcon,
@@ -157,6 +158,15 @@
 			const counts = `${result.published} of ${result.local} published node(s) offered again; the connector held ${result.remote} offer(s), ${result.removed} no longer listed removed`;
 			// Offers the connector held beyond the nodes listed, at least: fewer removed means some are left
 			const unlisted = Math.max(0, result.remote - result.local);
+			// The nodes whose offer is not as listed, with the backend's reasons (d8c501f, F12.1)
+			if (result.failed.size > 0) {
+				toastState.add(
+					'Push Incomplete',
+					`"${dataspace.endpoint}": ${counts}.\nNot as listed:\n${reasonLines(result.failed, 'push')}`,
+					'error'
+				);
+				return;
+			}
 			if (result.published < result.local || result.removed < unlisted) {
 				toastState.add('Push Incomplete', `"${dataspace.endpoint}": ${counts}.`, 'error');
 				return;
@@ -222,14 +232,37 @@
 		const key = `${dataspace.id}::${assetUri}`;
 		unpublishingIds = new Set(unpublishingIds).add(key);
 		try {
-			const notUnpublished = await dataspaceState.unpublishAsset(dataspace.id, assetUri);
+			const { notUnpublished, reasons, stillOffered } = await dataspaceState.unpublishAsset(
+				dataspace.id,
+				assetUri
+			);
 			// Signed out or switched workspace meanwhile: nothing more to show or send
 			if (!isCurrentScope(scope)) return;
 			if (notUnpublished.length === 0) {
 				toastState.add('Asset Unpublished', `Asset removed from "${dataspace.endpoint}".`, 'info');
+			} else if (reasons) {
+				// The backend's reason per node (d8c501f, F12.1): partly done, not a failure
+				const lines = reasonLines(
+					notUnpublished.map((u) => [u, reasons.get(u)]),
+					'unpublish'
+				);
+				if (stillOffered.length === 0) {
+					toastState.add(
+						'Offer Withdrawn',
+						`Not unpublished from "${dataspace.endpoint}", but no longer offered:\n${lines}`,
+						'info'
+					);
+				} else {
+					const names = stillOffered.map((u) => `"${u}"`).join(', ');
+					toastState.add(
+						'Unpublish Incomplete',
+						`Not unpublished from "${dataspace.endpoint}":\n${lines}\nPartners may still see ${names}; a Push withdraws offers the dataspace no longer lists once its connector is reachable.`,
+						'warning'
+					);
+				}
 			} else {
-				// The connector didn't confirm them: partners may still be offered them (FE-16); the
-				// backend gives no reasons (F9.3)
+				// The connector didn't confirm them: partners may still be offered them (FE-16); an
+				// older backend (2.2.0) gives no reasons (F9.3)
 				const names = notUnpublished.map((u) => `"${u}"`).join(', ');
 				const them = notUnpublished.length === 1 ? 'it' : 'them';
 				toastState.add(

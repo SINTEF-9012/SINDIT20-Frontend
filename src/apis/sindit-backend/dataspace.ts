@@ -82,12 +82,15 @@ export async function testDataspaceConnection(nodeUri: string): Promise<Dataspac
 /**
  * What a push did (the backend's `/dataspace/sync`): of the `local` nodes listed, `published`
  * were offered again; `removed` offers the connector held but the dataspace no longer lists.
+ * `failed` (backend d8c501f; 2.2.0 leaves it out): per node URI whose offer is not as listed,
+ * the reason (e.g. "EDC publish failed", "agreements kept").
  */
 export type DataspacePushResult = {
 	local: number;
 	remote: number;
 	published: number;
 	removed: number;
+	failed?: Record<string, string>;
 };
 
 export async function syncDataspace(nodeUri: string): Promise<DataspacePushResult> {
@@ -111,8 +114,16 @@ export async function getDataspaceCatalog(nodeUri: string): Promise<unknown[]> {
 	return response.json();
 }
 
-/** The URIs asked for, and those the dataspace connector confirmed removing. */
-export type DataspaceUnpublishResult = { requested: string[]; unpublished: string[] };
+/**
+ * The URIs asked for, those whose asset the dataspace connector deleted, and for each other one
+ * the backend's reason (`failed`, backend d8c501f; e.g. "agreements kept"). The deployed 2.2.0
+ * leaves `failed` out.
+ */
+export type DataspaceUnpublishResult = {
+	requested: string[];
+	unpublished: string[];
+	failed?: Record<string, string>;
+};
 
 export async function unpublishFromDataspace(
 	dataspaceUri: string,
