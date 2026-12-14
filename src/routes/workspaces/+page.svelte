@@ -64,8 +64,10 @@
 					: '';
 			}
 		},
-		// The dialog stays open when nothing was created (false)
-		response: (data: { name: string }) => createWorkspace(data.name)
+		// The dialog stays open when nothing was created (false). Skeleton answers a close by
+		// the backdrop with no name (`undefined`): nothing to create (F11.3)
+		response: (data?: { name?: unknown }) =>
+			typeof data?.name === 'string' && data.name ? createWorkspace(data.name) : undefined
 	};
 
 	// A switch (or a create, which switches) runs one at a time in the tab. From its start no
