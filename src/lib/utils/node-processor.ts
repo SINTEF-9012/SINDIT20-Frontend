@@ -197,8 +197,8 @@ function createPropertyNodeObject(
 			getNodeProperty<string>(node, 'propertyDescription') ||
 			getNodeProperty<string>(node, 'description', '') ||
 			'',
-		propertyDataType: getNodeProperty<NodeUri>(node, 'propertyDataType'),
-		propertyUnit: getNodeProperty<NodeUri>(node, 'propertyUnit'),
+		propertyDataType: getNodeProperty<NodeUri | string>(node, 'propertyDataType'),
+		propertyUnit: getNodeProperty<NodeUri | string>(node, 'propertyUnit'),
 		propertySemanticID: getNodeProperty<NodeUri | string>(node, 'propertySemanticID'),
 		propertyValue: getNodeProperty<StoredValue>(node, 'propertyValue'),
 		propertyValueTimestamp: getNodeProperty<string | number>(node, 'propertyValueTimestamp'),

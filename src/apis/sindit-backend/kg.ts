@@ -18,6 +18,7 @@ import {
 	getNodeClassTypeFromBackendClassUri
 } from '$lib/utils';
 import { authenticatedFetch } from '$lib/api-client';
+import { linkedUri } from '$lib/utils/uri';
 import { fetchAllPages } from '$lib/pagination';
 import { nodeExistsError } from '$apis/sindit-backend/create-only';
 import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
@@ -246,12 +247,12 @@ export async function createAbstractPropertyNode(newProperty: AbstractAssetPrope
 	}
 	if (newProperty.propertyDataType) {
 		data.propertyDataType = {
-			uri: newProperty.propertyDataType.uri
+			uri: linkedUri(newProperty.propertyDataType)
 		};
 	}
 	if (newProperty.propertyUnit) {
 		data.propertyUnit = {
-			uri: newProperty.propertyUnit.uri
+			uri: linkedUri(newProperty.propertyUnit)
 		};
 	}
 	const response = await authenticatedFetch(url, {
@@ -306,12 +307,12 @@ export async function createStreamingPropertyNode(
 	}
 	if (newProperty.propertyDataType) {
 		data.propertyDataType = {
-			uri: newProperty.propertyDataType.uri
+			uri: linkedUri(newProperty.propertyDataType)
 		};
 	}
 	if (newProperty.propertyUnit) {
 		data.propertyUnit = {
-			uri: newProperty.propertyUnit.uri
+			uri: linkedUri(newProperty.propertyUnit)
 		};
 	}
 	const response = await authenticatedFetch(url, {
@@ -376,12 +377,12 @@ export async function createTimeseriesPropertyNode(
 	}
 	if (newProperty.propertyDataType) {
 		data.propertyDataType = {
-			uri: newProperty.propertyDataType.uri
+			uri: linkedUri(newProperty.propertyDataType)
 		};
 	}
 	if (newProperty.propertyUnit) {
 		data.propertyUnit = {
-			uri: newProperty.propertyUnit.uri
+			uri: linkedUri(newProperty.propertyUnit)
 		};
 	}
 	const response = await authenticatedFetch(url, {
@@ -432,8 +433,8 @@ export async function createDatabasePropertyNode(newProperty: DatabaseProperty) 
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
 	if (newProperty.propertyDataType)
-		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
-	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
+		data.propertyDataType = { uri: linkedUri(newProperty.propertyDataType) };
+	if (newProperty.propertyUnit) data.propertyUnit = { uri: linkedUri(newProperty.propertyUnit) };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
@@ -482,8 +483,8 @@ export async function createS3PropertyNode(newProperty: S3ObjectProperty) {
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
 	if (newProperty.propertyDataType)
-		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
-	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
+		data.propertyDataType = { uri: linkedUri(newProperty.propertyDataType) };
+	if (newProperty.propertyUnit) data.propertyUnit = { uri: linkedUri(newProperty.propertyUnit) };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
 		headers: {
@@ -573,8 +574,8 @@ export async function createPropertyCollectionNode(newProperty: NewPropertyColle
 		data.propertySemanticID = { uri: typeof semId === 'string' ? semId : semId.uri };
 	}
 	if (newProperty.propertyDataType)
-		data.propertyDataType = { uri: newProperty.propertyDataType.uri };
-	if (newProperty.propertyUnit) data.propertyUnit = { uri: newProperty.propertyUnit.uri };
+		data.propertyDataType = { uri: linkedUri(newProperty.propertyDataType) };
+	if (newProperty.propertyUnit) data.propertyUnit = { uri: linkedUri(newProperty.propertyUnit) };
 	const response = await authenticatedFetch(url, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },

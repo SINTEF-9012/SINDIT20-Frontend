@@ -29,7 +29,7 @@
 		updateNode,
 		getNode
 	} from '$apis/sindit-backend/kg';
-	import { getBackendUri, getApiBaseUri, getNodeIdFromBackendUri } from '$lib/utils/uri';
+	import { getBackendUri, getApiBaseUri, getNodeIdFromBackendUri, linkedUri } from '$lib/utils/uri';
 	import { isVisualizablePropertyType } from '$lib/utils/validators';
 	import { toVisualizableNode } from '$lib/utils/node-processor';
 	import { toFormText, fromFormText, putIfChanged } from '$lib/utils/edit-form';
@@ -451,8 +451,8 @@
 		propertyValue?: StoredValue;
 		propertyValueTimestamp?: string | number;
 		propertySemanticID?: NodeUri | string;
-		propertyDataType?: NodeUri;
-		propertyUnit?: NodeUri;
+		propertyDataType?: NodeUri | string;
+		propertyUnit?: NodeUri | string;
 		propertyConnection?: NodeUri;
 		query?: string;
 		streamingTopic?: string;
@@ -464,11 +464,6 @@
 		key?: string;
 		urlMode?: string;
 	};
-
-	// The URI of a linked node, given as its URI or as `{ uri }`
-	function linkedUri(link: unknown): string {
-		return typeof link === 'string' ? link : ((link as Partial<NodeUri> | null)?.uri ?? '');
-	}
 
 	function prefillFormFromNode(node: NodeFormData) {
 		selectedNodeType = (node.nodeType ?? 'AbstractAsset') as NodeTypeOption;
@@ -501,11 +496,9 @@
 			}
 			propertyValue = toFormText(node.propertyValue);
 			propertyValueTimestamp = toFormText(node.propertyValueTimestamp);
-			propertySemanticID = ((node.propertySemanticID as Partial<NodeUri> | undefined)?.uri ??
-				node.propertySemanticID ??
-				'') as string;
-			propertyDataTypeUri = node.propertyDataType?.uri ?? '';
-			propertyUnitUri = node.propertyUnit?.uri ?? '';
+			propertySemanticID = linkedUri(node.propertySemanticID);
+			propertyDataTypeUri = linkedUri(node.propertyDataType);
+			propertyUnitUri = linkedUri(node.propertyUnit);
 			// Connections are known by their full URI (FE-29)
 			propertyConnectionId = node.propertyConnection?.uri ?? '';
 
@@ -548,11 +541,9 @@
 			relCustomType = rel.relationshipType ?? '';
 		}
 		relDescription = rel.relationshipDescription ?? '';
-		relSemanticID = ((rel.relationshipSemanticID as Partial<NodeUri> | undefined)?.uri ??
-			rel.relationshipSemanticID ??
-			'') as string;
+		relSemanticID = linkedUri(rel.relationshipSemanticID);
 		relValue = toFormText(rel.relationshipValue);
-		relUnit = (rel.relationshipUnit?.uri ?? rel.relationshipUnit ?? '') as string;
+		relUnit = linkedUri(rel.relationshipUnit);
 		relSourceId = rel.relationshipSource?.uri
 			? getNodeIdFromBackendUri(rel.relationshipSource.uri)
 			: '';

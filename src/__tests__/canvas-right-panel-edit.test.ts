@@ -3,6 +3,7 @@ import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { nodeClasses, rightPanelState } from '$lib/stores';
 import { addNodesToStates } from '$lib/utils';
+import { nodeTooltipRows, type TooltipNodeData } from '$lib/utils/canvas-tooltip';
 
 // The canvas edit form (FE-18, FE-19, FE-24, FE-48): the backend's update (POST /kg/node)
 // changes only the keys it is sent and clears a key sent as null. The right panel runs with
@@ -118,6 +119,16 @@ const pressure = {
 	propertyUnit: { uri: 'urn:example:unit:bar' },
 	propertyDataType: { uri: 'urn:example:type:float' }
 };
+// The same, with the unit and data type stored as plain string literals (F10.4)
+const torque = {
+	uri: uri('ws/torque'),
+	class_uri: nodeClasses.AbstractAssetProperty,
+	label: 'torque',
+	propertyName: 'Torque',
+	propertyValue: 7,
+	propertyUnit: 'urn:example:unit:nm',
+	propertyDataType: 'urn:example:type:double'
+};
 
 let container: HTMLElement;
 let states!: {
@@ -131,7 +142,7 @@ beforeEach(async () => {
 	rightPanelState.set({ type: null, mode: 'create' });
 	({ container } = render(RightPanelHarness, { props: { onStates: (s) => (states = s) } }));
 	await addNodesToStates(
-		[pump, speed, settings, running, flow, volume, mass, level, pressure],
+		[pump, speed, settings, running, flow, volume, mass, level, pressure, torque],
 		states.nodesState,
 		states.propertiesState,
 		states.connectionsState
@@ -417,6 +428,60 @@ describe('edit form unit and data type (FE-28)', () => {
 		await edit('ws/pressure');
 		await waitFor(() => expect(field('rp-prop-unit').value).toBe('urn:example:unit:bar'));
 		expect(field('rp-prop-datatype').value).toBe('urn:example:type:float');
+	});
+
+	// F10.4: the backend takes them as a plain string literal as well as { uri }
+	it('shows a unit and data type stored as plain strings', async () => {
+		await edit('ws/torque');
+		await waitFor(() => expect(field('rp-prop-unit').value).toBe('urn:example:unit:nm'));
+		expect(field('rp-prop-datatype').value).toBe('urn:example:type:double');
+	});
+
+	it('keeps plain-string unit and data type when another field is edited', async () => {
+		backend.getNode.mockResolvedValue({ ...torque, propertyDescription: 'Shaft torque' });
+		await edit('ws/torque');
+		await waitFor(() => expect(field('rp-prop-unit').value).toBe('urn:example:unit:nm'));
+		await type('rp-prop-desc', 'Shaft torque');
+
+		const payload = await save();
+		expect(payload).toEqual({ uri: 'ws/torque', propertyDescription: 'Shaft torque' });
+		await waitFor(() =>
+			expect(states.nodesState.getNodeById('ws/torque')).toMatchObject({
+				description: 'Shaft torque'
+			})
+		);
+
+		// Opened again from the stored node, the fields still hold them
+		rightPanelState.set({ type: null, mode: 'create' });
+		await edit('ws/torque');
+		await waitFor(() => expect(field('rp-prop-unit').value).toBe('urn:example:unit:nm'));
+		expect(field('rp-prop-datatype').value).toBe('urn:example:type:double');
+	});
+
+	it('shows plain-string and { uri } unit and data type in the tooltip of the loaded node', () => {
+		const rows = (id: string) =>
+			nodeTooltipRows({
+				id,
+				nodeType: 'AbstractAssetProperty',
+				originalNode: states.nodesState.getNodeById(id) as unknown as TooltipNodeData
+			}).filter((r) => r.label === 'Data Type' || r.label === 'Unit');
+		expect(rows('ws/torque')).toEqual([
+			{ label: 'Data Type', value: 'urn:example:type:double' },
+			{ label: 'Unit', value: 'urn:example:unit:nm' }
+		]);
+		expect(rows('ws/pressure')).toEqual([
+			{ label: 'Data Type', value: 'urn:example:type:float' },
+			{ label: 'Unit', value: 'urn:example:unit:bar' }
+		]);
+	});
+
+	it('sends an edited plain-string unit as { uri }', async () => {
+		await edit('ws/torque');
+		await waitFor(() => expect(field('rp-prop-unit').value).toBe('urn:example:unit:nm'));
+		await type('rp-prop-unit', 'urn:example:unit:knm');
+
+		const payload = await save();
+		expect(payload).toEqual({ uri: 'ws/torque', propertyUnit: { uri: 'urn:example:unit:knm' } });
 	});
 });
 

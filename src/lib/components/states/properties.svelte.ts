@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { getBackendUri, getNodeDisplayName } from '$lib/utils/uri';
+import { getBackendUri, getNodeDisplayName, linkedUri } from '$lib/utils/uri';
 import { writable, get } from 'svelte/store';
 import { getToastState } from './toast-state.svelte';
 import { failureText } from '$lib/errors';
@@ -53,8 +53,8 @@ type LoadedDatabaseProperty = {
 	propertyName?: string;
 	propertyDescription?: string;
 	description?: string;
-	propertyDataType?: NodeUri;
-	propertyUnit?: NodeUri;
+	propertyDataType?: NodeUri | string;
+	propertyUnit?: NodeUri | string;
 	propertySemanticID?: NodeUri | string;
 	propertyConnection?: NodeUri;
 	propertyValue?: Property['propertyValue'];
@@ -303,8 +303,8 @@ export class Properties {
 				node.uri,
 				propertyName,
 				loadedDescription(node),
-				node.propertyDataType?.uri,
-				node.propertyUnit?.uri,
+				linkedUri(node.propertyDataType),
+				linkedUri(node.propertyUnit),
 				node.propertyValue,
 				node.propertyValueTimestamp,
 				node.propertySemanticID
@@ -316,8 +316,8 @@ export class Properties {
 				node.streamingPath,
 				propertyName,
 				loadedDescription(node),
-				node.propertyDataType?.uri,
-				node.propertyUnit?.uri,
+				linkedUri(node.propertyDataType),
+				linkedUri(node.propertyUnit),
 				node.propertyConnection?.uri,
 				node.propertyValue,
 				node.propertyValueTimestamp,
@@ -411,8 +411,8 @@ export class Properties {
 			node.query,
 			propertyName,
 			loadedDescription(node),
-			node.propertyDataType?.uri,
-			node.propertyUnit?.uri,
+			linkedUri(node.propertyDataType),
+			linkedUri(node.propertyUnit),
 			node.propertyConnection?.uri,
 			node.uri,
 			node.propertyValue,
