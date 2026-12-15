@@ -22,7 +22,7 @@ PUBLIC_SINDIT_BACKEND_API=http://192.168.1.222:9017
 PUBLIC_SINDIT_BACKEND_API_BASE_URI=http://
 ```
 
-Where `192.168.1.222` is the IP address of the machine running the backend. If the backend runs on the same machine as the frontend, that's fine. If the backend runs in a Docker container, you must specificy the IP address of the host. **You cannot use `0.0.0.0` or `127.0.0.1`!**
+Where `192.168.1.222` is the IP address of the machine running the backend. If the backend runs on the same machine as the frontend, that's fine. If the backend runs in a Docker container, you must specificy the IP address of the host. **You cannot use `0.0.0.0` or `127.0.0.1`!** When people or an EDC connector reach the backend at another URL, set it as `PUBLIC_SINDIT_BACKEND_PUBLIC_URL` (see `.env.example` and [Run frontend in docker](#run-frontend-in-docker)).
 
 ### Prototype pages
 
@@ -135,14 +135,15 @@ In development mode, the frontend is available at http://localhost:5173.
 
 ## Run frontend in docker
 
-Build and run the sindit frontend:
+All of SINDIT (GraphDB, Keycloak, backend and this frontend) runs with one command from the [backend repository](https://gitlab.sintef.no/sct/sd/sindit/sindit), which builds the frontend from this checkout. To run the frontend on its own, against a backend that runs elsewhere:
 
-```bash
-docker build -t sindit-frontend .
-docker run --env-file .env -d -p 5173:3000 --name sindit-frontend sindit-frontend
-```
+1. `cp .env.example .env` and set at least `PUBLIC_SINDIT_BACKEND_API` (every variable is explained there). In the container `localhost` is the container itself: for a backend on this machine use `http://host.docker.internal:9017`, and let the backend listen on an address the container reaches (not only `127.0.0.1`). If people or an EDC connector reach the backend at another URL than the frontend's server does, set that URL as `PUBLIC_SINDIT_BACKEND_PUBLIC_URL` (About page link, dataspace form default).
+2. `docker compose up -d --build`
+3. Open http://localhost:5173 (`SINDIT_FRONTEND_PORT`; `SINDIT_FRONTEND_BIND` is `127.0.0.1` by default). The sign-in cookies are `Secure`: browsers accept them over plain HTTP only on `localhost`, so serve any other address through HTTPS.
 
-In this mode, the frontend is also available at http://localhost:5173.
+Without Compose: `docker build -t sindit-frontend .`, then `docker run --env-file .env --add-host=host.docker.internal:host-gateway -d -p 127.0.0.1:5173:3000 --name sindit-frontend sindit-frontend`.
+
+The image reads its settings when the container starts (`.dockerignore` keeps `.env` out of the build), so one image serves any backend. It runs as the unprivileged `node` user and listens on port 3000. Its health check requests `/` inside the container (no backend call), so it reports unhealthy when pages don't render. `ORIGIN` need not be set: the frontend sends JSON only, and SvelteKit checks the origin only for form submissions.
 
 Run one frontend container per backend (also for token refreshes, see [Sign-in](#sign-in)): for requests without `X-Workspace` (see [Workspace of a tab](#workspace-of-a-tab); requests that name their workspace are not affected by a switch), the frontend's proxy (`/api/proxy`) holds a user's workspace switch until that user's writes it is still handling have finished; while the switch runs, that user's reads wait for it and new writes are refused (409). This covers only requests that overlap the switch in the proxy: a tab that still shows the previous workspace after the switch has finished is not protected by it (the page in which the switch ran clears its data, and a page loaded afterwards looks up the active workspace before it writes). It keeps track of this in its own process, so the guarantee does not hold across several frontend replicas serving the same user.
 

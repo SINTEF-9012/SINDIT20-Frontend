@@ -9,7 +9,7 @@
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
-	import { env } from '$env/dynamic/public';
+	import { publicBackendUrl } from '$lib/backend-url';
 	import { DATASPACE_AUTH_TYPES } from '$lib/dataspace-auth';
 
 	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
@@ -77,7 +77,7 @@
 		}
 
 		try {
-			form.sinditApiBaseUrl = env.PUBLIC_SINDIT_BACKEND_API ?? '';
+			form.sinditApiBaseUrl = publicBackendUrl();
 		} catch (_) {
 			// non-critical
 		}

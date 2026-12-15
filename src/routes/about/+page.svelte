@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { env } from '$env/dynamic/public';
+	import { publicBackendUrl } from '$lib/backend-url';
 	import { backendHealth, isBackendRunning } from '$lib/stores';
 	import { getBackendVersion } from '$apis/sindit-backend/connection';
 	import {
@@ -9,7 +9,7 @@
 		DEFAULT_CONTACT_MESSAGE_TYPE
 	} from '$lib/contact-form';
 
-	const backendUrl = env.PUBLIC_SINDIT_BACKEND_API;
+	const backendUrl = publicBackendUrl() || undefined;
 
 	let version: string | null = null;
 

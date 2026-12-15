@@ -69,7 +69,9 @@ smoke-test:
     - npm run test:smoke
 
 # The same against the Docker image (amd64): build it, run it, request pages from inside the
-# container (the image has node), and look for errors in the container's log.
+# container (the image has node), and look for errors in the container's log. Also: the Compose
+# file is valid with .env.example, the build context leaves .env out, the image runs as a
+# non-root user and its health check reports healthy. No ORIGIN, as in docker-compose.yaml.
 docker-smoke-test:
   stage: test
   image: docker:latest
@@ -82,13 +84,31 @@ docker-smoke-test:
     DOCKER_HOST: tcp://docker:2375/
     DOCKER_DRIVER: overlay2
   script:
+    - docker compose --env-file .env.example config --quiet
+    # Settings files in the checkout must not reach the image (.dockerignore).
+    - printf 'SMOKE_CONTEXT_MARKER=1\n' > .env; cp .env .env.local; cp .env src/.env.local
+    - printf 'FROM node:22-alpine\nCOPY . /ctx\nRUN test -e /ctx/package.json && test ! -e /ctx/.env && test ! -e /ctx/.env.local
+      && test ! -e /ctx/src/.env.local\n'
+      | docker build -f - .
     - docker build -t sindit-frontend-smoke .
+    - uid=$(docker run --rm sindit-frontend-smoke id -u)
+    - test "$uid" -gt 0
     - docker run -d --name smoke -e PUBLIC_SINDIT_BACKEND_API=http://127.0.0.1:9017
       -e PUBLIC_SINDIT_BACKEND_API_BASE_URI=http:// -e PUBLIC_USE_KEYCLOAK=false
-      -e PUBLIC_ENABLE_PROTOTYPES=false -e ORIGIN=http://127.0.0.1:3000 sindit-frontend-smoke
+      -e PUBLIC_ENABLE_PROTOTYPES=false sindit-frontend-smoke
     # Keep the probe's status, so the container's log (the server's exception) is printed either way.
     - status=0; docker run --rm -i --network container:smoke -e SMOKE_URL=http://127.0.0.1:3000
       sindit-frontend-smoke node --input-type=module - < scripts/smoke-test.mjs || status=$?
+    # The image's health check (wget of / inside the container) turns healthy within a minute.
+    - |
+      health=none
+      for i in $(seq 1 30); do
+        health=$(docker inspect -f '{{.State.Health.Status}}' smoke)
+        if [ "$health" = healthy ]; then break; fi
+        sleep 2
+      done
+      echo "health: $health"
+      if [ "$health" != healthy ]; then status=1; fi
     - docker logs smoke > container.log 2>&1; cat container.log
     - if [ "$status" != 0 ]; then exit "$status"; fi
     - if grep -qi error container.log; then echo "The container logged an error"; exit 1; fi
