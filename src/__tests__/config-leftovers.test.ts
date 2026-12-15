@@ -7,17 +7,20 @@ import viteConfig from '../../vite.config';
 
 describe('build configuration', () => {
 	it('has no $app alias, which pointed at a missing src/$app; $lib and $apis stay', () => {
-		const kitAlias = svelteConfig.kit?.alias ?? {};
-		expect(Object.keys(kitAlias).sort()).toEqual(['$apis/*', '$lib/*']);
+		const kitAlias: Record<string, string> = svelteConfig.kit?.alias ?? {};
+		expect(kitAlias).not.toHaveProperty(['$app/*']);
+		expect(kitAlias['$lib/*']).toBe('src/lib/*');
+		expect(kitAlias['$apis/*']).toBe('src/apis/*');
 		const viteAlias = (viteConfig.resolve?.alias ?? {}) as Record<string, string>;
-		expect(Object.keys(viteAlias).sort()).toEqual(['$apis', '$lib']);
+		expect(viteAlias).not.toHaveProperty(['$app']);
+		expect(viteAlias.$lib).toBe(resolve(process.cwd(), 'src/lib'));
+		expect(viteAlias.$apis).toBe(resolve(process.cwd(), 'src/apis'));
 	});
 
 	it("resolves $app modules to SvelteKit's own", async () => {
+		// Not mocked in vitest-setup.js ($app/navigation and $app/stores are), so this is the real module.
 		const env = await import('$app/environment');
 		expect(typeof env.browser).toBe('boolean');
-		const nav = await import('$app/navigation');
-		expect(typeof nav.goto).toBe('function');
 	});
 
 	it('lists @eslint/js, which eslint.config.js imports, in package.json', () => {
