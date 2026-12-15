@@ -12,6 +12,7 @@
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"test": "vitest run",
+		"test:smoke": "npm run build && node scripts/smoke-test.mjs",
 		"test:ui": "vitest --ui",
 		"test:watch": "vitest",
 		"coverage": "vitest run --coverage",
