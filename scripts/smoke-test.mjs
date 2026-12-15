@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process';
 const PAGES = ['/', '/about'];
 const ERROR_PATTERN = /error/i;
 const START_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 10_000;
 
 const externalUrl = process.env.SMOKE_URL;
 const port = process.env.SMOKE_PORT ?? '4319';
@@ -46,7 +47,10 @@ async function waitUntilListening() {
 	while (Date.now() < deadline) {
 		if (server && server.exitCode !== null) throw new Error('the server exited before listening');
 		try {
-			await fetch(baseUrl, { redirect: 'manual' });
+			await fetch(baseUrl, {
+				redirect: 'manual',
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+			});
 			return;
 		} catch {
 			await new Promise((resolve) => setTimeout(resolve, 250));
@@ -61,7 +65,11 @@ async function main() {
 
 	const failures = [];
 	for (const path of PAGES) {
-		const response = await fetch(new URL(path, baseUrl), { redirect: 'manual' });
+		// The signal also bounds reading the body.
+		const response = await fetch(new URL(path, baseUrl), {
+			redirect: 'manual',
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+		});
 		const body = await response.text();
 		console.log(`${response.status} ${path}`);
 		if (response.status !== 200) failures.push(`${path} answered ${response.status}`);

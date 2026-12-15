@@ -86,9 +86,11 @@ docker-smoke-test:
     - docker run -d --name smoke -e PUBLIC_SINDIT_BACKEND_API=http://127.0.0.1:9017
       -e PUBLIC_SINDIT_BACKEND_API_BASE_URI=http:// -e PUBLIC_USE_KEYCLOAK=false
       -e PUBLIC_ENABLE_PROTOTYPES=false -e ORIGIN=http://127.0.0.1:3000 sindit-frontend-smoke
-    - docker run --rm -i --network container:smoke -e SMOKE_URL=http://127.0.0.1:3000
-      sindit-frontend-smoke node --input-type=module - < scripts/smoke-test.mjs
+    # Keep the probe's status, so the container's log (the server's exception) is printed either way.
+    - status=0; docker run --rm -i --network container:smoke -e SMOKE_URL=http://127.0.0.1:3000
+      sindit-frontend-smoke node --input-type=module - < scripts/smoke-test.mjs || status=$?
     - docker logs smoke > container.log 2>&1; cat container.log
+    - if [ "$status" != 0 ]; then exit "$status"; fi
     - if grep -qi error container.log; then echo "The container logged an error"; exit 1; fi
 
 # Docker Build Instructions:
