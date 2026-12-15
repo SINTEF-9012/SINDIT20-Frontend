@@ -37,7 +37,6 @@ Use `PaginationController` when you want user-controlled pagination:
 <script lang="ts">
 	import { getNodes } from '$apis/sindit-backend/kg';
 	import { PaginationController } from '$lib/pagination';
-	import PaginationComponent from '$lib/components/pagination.svelte';
 	import { onMount } from 'svelte';
 
 	let nodes = [];
@@ -45,24 +44,26 @@ Use `PaginationController` when you want user-controlled pagination:
 		pageSize: 20,
 		depth: 1
 	});
+	// getState() returns a copy: take a new one after every load
+	let paginationState = controller.getState();
+	let loading = false;
 
-	onMount(async () => {
-		// Load first page
-		const firstPage = await controller.loadNextPage();
-		nodes = [...controller.getItems()];
-	});
-
-	async function loadMore() {
-		await controller.loadNextPage();
-		nodes = [...controller.getItems()];
+	async function load(next: () => Promise<unknown>) {
+		loading = true;
+		try {
+			await next();
+		} finally {
+			loading = false;
+			nodes = [...controller.getItems()];
+			paginationState = controller.getState();
+		}
 	}
 
-	async function loadAll() {
-		await controller.loadAll();
-		nodes = [...controller.getItems()];
-	}
+	const loadMore = () => load(() => controller.loadNextPage());
+	const loadAll = () => load(() => controller.loadAll());
 
-	$: paginationState = controller.getState();
+	// Load first page
+	onMount(loadMore);
 </script>
 
 <div>
@@ -70,7 +71,10 @@ Use `PaginationController` when you want user-controlled pagination:
 		<div>{node.label}</div>
 	{/each}
 
-	<PaginationComponent state={paginationState} onLoadMore={loadMore} onLoadAll={loadAll} />
+	{#if paginationState.hasMore}
+		<button on:click={loadMore} disabled={loading}>Load more</button>
+		<button on:click={loadAll} disabled={loading}>Load all</button>
+	{/if}
 </div>
 ```
 

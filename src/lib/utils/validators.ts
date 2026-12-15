@@ -1,22 +1,4 @@
-import type {
-	AssetNodeType,
-	ConnectionNodeType,
-	PropertyNodeType,
-	KGNodeType,
-	NodeUri
-} from '$lib/types';
-
-/**
- * Type guard to check if a value is a NodeUri
- */
-export function isNodeUri(value: unknown): value is NodeUri {
-	return (
-		typeof value === 'object' &&
-		value !== null &&
-		'uri' in value &&
-		typeof (value as NodeUri).uri === 'string'
-	);
-}
+import type { AssetNodeType, ConnectionNodeType, PropertyNodeType } from '$lib/types';
 
 /**
  * Type guard to check if a node type is an AssetNodeType
@@ -46,13 +28,6 @@ export function isPropertyNodeType(nodeType: string): nodeType is PropertyNodeTy
 		'PropertyCollection'
 	];
 	return propertyTypes.includes(nodeType as PropertyNodeType);
-}
-
-/**
- * Type guard to check if a node type is a KGNodeType
- */
-export function isKGNodeType(nodeType: string): nodeType is KGNodeType {
-	return nodeType === 'SINDITKG';
 }
 
 /**
@@ -138,38 +113,4 @@ export function readConnectionFields(node: Record<string, unknown>): ConnectionF
 		type: text(node.type),
 		isConnected: typeof node.isConnected === 'boolean' ? node.isConnected : false
 	};
-}
-
-/**
- * Validate if a string is a valid URI format
- */
-export function isValidUri(uri: string): boolean {
-	try {
-		// Check if it's a valid URL or URN
-		return uri.startsWith('http://') || uri.startsWith('https://') || uri.startsWith('urn:');
-	} catch {
-		return false;
-	}
-}
-
-/**
- * Assert that a value is defined (not null or undefined)
- */
-export function assertDefined<T>(
-	value: T | null | undefined,
-	message?: string
-): asserts value is T {
-	if (value === null || value === undefined) {
-		throw new Error(message || 'Value is null or undefined');
-	}
-}
-
-/**
- * Check if an object has a specific property with type checking
- */
-export function hasProperty<T extends object, K extends PropertyKey>(
-	obj: T,
-	key: K
-): obj is T & Record<K, unknown> {
-	return key in obj;
 }

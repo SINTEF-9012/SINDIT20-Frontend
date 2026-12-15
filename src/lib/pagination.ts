@@ -4,12 +4,6 @@
 
 import { AuthError, SignInChangedError, StaleResponseError } from '$lib/errors';
 
-export interface PaginationOptions {
-	depth?: number;
-	skip?: number;
-	limit?: number;
-}
-
 export interface PaginationState {
 	currentPage: number;
 	pageSize: number;
