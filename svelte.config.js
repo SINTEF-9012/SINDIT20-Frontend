@@ -13,7 +13,6 @@ const config = {
 		// See https://kit.svelte.dev/docs/adapter-node for its settings.
 		adapter: adapter(),
 		alias: {
-			'$app/*': 'src/$app/*',
 			'$apis/*': 'src/apis/*',
 			'$lib/*': 'src/lib/*'
 		}

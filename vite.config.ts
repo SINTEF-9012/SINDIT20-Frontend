@@ -18,7 +18,6 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: {
-			$app: path.resolve(__dirname, 'src/$app'),
 			$lib: path.resolve(__dirname, 'src/lib'),
 			$apis: path.resolve(__dirname, 'src/apis')
 		}
