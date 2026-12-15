@@ -31,7 +31,6 @@ export type PropertyNodeType =
 	| 'TimeseriesProperty'
 	| 'S3ObjectProperty'
 	| 'PropertyCollection';
-export type KGNodeType = 'SINDITKG';
 export type RelationshipNodeType =
 	| 'AbstractRelationship'
 	| 'ConsistOfRelationship'
