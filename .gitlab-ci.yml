@@ -51,6 +51,46 @@ npm-test:
         coverage_format: cobertura
         path: coverage/cobertura-coverage.xml
 
+# Smoke test of the built server: `npm run build`, start `node build`, request pages, expect 200
+# and no error in the server's output. `vite dev` and the unit tests don't run the built server
+# (0.4.0 passed them, then answered every page with 500). Runs in tag pipelines too, so
+# docker-build (a later stage) pushes no image when it fails.
+.smoke-rules:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - !reference [.base-rules, rules]
+
+smoke-test:
+  stage: test
+  image: node:22
+  extends: .smoke-rules
+  script:
+    - npm ci
+    - npm run test:smoke
+
+# The same against the Docker image (amd64): build it, run it, request pages from inside the
+# container (the image has node), and look for errors in the container's log.
+docker-smoke-test:
+  stage: test
+  image: docker:latest
+  extends: .smoke-rules
+  tags:
+    - dind
+  services:
+    - docker:dind
+  variables:
+    DOCKER_HOST: tcp://docker:2375/
+    DOCKER_DRIVER: overlay2
+  script:
+    - docker build -t sindit-frontend-smoke .
+    - docker run -d --name smoke -e PUBLIC_SINDIT_BACKEND_API=http://127.0.0.1:9017
+      -e PUBLIC_SINDIT_BACKEND_API_BASE_URI=http:// -e PUBLIC_USE_KEYCLOAK=false
+      -e PUBLIC_ENABLE_PROTOTYPES=false -e ORIGIN=http://127.0.0.1:3000 sindit-frontend-smoke
+    - docker run --rm -i --network container:smoke -e SMOKE_URL=http://127.0.0.1:3000
+      sindit-frontend-smoke node --input-type=module - < scripts/smoke-test.mjs
+    - docker logs smoke > container.log 2>&1; cat container.log
+    - if grep -qi error container.log; then echo "The container logged an error"; exit 1; fi
+
 # Docker Build Instructions:
 # This job only runs when a Git tag starting with "v" is created.
 # To trigger a Docker build:
