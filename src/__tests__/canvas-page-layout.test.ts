@@ -11,6 +11,7 @@ import {
 import { canvasLayoutBounds } from '$lib/utils/canvas-layout-bounds';
 import { pinsKey, startPinsSignIn } from '$lib/utils/canvas-pins';
 import type { AuthState } from '$lib/components/states/auth.svelte';
+import { storedProfile } from './harness/stored-profile';
 
 // F8.1: a first load in the force layout spreads the nodes in two dimensions. The canvas
 // sits between the tools and the inspector; at 1400 px the drawing area is 740 × 677
@@ -131,7 +132,7 @@ async function openCanvas(
 			onStates: (s: { authState: AuthState }) => {
 				if (!user) return;
 				s.authState.pinsSignIn = startPinsSignIn();
-				localStorage.setItem('sindit_auth_user', JSON.stringify({ username: user }));
+				localStorage.setItem('sindit_auth_user', storedProfile({ username: user }));
 				s.authState.user.set({ username: user });
 			}
 		}

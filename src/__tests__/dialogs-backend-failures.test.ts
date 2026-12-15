@@ -70,6 +70,7 @@ import ModalHarness from './harness/ModalHarness.svelte';
 import DataspacesPage from '../routes/dataspaces/+page.svelte';
 import ConnectionsPage from '../routes/connections/+page.svelte';
 import WorkspacesPage from '../routes/workspaces/+page.svelte';
+import DashboardsPage from '../routes/dashboards/+page.svelte';
 import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
 import CreateNewConnection from '$lib/modals/create-new-connection.svelte';
 import CreateNew from '$lib/modals/create-new.svelte';
@@ -93,9 +94,14 @@ const button = (text: string) =>
 		b.textContent?.trim().startsWith(text)
 	) as HTMLButtonElement | undefined;
 
-function openPage(page: ComponentType) {
+function openPage(page: ComponentType, withModals = false) {
 	({ container } = render(SessionHarness, {
-		props: { page, onStates: (s: States) => (states = s) }
+		props: {
+			page,
+			// The new-workspace dialog in Skeleton's Modal, as the root layout registers it
+			modals: withModals ? { createNew: { ref: CreateNew } } : null,
+			onStates: (s: States) => (states = s)
+		}
 	}));
 }
 
@@ -339,7 +345,7 @@ describe('dataspace results (FE-16)', () => {
 			);
 		});
 
-		it('names a node the answer gives no reason for as not confirmed', async () => {
+		it('names a node the answer gives no reason for as such (F12.1)', async () => {
 			api.publishToDataspace.mockResolvedValue({
 				requested: [a, b],
 				published: [a],
@@ -348,7 +354,7 @@ describe('dataspace results (FE-16)', () => {
 			await publishBoth();
 
 			await waitFor(() => expect(titles()).toContain('Partly Published'));
-			expect(failures()).toEqual([`Valve ${b}: not confirmed by the connector`]);
+			expect(failures()).toEqual([`Valve ${b}: no reason given`]);
 		});
 
 		it('shows a reason as text, never as markup', async () => {
@@ -452,6 +458,7 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 
 	it('the dialog refuses a name the backend stores as one in use', async () => {
 		const settings = await openCreate();
+		expect(settings.title).toBe('New Workspace'); // the dialog's accessible name (F10.3)
 		const validate = settings.meta.validate as (name: string) => string;
 
 		expect(validate('plant 2')).toContain('"plant-2" already exists');
@@ -489,7 +496,7 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 		settings.response!({ name: 'line 9' });
 
 		await waitFor(() => expect(titles()).toContain('Workspace Active'));
-		expect(api.switchWorkspace).toHaveBeenCalledWith('line 9');
+		expect(api.switchWorkspace).toHaveBeenCalledWith('line 9', { createOnly: true });
 		expect(toasts().find((t) => t.title === 'Workspace Active')?.message).toContain('"line-9"');
 		expect(get(selectedWorkspace)).toBe('line-9');
 		expect(api.getWorkspace.mock.calls.length).toBe(lookups);
@@ -513,9 +520,73 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 
 		expect(container.querySelector('[role="alert"]')?.textContent).toBe('in use');
 		expect(button('Create Workspace')!.disabled).toBe(true);
-		await fireEvent.keyDown(container.querySelector('[role="dialog"]')!, { key: 'Enter' });
+		await fireEvent.submit(input.form!); // Enter in the name field
 		expect(response).not.toHaveBeenCalled();
 		expect(modals()).toHaveLength(1);
+	});
+
+	// F10.3: the dialog takes Enter as a form (no keydown handler of its own, no a11y ignore)
+	it('the dialog is one named dialog and submits a free name with Enter', async () => {
+		const response = vi.fn();
+		openModal(
+			CreateNew,
+			{
+				type: 'component',
+				component: 'createNew',
+				title: 'New Workspace',
+				meta: { name: 'workspace', validate: () => '' },
+				response
+			},
+			true
+		);
+		const dialogs = container.querySelectorAll('[role="dialog"]');
+		expect(dialogs).toHaveLength(1); // Skeleton's, not one inside it too
+		expect(dialogs[0].getAttribute('aria-label')).toBe('New Workspace');
+		const input = container.querySelector('#ws-name') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: 'line 9' } });
+
+		await fireEvent.submit(input.form!);
+
+		expect(response).toHaveBeenCalledWith({ name: 'line 9' });
+		await waitFor(() => expect(modals()).toHaveLength(0));
+	});
+
+	it('Escape closes the dialog without answering its opener', async () => {
+		const response = vi.fn();
+		openModal(
+			CreateNew,
+			{ type: 'component', component: 'createNew', meta: { name: 'workspace' }, response },
+			true
+		);
+		const input = container.querySelector('#ws-name') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: 'line 9' } });
+
+		await fireEvent.keyDown(input, { key: 'Escape', code: 'Escape' });
+
+		expect(modals()).toHaveLength(0);
+		expect(response).not.toHaveBeenCalled();
+	});
+
+	it('Escape closes only this dialog, not the one queued after it', async () => {
+		const response = vi.fn();
+		const next = vi.fn();
+		openModal(
+			CreateNew,
+			{ type: 'component', component: 'createNew', meta: { name: 'workspace' }, response },
+			true
+		);
+		states.modalStore.trigger({ type: 'confirm', title: 'Next', response: next });
+		expect(modals()).toHaveLength(2);
+
+		await fireEvent.keyDown(container.querySelector('#ws-name')!, {
+			key: 'Escape',
+			code: 'Escape'
+		});
+
+		expect(modals()).toHaveLength(1);
+		expect(modals()[0].title).toBe('Next');
+		expect(next).not.toHaveBeenCalled();
+		expect(response).not.toHaveBeenCalled();
 	});
 
 	it('the dialog stays open while the create runs and when nothing was created', async () => {
@@ -554,6 +625,123 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 		expect(storedWorkspaceName('https://example.org/ws#line-9')).toBe('line-9');
 		expect(storedWorkspaceName('http://example.org/a/b/')).toBe('b');
 		expect(existingWorkspace('Plant 2', workspaces)).toBeUndefined();
+	});
+});
+
+// F11.3: Skeleton answers a backdrop click with `undefined`; F11.4: each page names its own thing
+describe('the new-workspace dialog on the workspaces and dashboards pages (F11.3, F11.4)', () => {
+	const backdrop = () => container.querySelector('[data-testid="modal-backdrop"]')!;
+	const heading = () => container.querySelector('[role="dialog"] h2')?.textContent?.trim();
+	const dialogButton = (text: string) =>
+		Array.from(container.querySelectorAll('[role="dialog"] button')).find((b) =>
+			b.textContent?.trim().startsWith(text)
+		) as HTMLButtonElement | undefined;
+	const dashboardButtons = () =>
+		Array.from(container.querySelectorAll('main button')).map((b) => b.textContent?.trim());
+
+	async function openWorkspaces() {
+		api.listWorkspaces.mockResolvedValue([{ name: 'ws-a', uri: 'http://sindit#ws-a' }]);
+		openPage(WorkspacesPage, true);
+		await waitFor(() => expect(container.textContent).toContain('ws-a'));
+		await fireEvent.click(button('Create Workspace')!);
+		await waitFor(() => expect(container.querySelector('#ws-name')).not.toBeNull());
+	}
+
+	async function openDashboards() {
+		openPage(DashboardsPage, true);
+		await fireEvent.click(button('Create new')!);
+		await waitFor(() => expect(container.querySelector('#ws-name')).not.toBeNull());
+	}
+
+	async function clickBackdrop() {
+		const errors = vi.fn();
+		window.addEventListener('error', errors);
+		try {
+			await fireEvent.mouseDown(backdrop());
+			await fireEvent.mouseUp(backdrop());
+		} finally {
+			window.removeEventListener('error', errors);
+		}
+		return errors;
+	}
+
+	async function submitName(name: string) {
+		const input = container.querySelector('#ws-name') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: name } });
+		await fireEvent.submit(input.form!);
+	}
+
+	it('closing the workspaces dialog by its backdrop throws nothing and creates nothing', async () => {
+		await openWorkspaces();
+		const settings = modals()[0];
+		for (const answer of [undefined, false, {}, { name: '' }])
+			expect(() => settings.response!(answer)).not.toThrow();
+
+		expect((await clickBackdrop()).mock.calls).toHaveLength(0);
+
+		expect(modals()).toHaveLength(0);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(api.switchWorkspace).not.toHaveBeenCalled();
+		expect(api.listWorkspaces).toHaveBeenCalledTimes(1); // the page's list only
+		expect(errors()).toEqual([]);
+	});
+
+	it('a name submitted in the workspaces dialog still creates the workspace', async () => {
+		await openWorkspaces();
+		api.switchWorkspace.mockResolvedValue({ name: 'line-9', uri: 'http://sindit#line-9' });
+
+		await submitName('line 9');
+
+		await waitFor(() =>
+			expect(api.switchWorkspace).toHaveBeenCalledWith('line 9', { createOnly: true })
+		);
+	});
+
+	it('closing the dashboards dialog by its backdrop throws nothing and adds nothing', async () => {
+		await openDashboards();
+		const settings = modals()[0];
+		for (const answer of [undefined, false, {}, { name: '' }])
+			expect(() => settings.response!(answer)).not.toThrow();
+
+		expect((await clickBackdrop()).mock.calls).toHaveLength(0);
+
+		expect(modals()).toHaveLength(0);
+		expect(dashboardButtons()).toEqual([]);
+	});
+
+	it('a name submitted in the dashboards dialog still adds the dashboard', async () => {
+		await openDashboards();
+
+		await submitName('line 9');
+
+		await waitFor(() => expect(dashboardButtons()).toEqual(['line 9']));
+		expect(modals()).toHaveLength(0);
+	});
+
+	it('the dashboards dialog names a dashboard', async () => {
+		await openDashboards();
+
+		expect(modals()[0].title).toBe('New Dashboard');
+		expect(heading()).toBe('New Dashboard');
+		expect(container.querySelector('label[for="ws-name"]')?.textContent).toContain(
+			'Dashboard Name'
+		);
+		expect(container.querySelector('#ws-name')?.getAttribute('placeholder')).toBe('my-dashboard');
+		expect(dialogButton('Create Dashboard')).toBeDefined();
+		expect(container.querySelector('[role="dialog"]')?.textContent).not.toMatch(/workspace/i);
+	});
+
+	it('the workspaces dialog keeps its own texts', async () => {
+		await openWorkspaces();
+
+		expect(modals()[0].title).toBe('New Workspace');
+		expect(heading()).toBe('New Workspace');
+		expect(container.querySelector('label[for="ws-name"]')?.textContent).toContain(
+			'Workspace Name'
+		);
+		expect(container.querySelector('#ws-name')?.getAttribute('placeholder')).toBe('my-workspace');
+		expect(dialogButton('Create Workspace')).toBeDefined();
+		expect(container.querySelector('[role="dialog"]')?.textContent).not.toMatch(/dashboard/i);
 	});
 });
 

@@ -1,5 +1,6 @@
 import { env } from '$env/dynamic/public';
 import { ConfigError } from '$lib/errors';
+import type { NodeUri } from '$lib/types';
 
 /**
  * Get the API base URI from environment configuration.
@@ -54,6 +55,16 @@ export function getNodeIdFromBackendUri(uri: string): string {
 		if (rest && !isAbsoluteUri(rest)) return rest;
 	}
 	return uri;
+}
+
+/**
+ * The URI of a reference the backend may give as a plain string or as `{ uri }` (linked nodes,
+ * semantic ids, data types and units); '' when there is none.
+ */
+export function linkedUri(link: unknown): string {
+	if (typeof link === 'string') return link;
+	const uri = (link as Partial<NodeUri> | null | undefined)?.uri;
+	return typeof uri === 'string' ? uri : '';
 }
 
 /**

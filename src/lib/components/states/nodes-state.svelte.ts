@@ -11,7 +11,6 @@ import { getToastState } from '$lib/components/states/toast-state.svelte';
 import { writable, get } from 'svelte/store';
 import { getNodeIdFromBackendUri as utilsGetNodeIdFromBackendUri } from '$lib/utils';
 import { isVisualizablePropertyType } from '$lib/utils/validators';
-import { createAbstractNode as createAbstractNodeQuery } from '$apis/sindit-backend/kg';
 
 // A stored node may also carry the pin the canvas wrote back (`fx`, `fy`)
 type StoredNode = VisualizableNode & { fx?: number | null; fy?: number | null };
@@ -322,31 +321,6 @@ export class Nodes {
 			...asset,
 			assetProperties: [...(asset.assetProperties ?? []), { uri: property_uri }]
 		});
-	}
-
-	// Create a new AbstractAsset node (frontend and backend)
-	async createAbstractAssetNode(
-		nodeName: string,
-		description: string,
-		position: { x: number; y: number },
-		uri?: string
-	) {
-		// If a full URI is supplied, extract the local id portion; otherwise use a random UUID
-		const localId = uri ? utilsGetNodeIdFromBackendUri(uri) : crypto.randomUUID();
-		// assume assetProperties is empty
-		const newNode = this.abstractAssetNodeObject(nodeName, description, [], position, localId);
-		this.addVisualizableNode(newNode);
-		try {
-			// API call to create a new AbstractNode in the backend
-			await createAbstractNodeQuery(newNode.id, newNode.nodeName, newNode.description);
-		} catch (error) {
-			// Takes back only the node this call added (one stored under the id before stays),
-			// without a message: the caller reports the failure and must not announce a node
-			// not created (FE-31)
-			this.visualizableNodes.update((nodes) => nodes.filter((n) => n !== newNode));
-			this.assets.update((assets) => assets.filter((a) => a !== newNode));
-			throw error;
-		}
 	}
 
 	// Update an AbstractAsset node by id (backward compatibility)

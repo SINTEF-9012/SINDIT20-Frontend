@@ -5,6 +5,7 @@ import { nodeClasses, selectedWorkspace } from '$lib/stores';
 import { ApiError, RefreshRunningError } from '$lib/errors';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import type { RefreshOutcome } from '$apis/sindit-backend/connection';
+import { SERVICE_UNAVAILABLE_MESSAGE } from '$apis/sindit-backend/failure';
 
 // X-05: the connections page waits for the backend's refresh status before it reads the list
 // again and reports the outcome (a test says whether the connection is connected), instead of
@@ -274,7 +275,7 @@ describe('test after a save in the create and update dialogs (X-05)', () => {
 
 	it.each([
 		['still-running', 'Test Still Running'],
-		['unknown', 'Test Status Unknown']
+		[{ outcome: 'unknown', reason: 'The service is unavailable.' }, 'Test Status Unknown']
 	] as const)('warns when the test has not ended (%s)', async (outcome, title) => {
 		api.waitForRefresh.mockResolvedValue(outcome);
 		const { reload, notify, done } = run();
@@ -289,5 +290,61 @@ describe('test after a save in the create and update dialogs (X-05)', () => {
 		await done;
 		expect(reload).not.toHaveBeenCalled();
 		expect(notify).not.toHaveBeenCalled();
+	});
+});
+
+describe('a refresh whose status could not be read says why (F10.1)', () => {
+	const json = (body: unknown, status: number, statusText = '') =>
+		new Response(JSON.stringify(body), {
+			status,
+			statusText,
+			headers: { 'Content-Type': 'application/json' }
+		});
+	const unread: Array<[string, () => Response, string]> = [
+		[
+			'503',
+			() => json({ detail: 'GraphDB at 10.0.0.5 refused' }, 503, 'Service Unavailable'),
+			SERVICE_UNAVAILABLE_MESSAGE
+		],
+		['a text detail', () => json({ detail: 'Refresh registry lost' }, 500), 'Refresh registry lost']
+	];
+
+	afterEach(() => vi.unstubAllGlobals());
+
+	it.each(unread)('in the refresh toast (%s)', async (_name, answer, reason) => {
+		// The real wait, reading the status from a backend that fails
+		const actual = await vi.importActual<typeof import('$apis/sindit-backend/connection')>(
+			'$apis/sindit-backend/connection'
+		);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => answer())
+		);
+		api.waitForRefresh.mockImplementation((options) =>
+			actual.waitForRefresh({ ...options, intervalMs: 0 })
+		);
+		await open();
+		await fireEvent.click(refreshButton());
+		await waitFor(() =>
+			expect(toasts()).toContainEqual([
+				'Refresh Status Unknown',
+				'warning',
+				`Could not read whether the refresh has finished: the list shows the connections as they are now. ${reason}`
+			])
+		);
+		expect(JSON.stringify(toasts())).not.toMatch(/10\.0\.0\.5|api\/proxy|endpoint/);
+	});
+
+	it('in the test toast', async () => {
+		await open();
+		api.waitForRefresh.mockResolvedValue({ outcome: 'unknown', reason: 'Refresh registry lost' });
+		await fireEvent.click(testButton());
+		await waitFor(() =>
+			expect(toasts()).toContainEqual([
+				'Test Status Unknown',
+				'warning',
+				'Could not read whether the test of "Broker A" has finished: its status shows what is known now. Refresh registry lost'
+			])
+		);
 	});
 });

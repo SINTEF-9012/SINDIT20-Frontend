@@ -113,6 +113,30 @@ access token to the browser and store it in `localStorage` (`sindit_auth_user` i
 The login endpoint now returns only `{ success: true }`, and `localStorage` holds only the
 profile (username, full name, email); the `httpOnly` `api_token` cookie is the only copy of
 the token. The password cookie described above is unchanged.
+Since F10.2b the login answer also names the sign-in's id (`{ success: true, signIn: <id> }`,
+the `session_id` of the answer's cookies), and the proxy adds it to `users/me` answers
+(`x-sindit-sign-in`). The page stores it with the profile and sends it with every request
+(`x-sindit-sign-in` request header); the proxy forwards a write (any method but GET; vault
+writes since F10.2b, the others since F11.1) or a vault read (F11.1) only when it is the
+request's own `session_id`, and otherwise answers 409 with `x-sindit-sign-in-changed` before
+any token is used or renewed, without calling the backend; in a signed-out browser (no
+`session_id`, or one without its token cookies, as a sign-out leaves it) a request that names no
+id, or the ended sign-in's own, gets 401 instead, as before F11.1 (F11.8). A 401 to a tab that
+names no sign-in only takes it to the start page: it removes no stored profile or pins and sends
+no logout, as the browser may hold another tab's new sign-in by then. Login, logout, the
+public paths and other reads don't need it. The id is no token: it signs nobody in. A tab restored on page load takes
+the id with the profile, and other open tabs compare the stored profile's id with their own to
+notice another tab's sign-in or sign-out and load the page again (F10.5; README _Sign-in_,
+_Other tabs_).
+The proxy also names the id in `ws/get` answers, which a restored tab checks its session with; a
+session of another sign-in than the profile's signs the browser out, with a logout that names the
+sign-in to end (`x-sindit-sign-in`): the proxy ends it only if it is the request's own
+`session_id`, else answers `{ success: true, ended: false }` (owner decision D1, README _Sign-in_,
+_A session no tab shows_).
+A profile stored before the id or the sign-in marker (no `signIn` or `marker`) can't be checked
+that way and counts as signed out: the tab removes it, ends its session with a logout (naming the
+profile's id if it has one, otherwise by the cookies alone) and asks for a new sign-in (F11.5,
+README _Sign-in_, _Upgrading_).
 
 ## Why it is not a quick fix
 

@@ -1,8 +1,10 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
 import { GET, POST, DELETE } from '../routes/api/proxy/+server';
 import { authenticatedFetch } from '$lib/api-client';
+import { provideTabSignIn } from '$lib/tab-sign-in';
 import { get, type Readable } from 'svelte/store';
 import { signInCookies } from './harness/sign-in-cookies';
+import { storedProfile } from './harness/stored-profile';
 
 // FE-09: backend outages, timeouts and answers that are not JSON give the page a 502/504
 // with a generic message instead of an unhandled error or a request that never ends.
@@ -12,6 +14,8 @@ import { signInCookies } from './harness/sign-in-cookies';
 
 const BACKEND = 'http://backend.test';
 const STORAGE_KEY = 'sindit_auth_user';
+// A proxy sign-in id (made up, F10.2b)
+const SIGN_IN_ID = '00000000-0000-4000-8000-0000000000a1';
 
 vi.mock('$env/dynamic/public', () => ({
 	env: { PUBLIC_SINDIT_BACKEND_API: 'http://backend.test' }
@@ -98,7 +102,9 @@ async function callProxy(
 	body?: string
 ) {
 	const url = new URL(pagePath, 'http://frontend.test');
-	const request = new Request(url, { method, body });
+	// The page names its own sign-in (F11.1)
+	const headers = { 'x-sindit-sign-in': cookies.get('session_id') ?? '' };
+	const request = new Request(url, { method, body, headers });
 	return HANDLERS[method]({ request, cookies, url } as never);
 }
 
@@ -488,7 +494,7 @@ describe('token renewal failures (FE-10)', () => {
 		}
 
 		beforeEach(() => {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+			localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		});
 
 		afterEach(() => {
@@ -531,10 +537,13 @@ describe('token renewal failures (FE-10)', () => {
 			const { unauthorized } = wire(
 				backendWithExpiredToken(() => Promise.resolve(jsonResponse({ detail: 'no' }, 401)))
 			);
+			// The tab is signed in (made-up id; a signed-out tab's 401 signs nobody out, F11.8)
+			const stop = provideTabSignIn(() => '00000000-0000-4000-8000-00000000000a');
 
 			await expect(authenticatedFetch('/api/proxy?endpoint=kg/nodes')).rejects.toThrow(
 				/Authentication required/
 			);
+			stop();
 			expect(unauthorized).toHaveBeenCalledTimes(1);
 			expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
 			window.removeEventListener('sindit:unauthorized', unauthorized);
@@ -578,7 +587,7 @@ describe('a 503 from a data route keeps the sign-in (F8.5)', () => {
 					: unavailable()
 			)
 		);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 		const unauthorized = vi.fn();
 		window.addEventListener('sindit:unauthorized', unauthorized);
 		try {
@@ -599,7 +608,7 @@ describe('session check on page load (FE-10)', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		vi.resetModules();
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'alice' }));
 	});
 
 	afterEach(() => {
@@ -634,7 +643,7 @@ describe('session check on page load (FE-10)', () => {
 			if (input.includes('endpoint=ws/get')) return check;
 			if (input.includes('endpoint=login')) {
 				return loginAccepted
-					? jsonResponse({ success: true })
+					? jsonResponse({ success: true, signIn: SIGN_IN_ID })
 					: jsonResponse({ error: 'Invalid username or password' }, 401);
 			}
 			if (input.includes('endpoint=users/me')) return jsonResponse({ username: 'bob' });
@@ -683,7 +692,11 @@ describe('session check on page load (FE-10)', () => {
 		await settle();
 
 		expect(read(auth)).toEqual({ isAuthenticated: true, user: { username: 'bob' } });
-		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ username: 'bob' });
+		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
+			username: 'bob',
+			signIn: SIGN_IN_ID,
+			marker: localStorage.getItem('sindit_canvas_pins_signin')
+		});
 	});
 
 	it.each([500, 502, 503, 504])('stays signed in when the check answers %i', async (status) => {

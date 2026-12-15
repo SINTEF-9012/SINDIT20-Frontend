@@ -11,6 +11,7 @@ import {
 import { resetSessionState, type SessionStates } from '$lib/session-state';
 import { clearStoredPins, pinsKey, readStoredPins, startPinsSignIn } from '$lib/utils/canvas-pins';
 import type { AuthState } from '$lib/components/states/auth.svelte';
+import { storedProfile } from './harness/stored-profile';
 
 // F6.3: the user's canvas pins survive a browser reload (localStorage, per user and
 // workspace). A "reload" here opens the page again on fresh states, which load the graph
@@ -164,7 +165,7 @@ const pinKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('sind
 /** Signed in, as the browser keeps it (all its tabs share it) and as the page's state has it. */
 function signIn(s: typeof states, user: string) {
 	s.authState.pinsSignIn = startPinsSignIn();
-	localStorage.setItem(PROFILE_KEY, JSON.stringify({ username: user }));
+	localStorage.setItem(PROFILE_KEY, storedProfile({ username: user }));
 	s.authState.user.set({ username: user });
 }
 
@@ -299,7 +300,7 @@ describe('canvas pins survive a browser reload (F6.3)', () => {
 		clearStoredPins();
 		localStorage.removeItem(PROFILE_KEY);
 		startPinsSignIn();
-		localStorage.setItem(PROFILE_KEY, JSON.stringify({ username: 'alice' }));
+		localStorage.setItem(PROFILE_KEY, storedProfile({ username: 'alice' }));
 
 		drag('a', 10, 10, true);
 

@@ -6,13 +6,17 @@ import {
 	NETWORK_FAILURE_MESSAGE,
 	NetworkError,
 	SessionRenewedError,
+	SIGN_IN_CHANGED_HEADER,
 	SIGN_IN_ENDED_HEADER,
+	SIGN_IN_HEADER,
+	SignInChangedError,
 	StaleResponseError,
 	TOKENS_RENEWED_HEADER,
 	WORKSPACE_REFUSED_HEADER,
 	WorkspaceSwitchRunningError
 } from '$lib/errors';
 import { tabWorkspaceUri, WORKSPACE_HEADER, workspaceHeaderValue } from '$lib/tab-workspace';
+import { tabSignIn } from '$lib/tab-sign-in';
 import {
 	currentLogin,
 	currentScope,
@@ -23,21 +27,38 @@ import {
 	writeStarted
 } from '$lib/session-state';
 
-// The request options with the tab's workspace in the `X-Workspace` header
-function withWorkspace(options: RequestInit | undefined, uri: string): RequestInit {
-	const value = workspaceHeaderValue(uri);
+// The request options with header `name` set to `value`; with `keep`, a value the caller set
+// stays
+function withHeader(
+	options: RequestInit | undefined,
+	name: string,
+	value: string,
+	keep = false
+): RequestInit {
 	const headers = options?.headers;
 	if (headers instanceof Headers || Array.isArray(headers)) {
 		const all = new Headers(headers);
-		all.set(WORKSPACE_HEADER, value);
+		if (!keep || !all.has(name)) all.set(name, value);
 		return { ...options, headers: all };
 	}
-	return { ...options, headers: { ...headers, [WORKSPACE_HEADER]: value } };
+	const lower = name.toLowerCase();
+	if (keep && Object.keys(headers ?? {}).some((key) => key.toLowerCase() === lower)) {
+		return { ...options };
+	}
+	return { ...options, headers: { ...headers, [name]: value } };
 }
+
+// The request options with the tab's workspace in the `X-Workspace` header
+const withWorkspace = (options: RequestInit | undefined, uri: string) =>
+	withHeader(options, WORKSPACE_HEADER, workspaceHeaderValue(uri));
 
 /**
  * Authenticated fetch wrapper that handles 401 responses globally.
  * Automatically clears auth state and redirects to home on authentication failures.
+ *
+ * Every request names the proxy sign-in of the tab's profile (`x-sindit-sign-in`, unless the
+ * caller names one), so the proxy forwards writes and vault reads only within the tab's own
+ * sign-in (F10.2b, F11.1; `$lib/tab-sign-in`).
  *
  * Every request names the tab's workspace in the `X-Workspace` header, once the tab has one
  * (`$lib/tab-workspace`, X-06); until then the backend uses the default workspace. A 403 the
@@ -57,6 +78,9 @@ function withWorkspace(options: RequestInit | undefined, uri: string): RequestIn
  * @throws {StaleResponseError} When the answer arrives after the session scope it was
  *   requested in ended (sign-out, workspace switch, the tab's first workspace): the caller
  *   must not use it (FE-05, X-06)
+ * @throws {SignInChangedError} When the proxy refused a write or a vault read because the
+ *   browser's sign-in is not the tab's (another tab signed in or out): nothing was sent, and it
+ *   is not sent again (F11.1)
  * @throws {WorkspaceSwitchRunningError} For a write (not GET or HEAD) while a workspace
  *   switch runs, or after one whose outcome is unknown until the active workspace is known
  *   again: the backend may already be in another workspace (FE-05)
@@ -74,12 +98,14 @@ export async function authenticatedFetch(
 	const scope = currentScope();
 	const login = currentLogin();
 	const workspace = duringSwitch ? null : tabWorkspaceUri();
+	const signIn = tabSignIn();
+	const named = signIn ? withHeader(options, SIGN_IN_HEADER, signIn, true) : options;
 	try {
 		// A switch waits until the writes sent before it are answered
 		const finished = isWrite && !duringSwitch ? writeStarted() : () => {};
 		let response: Response;
 		try {
-			response = await fetch(url, workspace ? withWorkspace(options, workspace) : options);
+			response = await fetch(url, workspace ? withWorkspace(named, workspace) : named);
 		} finally {
 			finished();
 		}
@@ -96,8 +122,10 @@ export async function authenticatedFetch(
 		}
 
 		if (response.status === 401) {
-			// Clear authentication state
-			if (browser) {
+			// Clear authentication state. Not from a signed-out tab (it named no sign-in): the
+			// browser's profile, pins and session may be another tab's new sign-in by now, which a
+			// sign-out here would remove and end; the tab only goes to the start page (F11.8)
+			if (browser && signIn) {
 				localStorage.removeItem('sindit_auth_user');
 				// Notify the app to force sign-out (e.g. after backend restart)
 				window.dispatchEvent(new CustomEvent('sindit:unauthorized'));
@@ -144,14 +172,21 @@ export async function authenticatedFetch(
 		if (response.headers.get(TOKENS_RENEWED_HEADER) === 'true') {
 			throw new SessionRenewedError(url);
 		}
+		// The proxy refused it: the browser's session is another sign-in than the tab's, so it
+		// would have reached another account (or none). Not sent again: the page says so, and the
+		// tab reloads for the browser's sign-in (F10.5)
+		if (response.status === 409 && response.headers.get(SIGN_IN_CHANGED_HEADER) === 'true') {
+			throw new SignInChangedError(url);
+		}
 
 		return response;
 	} catch (error) {
-		// Re-throw AuthError, StaleResponseError and SessionRenewedError as-is
+		// Re-throw AuthError, StaleResponseError, SessionRenewedError and SignInChangedError as-is
 		if (
 			error instanceof AuthError ||
 			error instanceof StaleResponseError ||
-			error instanceof SessionRenewedError
+			error instanceof SessionRenewedError ||
+			error instanceof SignInChangedError
 		) {
 			throw error;
 		}

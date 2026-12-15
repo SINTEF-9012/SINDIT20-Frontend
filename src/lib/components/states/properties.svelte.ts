@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { getBackendUri, getNodeDisplayName } from '$lib/utils/uri';
+import { getBackendUri, getNodeDisplayName, linkedUri } from '$lib/utils/uri';
 import { writable, get } from 'svelte/store';
 import { getToastState } from './toast-state.svelte';
 import { failureText } from '$lib/errors';
@@ -14,13 +14,7 @@ import type {
 	PropertyNodeType,
 	NodeUri
 } from '$lib/types';
-import {
-	createAbstractPropertyNode as createAbstractAssetPropertyQuery,
-	createStreamingPropertyNode as createStreamingPropertyQuery,
-	createS3PropertyNode as createS3PropertyQuery,
-	addPropertyToAssetNode as addPropertyToAssetNodeQuery,
-	updateNode as updateNodeQuery
-} from '$apis/sindit-backend/kg';
+import { updateNode as updateNodeQuery } from '$apis/sindit-backend/kg';
 
 /**
  * A property node as the loader hands it on. The backend leaves out every field that has no
@@ -34,18 +28,6 @@ type LoadedPropertyNode = LoadedDatabaseProperty & {
 	collectionProperties?: PropertyCollection['collectionProperties'];
 };
 
-/** The fields the new-property form gives `createProperty`. */
-export type NewPropertyInput = {
-	propertyName: string;
-	description: string;
-	propertyDataType: NodeUri;
-	propertyUnit: NodeUri;
-	propertyConnection: NodeUri;
-	streamingTopic: string;
-	streamingPath: string;
-	propertyValue?: string;
-};
-
 /** A database or timeseries property as the backend returns it. */
 type LoadedDatabaseProperty = {
 	uri: string;
@@ -53,8 +35,8 @@ type LoadedDatabaseProperty = {
 	propertyName?: string;
 	propertyDescription?: string;
 	description?: string;
-	propertyDataType?: NodeUri;
-	propertyUnit?: NodeUri;
+	propertyDataType?: NodeUri | string;
+	propertyUnit?: NodeUri | string;
 	propertySemanticID?: NodeUri | string;
 	propertyConnection?: NodeUri;
 	propertyValue?: Property['propertyValue'];
@@ -212,13 +194,15 @@ export class Properties {
 		description: string,
 		id?: string,
 		propertyValue?: Property['propertyValue'],
-		propertyValueTimestamp?: Property['propertyValueTimestamp']
+		propertyValueTimestamp?: Property['propertyValueTimestamp'],
+		propertyDataTypeURI?: string,
+		propertyUnitURI?: string
 	): S3ObjectProperty {
 		const property = this.propertyObject(
 			propertyName,
 			description,
-			undefined,
-			undefined,
+			propertyDataTypeURI,
+			propertyUnitURI,
 			id,
 			propertyValue,
 			propertyValueTimestamp
@@ -282,10 +266,6 @@ export class Properties {
 		this.properties.set([]);
 	}
 
-	deleteProperty(id: string) {
-		this.properties.update((properties) => properties.filter((node) => node.id !== id));
-	}
-
 	addProperty<T extends Property>(property: T) {
 		this.properties.update((properties) => [...properties, property]);
 	}
@@ -303,8 +283,8 @@ export class Properties {
 				node.uri,
 				propertyName,
 				loadedDescription(node),
-				node.propertyDataType?.uri,
-				node.propertyUnit?.uri,
+				linkedUri(node.propertyDataType),
+				linkedUri(node.propertyUnit),
 				node.propertyValue,
 				node.propertyValueTimestamp,
 				node.propertySemanticID
@@ -316,8 +296,8 @@ export class Properties {
 				node.streamingPath,
 				propertyName,
 				loadedDescription(node),
-				node.propertyDataType?.uri,
-				node.propertyUnit?.uri,
+				linkedUri(node.propertyDataType),
+				linkedUri(node.propertyUnit),
 				node.propertyConnection?.uri,
 				node.propertyValue,
 				node.propertyValueTimestamp,
@@ -335,7 +315,9 @@ export class Properties {
 				node.propertyConnection?.uri,
 				node.propertyValue,
 				node.propertyValueTimestamp,
-				node.propertySemanticID
+				node.propertySemanticID,
+				linkedUri(node.propertyDataType),
+				linkedUri(node.propertyUnit)
 			);
 		} else if (class_type === 'PropertyCollection') {
 			// Add PropertyCollection to properties state so lookups and UI can resolve labels
@@ -346,33 +328,11 @@ export class Properties {
 				description: node.description || node.propertyDescription || '',
 				collectionProperties: node.collectionProperties || []
 			} as PropertyCollection;
+			const dataType = linkedUri(node.propertyDataType);
+			const unit = linkedUri(node.propertyUnit);
+			if (dataType) newProperty.propertyDataType = { uri: dataType };
+			if (unit) newProperty.propertyUnit = { uri: unit };
 			this.addProperty(newProperty);
-		} else {
-			throw new Error(`Invalid property node type '${class_type}'`);
-		}
-	}
-
-	createProperty(class_type: PropertyNodeType, assetNodeId: string, node: NewPropertyInput) {
-		if (class_type === 'AbstractAssetProperty') {
-			return this.createAbstractAssetProperty(
-				assetNodeId,
-				node.propertyName,
-				node.description,
-				node.propertyDataType.uri,
-				node.propertyUnit.uri,
-				node.propertyValue
-			);
-		} else if (class_type === 'StreamingProperty') {
-			return this.createStreamingProperty(
-				assetNodeId,
-				node.streamingTopic,
-				node.streamingPath,
-				node.propertyName,
-				node.description,
-				node.propertyDataType.uri,
-				node.propertyUnit.uri,
-				node.propertyConnection.uri
-			);
 		} else {
 			throw new Error(`Invalid property node type '${class_type}'`);
 		}
@@ -411,8 +371,8 @@ export class Properties {
 			node.query,
 			propertyName,
 			loadedDescription(node),
-			node.propertyDataType?.uri,
-			node.propertyUnit?.uri,
+			linkedUri(node.propertyDataType),
+			linkedUri(node.propertyUnit),
 			node.propertyConnection?.uri,
 			node.uri,
 			node.propertyValue,
@@ -473,7 +433,9 @@ export class Properties {
 		connectionURI: string | undefined,
 		propertyValue?: Property['propertyValue'],
 		propertyValueTimestamp?: Property['propertyValueTimestamp'],
-		propertySemanticID?: Property['propertySemanticID']
+		propertySemanticID?: Property['propertySemanticID'],
+		propertyDataTypeURI?: string,
+		propertyUnitURI?: string
 	) {
 		const newProperty = this.s3PropertyObject(
 			bucket ?? '',
@@ -483,120 +445,12 @@ export class Properties {
 			description ?? '',
 			id,
 			propertyValue,
-			propertyValueTimestamp
+			propertyValueTimestamp,
+			propertyDataTypeURI,
+			propertyUnitURI
 		);
 		if (propertySemanticID) newProperty.propertySemanticID = propertySemanticID;
 		this.addProperty(newProperty);
-	}
-
-	async createAbstractAssetProperty(
-		assetNodeId: string,
-		propertyName: string,
-		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
-		propertyValue?: Property['propertyValue'],
-		propertyValueTimestamp?: Property['propertyValueTimestamp']
-	) {
-		const newProperty = this.abstractAssetPropertyObject(
-			propertyName,
-			description,
-			propertyDataTypeURI,
-			propertyUnitURI,
-			undefined,
-			propertyValue,
-			propertyValueTimestamp
-		);
-		let ok = true;
-		try {
-			this.addProperty(newProperty);
-			await createAbstractAssetPropertyQuery(newProperty);
-			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function!
-		} catch (error) {
-			this.toastState.add('Failed to create property node', failureText(error), 'error');
-			this.deleteProperty(newProperty.id);
-			ok = false;
-		}
-		if (ok) return newProperty.id;
-		else return undefined;
-	}
-
-	async createStreamingProperty(
-		assetNodeId: string,
-		streamingTopic: string,
-		streamingPath: string,
-		propertyName: string,
-		description: string,
-		propertyDataTypeURI: string,
-		propertyUnitURI: string,
-		connectionURI: string,
-		propertyValue?: Property['propertyValue'],
-		propertyValueTimestamp?: Property['propertyValueTimestamp']
-	) {
-		const newProperty = this.streamingPropertyObject(
-			streamingTopic,
-			streamingPath,
-			propertyName,
-			description,
-			propertyDataTypeURI,
-			propertyUnitURI,
-			connectionURI,
-			undefined,
-			propertyValue,
-			propertyValueTimestamp
-		);
-		let ok = true;
-		try {
-			this.addProperty(newProperty);
-			await createStreamingPropertyQuery({
-				...newProperty,
-				propertyConnection: { uri: connectionURI }
-			});
-			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function!
-		} catch (error) {
-			this.toastState.add('Failed to create property node', failureText(error), 'error');
-			this.deleteProperty(newProperty.id);
-			ok = false;
-		}
-		if (ok) return newProperty.id;
-		else return undefined;
-	}
-
-	async createS3Property(
-		assetNodeId: string,
-		bucket: string,
-		key: string,
-		propertyName: string,
-		description: string,
-		connectionURI: string,
-		propertyValue?: Property['propertyValue'],
-		propertyValueTimestamp?: Property['propertyValueTimestamp']
-	) {
-		const newProperty = this.s3PropertyObject(
-			bucket,
-			key,
-			connectionURI,
-			propertyName,
-			description,
-			undefined,
-			propertyValue,
-			propertyValueTimestamp
-		);
-		let ok = true;
-		try {
-			this.addProperty(newProperty);
-			await createS3PropertyQuery(newProperty);
-			await addPropertyToAssetNodeQuery(assetNodeId, newProperty.id);
-			// Property needs to be added to the asset node outside this function!
-		} catch (error) {
-			this.toastState.add('Failed to create property node', failureText(error), 'error');
-			this.deleteProperty(newProperty.id);
-			ok = false;
-		}
-		if (ok) return newProperty.id;
-		else return undefined;
 	}
 
 	// Get properties by their IDs

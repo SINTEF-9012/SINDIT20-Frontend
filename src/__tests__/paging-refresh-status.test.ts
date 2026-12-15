@@ -92,17 +92,25 @@ describe('refresh status (X-05)', () => {
 	});
 
 	it('gives up after the time limit while it still runs', async () => {
-		const fetchMock = vi.fn(async () => jsonResponse({ status: 'running', running: true }));
-		vi.stubGlobal('fetch', fetchMock);
-		expect(await waitForRefresh({ intervalMs: 5, limitMs: 12 })).toBe('still-running');
-		expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2);
-		expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(4);
+		// Fake timers: with real ones a slow run (CI, coverage) read the status only once
+		vi.useFakeTimers();
+		try {
+			const fetchMock = vi.fn(async () => jsonResponse({ status: 'running', running: true }));
+			vi.stubGlobal('fetch', fetchMock);
+			const wait = waitForRefresh({ intervalMs: 5, limitMs: 12 });
+			await vi.advanceTimersByTimeAsync(12);
+			expect(await wait).toBe('still-running');
+			// Reads at 0, 5 and 10 ms; a fourth (at 15 ms) would end past the limit
+			expect(fetchMock).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('says the outcome is unknown when the status cannot be read', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ detail: 'x' }, 502)));
-		expect(await waitForRefresh({ intervalMs: 0 })).toBe('unknown');
+		expect(await waitForRefresh({ intervalMs: 0 })).toEqual({ outcome: 'unknown', reason: 'x' });
 	});
 
 	it('stops when told to (the session or workspace ended)', async () => {

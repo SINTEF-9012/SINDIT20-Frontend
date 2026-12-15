@@ -95,15 +95,23 @@ function newId(): string {
 		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-/** Starts a new sign-in id (on sign-in); null if storage fails (no pins are written then). */
+/**
+ * Starts a new sign-in id (on sign-in); null if storage fails (no pins are written then, and
+ * the earlier id is removed: no tab takes the new sign-in for the one it started with).
+ */
 export function startPinsSignIn(): string | null {
 	const id = newId();
+	const store = storage();
+	if (!store) return null;
 	try {
-		const store = storage();
-		if (!store) return null;
 		store.setItem(SIGN_IN_KEY, id);
 		return id;
 	} catch {
+		try {
+			store.removeItem(SIGN_IN_KEY);
+		} catch {
+			// Storage not usable at all
+		}
 		return null;
 	}
 }
@@ -113,12 +121,15 @@ export function ensurePinsSignIn(): string | null {
 	return storedPinsSignIn() ?? startPinsSignIn();
 }
 
-/** Removes every user's stored pins and the sign-in id (on sign-out). */
-export function clearStoredPins(): void {
+/**
+ * Removes every user's stored pins and the sign-in id (on sign-out); `keepSignIn` leaves the id,
+ * e.g. of another tab's sign-in under way.
+ */
+export function clearStoredPins(keepSignIn = false): void {
 	const store = storage();
 	if (!store) return;
 	try {
-		store.removeItem(SIGN_IN_KEY);
+		if (!keepSignIn) store.removeItem(SIGN_IN_KEY);
 		const keys: string[] = [];
 		for (let i = 0; i < store.length; i++) {
 			const key = store.key(i);

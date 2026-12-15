@@ -2,7 +2,7 @@
 	import '../app.postcss';
 	import { Avatar } from '@skeletonlabs/skeleton';
 	import { LightSwitch, focusTrap } from '@skeletonlabs/skeleton';
-	import { initializeStores, getDrawerStore, getModalStore, Modal } from '@skeletonlabs/skeleton';
+	import { initializeStores, getModalStore, Modal } from '@skeletonlabs/skeleton';
 	import Toaster from '$lib/components/toaster.svelte';
 	import { setToastState, getToastState } from '$lib/components/states/toast-state.svelte';
 	import { setNodesState, getNodesState } from '$lib/components/states/nodes-state.svelte';
@@ -23,15 +23,20 @@
 	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { setAuthState, getAuthState } from '$lib/components/states/auth.svelte';
+	import {
+		setAuthState,
+		getAuthState,
+		storedProfileUsername
+	} from '$lib/components/states/auth.svelte';
 	import {
 		setSessionState,
 		currentScope,
 		isCurrentScope,
-		setWorkspaceUnconfirmed
+		setWorkspaceUnconfirmed,
+		endLogin
 	} from '$lib/session-state';
 	import { clearTabWorkspace, tabWorkspaceUri } from '$lib/tab-workspace';
-	import { reloadPage } from '$lib/reload-page';
+	import { loadPage, reloadPage } from '$lib/reload-page';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { get } from 'svelte/store';
 	import {
@@ -91,16 +96,13 @@
 	const authError = authState.error;
 	const credentialsRefused = authState.credentialsRefused;
 
-	// Get Drawer Store
-	const drawerStore = getDrawerStore();
 	const modalStore = getModalStore();
 
 	// Sign-out and workspace switch clear every user- and workspace-scoped state (FE-04)
 	const session = setSessionState(
 		{ nodesState, propertiesState, connectionsState, linksState, dataspacesState, toastState },
 		() => {
-			// Drawers and modals may show or act on the previous session's or workspace's data
-			drawerStore.close();
+			// Modals may show or act on the previous session's or workspace's data
 			modalStore.clear();
 		}
 	);
@@ -111,7 +113,7 @@
 	import CreateNewDataspace from '$lib/modals/create-new-dataspace.svelte';
 	import UpdateDataspace from '$lib/modals/update-dataspace.svelte';
 	import CreateNew from '$lib/modals/create-new.svelte';
-	import { returnFocusOnDestroy } from '$lib/utils/focus';
+	import { returnFocusOnDestroy, tabFromDialog } from '$lib/utils/focus';
 	import PublishToDataspace from '$lib/modals/publish-to-dataspace.svelte';
 
 	const modalRegistry: Record<string, ModalComponent> = {
@@ -150,12 +152,9 @@
 		// Only once per workspace: other requests refused with it come here too
 		if (!uri || tabWorkspaceUri() !== uri) return;
 		// The browser's sign-in is no longer the one this tab started with (another tab signed
-		// in or out): what the tab shows, also on its own pages, belongs to that earlier sign-in,
-		// so it is loaded again for the current one, starting at its default workspace
+		// in or out)
 		if (authState.pinsSignIn !== storedPinsSignIn()) {
-			clearTabWorkspace();
-			session.reset('workspace');
-			reloadPage();
+			reloadForOtherSignIn();
 			return;
 		}
 		const name = get(selectedWorkspace);
@@ -172,6 +171,23 @@
 		getCurrentWorkspace();
 	}
 
+	// Another tab signed in or out: what this tab shows, also on its own pages, belongs to the
+	// earlier sign-in, so the page is loaded again for the current one, starting at its default
+	// workspace, or (signed out) the start page is (F10.5, owner decision 2026-12-14: a reload,
+	// not a notice). Answers still on their way, a 401 too, no longer sign anyone out. Once: the
+	// page is going away.
+	let reloading = false;
+	function reloadForOtherSignIn() {
+		if (reloading) return;
+		reloading = true;
+		endLogin();
+		clearTabWorkspace();
+		session.reset('workspace');
+		if (storedProfileUsername() === null) loadPage('/');
+		else reloadPage();
+	}
+	const stopWatchingOtherTabs = authState.watchOtherTabs(reloadForOtherSignIn);
+
 	// Clears the previous session's data, so whoever signs in next starts empty; that
 	// includes the sign-in form, which must not offer the previous account's credentials
 	function endSession() {
@@ -180,6 +196,7 @@
 		signInEmail = '';
 		signInPassword = '';
 		signInError = '';
+		signInNotice = '';
 		signInLoading = false;
 		showSignInModal = false;
 		showLogoutModal = false;
@@ -196,6 +213,23 @@
 
 		window.addEventListener('sindit:unauthorized', handleUnauthorized);
 		window.addEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+
+		// The profile stored before this version counted as signed out (F11.5, owner decision
+		// 2026-12-14): the start page with the sign-in dialog, saying why
+		if (authState.signInAfterUpdate) {
+			signInNotice = SIGN_IN_AFTER_UPDATE;
+			showSignInModal = true;
+			// Released at the start page only; if the navigation fails, the start page is loaded
+			// (the notice goes then: the profile is already removed)
+			if (holdPage)
+				Promise.resolve(goto('/', { replaceState: true })).then(
+					() => {
+						if (window.location.pathname === '/') holdPage = false;
+						else loadPage('/');
+					},
+					() => loadPage('/')
+				);
+		}
 	});
 
 	onDestroy(() => {
@@ -207,6 +241,7 @@
 			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
 			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
 		}
+		stopWatchingOtherTabs();
 		toastState.destroy();
 		nodesState.destroy();
 		connectionsState.destroy();
@@ -218,10 +253,19 @@
 	// The button that opened the sign-in dialog; it gets the focus back when the dialog closes
 	let signInOpener: HTMLElement | null = null;
 	let showLogoutModal = false;
+	// The button that opened the account dialog; it gets the focus back when the dialog closes
+	let accountOpener: HTMLElement | null = null;
 	let signInEmail = '';
 	let signInPassword = '';
 	let signInError = '';
 	let signInLoading = false;
+	// Why the sign-in dialog opened by itself, shown in it until a sign-in succeeds
+	const SIGN_IN_AFTER_UPDATE =
+		'SINDIT was updated, so this browser needs a new sign-in. Please sign in again.';
+	let signInNotice = '';
+	// Not the page the tab was loaded at while it goes to the start page: that page would already
+	// send its requests for a sign-in the tab no longer shows (F11.5)
+	let holdPage = authState.signInAfterUpdate && window.location.pathname !== '/';
 
 	// Use $authError, $authLoading, $isAuthenticated for reactivity
 
@@ -234,6 +278,8 @@
 			if ($isAuthenticated) {
 				// The password is not kept once it has been used
 				signInPassword = '';
+				signInNotice = '';
+				holdPage = false;
 				showSignInModal = false;
 				goto('/workspaces');
 			} else {
@@ -340,7 +386,10 @@
 				<button
 					class="focus:outline-none"
 					aria-label="Account"
-					on:click={() => (showLogoutModal = true)}
+					on:click={(e) => {
+						accountOpener = e.currentTarget;
+						showLogoutModal = true;
+					}}
 				>
 					<Avatar
 						initials={$authUser
@@ -378,7 +427,9 @@
 	<!-- Page Content -->
 	<!-- Main Content Area -->
 	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[72px]">
-		<slot />
+		{#if !holdPage}
+			<slot />
+		{/if}
 
 		<!-- Footer with workspace and backend status -->
 		<footer
@@ -434,7 +485,8 @@
 
 <!-- Sign-in Modal -->
 {#if showSignInModal && !$isAuthenticated}
-	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its fields -->
+	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its fields.
+	     The dialog takes the focus of a click on its text (tabindex -1), so Escape still reaches the backdrop -->
 	<div
 		class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in"
 		role="presentation"
@@ -442,12 +494,14 @@
 		on:keydown={(e) => e.key === 'Escape' && (showSignInModal = false)}
 	>
 		<div
-			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-96 max-w-full flex flex-col gap-5 relative"
+			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-96 max-w-full flex flex-col gap-5 relative focus:outline-none"
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="sign-in-title"
+			tabindex="-1"
 			use:returnFocusOnDestroy={signInOpener}
 			use:focusTrap={true}
+			use:tabFromDialog
 		>
 			<button
 				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"
@@ -466,6 +520,9 @@
 			<h2 id="sign-in-title" class="text-2xl font-bold text-blue-700 dark:text-blue-200 mb-2">
 				Sign In
 			</h2>
+			{#if signInNotice}
+				<p class="text-sm text-blue-900 dark:text-blue-100" role="status">{signInNotice}</p>
+			{/if}
 			<form on:submit|preventDefault={handleSignInSubmit} class="flex flex-col gap-4">
 				<label for="sign-in-username" class="text-sm font-medium text-blue-900 dark:text-blue-100"
 					>Username</label
@@ -574,16 +631,23 @@
 
 <!-- Logout Modal -->
 {#if showLogoutModal && $isAuthenticated}
+	<!-- The backdrop closes the dialog on a click outside it; Escape closes it from any of its controls.
+	     The dialog takes the focus of a click on its text (tabindex -1), so Escape still reaches the backdrop -->
 	<div
 		class="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in"
-		role="button"
-		tabindex="0"
-		on:click={() => (showLogoutModal = false)}
+		role="presentation"
+		on:click|self={() => (showLogoutModal = false)}
 		on:keydown={(e) => e.key === 'Escape' && (showLogoutModal = false)}
 	>
 		<div
-			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-80 max-w-full flex flex-col gap-5 relative"
+			class="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-700 rounded-2xl shadow-2xl p-8 w-80 max-w-full flex flex-col gap-5 relative focus:outline-none"
 			role="dialog"
+			aria-modal="true"
+			aria-labelledby="account-title"
+			tabindex="-1"
+			use:returnFocusOnDestroy={accountOpener}
+			use:focusTrap={true}
+			use:tabFromDialog
 		>
 			<button
 				class="absolute top-4 right-4 text-slate-500 hover:text-red-500"
@@ -599,7 +663,9 @@
 					/></svg
 				>
 			</button>
-			<h2 class="text-xl font-bold text-blue-700 dark:text-blue-200 mb-2">Account</h2>
+			<h2 id="account-title" class="text-xl font-bold text-blue-700 dark:text-blue-200 mb-2">
+				Account
+			</h2>
 			<div class="text-blue-900 dark:text-blue-100 mb-4 flex flex-col gap-1">
 				{#if $authUser?.full_name}
 					<span class="font-semibold text-base">{$authUser.full_name}</span>

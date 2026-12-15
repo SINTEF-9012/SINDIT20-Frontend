@@ -10,6 +10,6 @@
 		"sourceMap": true,
 		"strict": true,
 		"moduleResolution": "bundler",
-		"types": ["jest", "@testing-library/jest-dom"]
+		"types": ["@testing-library/jest-dom"]
 	}
 }

@@ -14,6 +14,8 @@
 	export let placeholder: string = '';
 	/** Extra CSS classes forwarded to the wrapper */
 	export let className: string = '';
+	/** id of an element that describes the field, e.g. why its suggestions are missing (F10.1) */
+	export let describedBy: string | undefined = undefined;
 
 	/**
 	 * Static list of suggestions (label + uri).
@@ -28,6 +30,11 @@
 	 */
 	export let searchFn: ((q: string) => Promise<Array<{ uri: string; label: string }>>) | null =
 		null;
+	/**
+	 * Told how the field's latest search ended, once its answer is current (F10.1): the error it
+	 * failed with, or null when it answered. A search dropped meanwhile tells nothing.
+	 */
+	export let onSearchEnd: ((failure: { error: unknown } | null) => void) | null = null;
 
 	// ---- State ----
 	let inputEl: HTMLInputElement;
@@ -103,15 +110,18 @@
 			debounceTimer = setTimeout(async () => {
 				debounceTimer = null;
 				let found: Array<{ uri: string; label: string }>;
+				let failure: { error: unknown } | null = null;
 				try {
 					found = await searchFn!(q);
 					// Fall back to static filter if searchFn returned nothing
 					if (found.length === 0 && staticItems.length > 0) found = filterStatic(q);
-				} catch {
+				} catch (error) {
+					failure = { error };
 					found = filterStatic(q);
 				}
 				// Typed on, cleared, picked an item or left meanwhile: this answer is stale
 				if (run !== searchRun) return;
+				onSearchEnd?.(failure);
 				suggestions = found;
 				activeIndex = -1; // the highlight belonged to the previous list
 				open = suggestions.length > 0;
@@ -186,6 +196,7 @@
 			class="field-input"
 			role="combobox"
 			aria-autocomplete="list"
+			aria-describedby={describedBy}
 			aria-expanded={open}
 			aria-controls={listShown ? listboxId : undefined}
 			aria-activedescendant={listShown && activeIndex >= 0

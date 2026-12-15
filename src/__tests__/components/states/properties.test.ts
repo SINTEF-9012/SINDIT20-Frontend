@@ -160,6 +160,47 @@ describe('Properties State', () => {
 		expect(byType.StreamingProperty).not.toHaveProperty('propertyConnection');
 	});
 
+	// F10.4: the backend takes a data type and unit as a plain string literal too
+	it('reads a loaded data type and unit given as a plain string or as { uri }', () => {
+		const types: PropertyNodeType[] = [
+			'AbstractAssetProperty',
+			'StreamingProperty',
+			'DatabaseProperty',
+			'TimeseriesProperty',
+			'S3ObjectProperty',
+			'PropertyCollection'
+		];
+		types.forEach((type) => {
+			propertiesState.addPropertyNode(type, {
+				uri: `http://ws/${type}-string`,
+				propertyDataType: 'urn:example:type:double',
+				propertyUnit: 'urn:example:unit:nm'
+			});
+			propertiesState.addPropertyNode(type, {
+				uri: `http://ws/${type}-uri`,
+				propertyDataType: { uri: 'urn:example:type:float' },
+				propertyUnit: { uri: 'urn:example:unit:bar' }
+			});
+		});
+
+		const loaded = propertiesState.getAllProperties();
+		expect(loaded).toHaveLength(12);
+		for (const property of loaded) {
+			const plain = property.id.endsWith('-string');
+			expect(property).toMatchObject({
+				propertyDataType: { uri: plain ? 'urn:example:type:double' : 'urn:example:type:float' },
+				propertyUnit: { uri: plain ? 'urn:example:unit:nm' : 'urn:example:unit:bar' }
+			});
+		}
+	});
+
+	it('leaves a loaded collection without data type and unit when it has none', () => {
+		propertiesState.addPropertyNode('PropertyCollection', { uri: 'http://ws/set' });
+		const [set] = propertiesState.getAllProperties();
+		expect(set).not.toHaveProperty('propertyDataType');
+		expect(set).not.toHaveProperty('propertyUnit');
+	});
+
 	it('takes the description of a loaded property from the field the backend sends', () => {
 		propertiesState.addPropertyNode('AbstractAssetProperty', {
 			uri: 'http://ws/speed',

@@ -5,7 +5,6 @@ import {
 	backendNodesData,
 	canvasDataLoadedForWorkspace,
 	createLinkMode,
-	createNodeMode,
 	isWorkspaceSelected,
 	nodeClasses,
 	rightPanelState,
@@ -127,7 +126,6 @@ async function fillSession() {
 	isWorkspaceSelected.set(true);
 	canvasDataLoadedForWorkspace.set('ws-a');
 	selectedNodes.set(['ws-a/pump']);
-	createNodeMode.set(true);
 	createLinkMode.set(true);
 	rightPanelState.set({ type: 'node', mode: 'update', data: { id: 'ws-a/pump' } });
 	states.toastState.add('Node Created', 'AbstractAsset "Pump" has been created.');
@@ -147,7 +145,6 @@ function expectDataCleared() {
 	expect(get(backendNodesData)).toEqual([]);
 	expect(get(canvasDataLoadedForWorkspace)).toBe('');
 	expect(get(selectedNodes)).toEqual([]);
-	expect(get(createNodeMode)).toBe(false);
 	expect(get(createLinkMode)).toBe(false);
 	expect(get(rightPanelState)).toEqual({ type: null, mode: 'create' });
 }
@@ -163,7 +160,6 @@ afterEach(() => {
 	cleanup();
 	rightPanelState.set({ type: null, mode: 'create' });
 	selectedNodes.set([]);
-	createNodeMode.set(false);
 	createLinkMode.set(false);
 });
 

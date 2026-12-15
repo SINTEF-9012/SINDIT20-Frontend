@@ -13,12 +13,19 @@ import { AuthError } from '$lib/errors';
 import { authenticatedFetch } from '$lib/api-client';
 import { getCurrentWorkspace } from '$lib/utils';
 import {
+	setWorkspaceUnconfirmed,
 	workspaceSwitching,
 	workspaceUnconfirmed,
 	type SessionState,
 	type SessionStates
 } from '$lib/session-state';
-import { WorkspaceSwitchRunningError } from '$lib/errors';
+import {
+	ApiError,
+	SIGN_IN_CHANGED_MESSAGE,
+	SignInChangedError,
+	WorkspaceSwitchRunningError
+} from '$lib/errors';
+import { WorkspaceExistsError } from '$apis/sindit-backend/create-only';
 import type { AbstractAsset, DataspaceManagement } from '$lib/types';
 
 // Switching the workspace on the workspaces page (FE-04, FE-05): the previous workspace's
@@ -94,6 +101,7 @@ beforeEach(() => {
 	api.switchWorkspace.mockResolvedValue({});
 	selectedWorkspace.set('');
 	isWorkspaceSelected.set(false);
+	setWorkspaceUnconfirmed(false);
 });
 
 afterEach(() => {
@@ -248,6 +256,182 @@ describe('opening the page and creating a workspace (FE-04, FE-05)', () => {
 		expect(get(selectedWorkspace)).toBe('');
 		// Which workspace is active is unknown: writes stay refused
 		expect(get(workspaceUnconfirmed)).toBe(true);
+	});
+});
+
+// F11.1: the proxy refused the switch or create for another sign-in than the tab's, before the
+// backend; the active workspace of the browser's (other) account must not count as the answer
+describe('a switch or create refused for another sign-in', () => {
+	const refused = () => new SignInChangedError('/api/proxy?endpoint=ws/switch');
+	const messages = () => get(states.toastState.toasts).map((t) => t.message);
+
+	it('a switch: says why, keeps the workspace, no lookup taken for success', async () => {
+		await openWorkspaces();
+		const lookups = api.getWorkspace.mock.calls.length;
+		// The other account's active workspace has the name asked for
+		api.getWorkspace.mockResolvedValue(workspaces[1]);
+		api.switchWorkspace.mockRejectedValue(refused());
+
+		await fireEvent.click(switchButton('ws-b'));
+
+		await waitFor(() =>
+			expect(messages()).toContain(`Failed to switch workspace: ${SIGN_IN_CHANGED_MESSAGE}`)
+		);
+		expect(toastTitles()).not.toContain('Workspace Switched');
+		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect(get(workspaceUnconfirmed)).toBe(false);
+	});
+
+	it('a create: says why, no lookup taken for success', async () => {
+		await openWorkspaces();
+		const lookups = api.getWorkspace.mock.calls.length;
+		api.getWorkspace.mockResolvedValue({ name: 'ws-new', uri: 'http://sindit#ws-new' });
+		api.switchWorkspace.mockRejectedValue(refused());
+		const create = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Create Workspace')
+		)!;
+		await fireEvent.click(create);
+		get(states.modalStore)[0].response!({ name: 'ws-new' });
+
+		await waitFor(() =>
+			expect(messages()).toContain(`Failed to create workspace: ${SIGN_IN_CHANGED_MESSAGE}`)
+		);
+		expect(toastTitles()).not.toContain('Workspace Active');
+		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+	});
+});
+
+// F13.2: Create Workspace is create-only (backend B8.2). A 409 says the name is in use and changes
+// nothing; a 403 (the account refused) says the backend's reason and changes nothing; neither
+// asks the backend which workspace is active. Selecting a workspace sends no option; an older
+// backend (it ignores the option and answers 200) behaves as before.
+describe('creating a workspace is create-only (F13.2)', () => {
+	const messages = () => get(states.toastState.toasts).map((t) => t.message);
+	const COLLISION = "This account's username maps to the same workspace graph name as another's.";
+
+	async function submitCreate(name: string) {
+		const create = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Create Workspace')
+		)!;
+		await fireEvent.click(create);
+		return get(states.modalStore)[0].response!({ name }) as unknown as Promise<boolean>;
+	}
+
+	it('sends create_only and reports the active workspace (an older backend answers 200)', async () => {
+		await openWorkspaces();
+		api.switchWorkspace.mockResolvedValue({ name: 'ws-new', uri: 'http://sindit#ws-new' });
+
+		await expect(submitCreate('ws new')).resolves.toBe(true);
+
+		expect(api.switchWorkspace).toHaveBeenCalledWith('ws new', { createOnly: true });
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-new'));
+		await waitFor(() => expect(toastTitles()).toContain('Workspace Active'));
+	});
+
+	it('a 409: says the name is in use, keeps the workspace and its data, reads the list again', async () => {
+		await openWorkspaces();
+		const lookups = api.getWorkspace.mock.calls.length;
+		const lists = api.listWorkspaces.mock.calls.length;
+		api.switchWorkspace.mockRejectedValue(
+			new WorkspaceExistsError('A workspace with this name already exists')
+		);
+
+		// The dialog stays open
+		await expect(submitCreate('ws new')).resolves.toBe(false);
+
+		expect(api.switchWorkspace).toHaveBeenCalledWith('ws new', { createOnly: true });
+		expect(messages()).toContain(
+			'A workspace named "ws-new" already exists; none was created. Select it in the list to open it.'
+		);
+		expect(toastTitles()).toContain('Workspace Exists');
+		expect(toastTitles()).not.toContain('Workspace Active');
+		// The check before the switch, and the list read again after the 409
+		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(lists + 2));
+		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect(get(workspaceUnconfirmed)).toBe(false);
+		expect(get(workspaceSwitching)).toBe(false);
+		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
+	});
+
+	it('a 409: reports at once and ends the switch, the list read again after it', async () => {
+		await openWorkspaces();
+		const lists = api.listWorkspaces.mock.calls.length;
+		const list = deferred<typeof workspaces>();
+		// The check answers; the list read after the 409 is slow
+		api.listWorkspaces.mockResolvedValueOnce(workspaces).mockReturnValueOnce(list.promise);
+		api.switchWorkspace.mockRejectedValue(
+			new WorkspaceExistsError('A workspace with this name already exists')
+		);
+
+		await expect(submitCreate('ws new')).resolves.toBe(false);
+
+		expect(toastTitles()).toContain('Workspace Exists');
+		expect(get(workspaceSwitching)).toBe(false);
+		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(lists + 2));
+		list.resolve(workspaces);
+	});
+
+	// Round 1 Must fix: an earlier lookup failed (none selected, writes refused); a refused switch
+	// or create must not look up the active workspace, select one or allow writes
+	for (const [what, refusal] of [
+		[
+			'a 409 to a create',
+			() => new WorkspaceExistsError('A workspace with this name already exists')
+		],
+		['a 403 to a create', () => new ApiError(COLLISION, 403)],
+		['a 403 to a switch', () => new ApiError(COLLISION, 403)]
+	] as const) {
+		it(`${what} with no workspace confirmed: no lookup, still none selected`, async () => {
+			await openWorkspaces();
+			selectedWorkspace.set('');
+			isWorkspaceSelected.set(false);
+			setWorkspaceUnconfirmed(true);
+			const lookups = api.getWorkspace.mock.calls.length;
+			const lists = api.listWorkspaces.mock.calls.length;
+			api.switchWorkspace.mockRejectedValue(refusal());
+
+			if (what.endsWith('switch')) await fireEvent.click(switchButton('ws-b'));
+			else await submitCreate('ws new');
+
+			const listed = what.endsWith('switch') ? lists + 1 : lists + 2;
+			await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(listed));
+			await new Promise((r) => setTimeout(r, 10));
+			expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+			expect(get(selectedWorkspace)).toBe('');
+			expect(get(workspaceUnconfirmed)).toBe(true);
+		});
+	}
+
+	it("a 403 to a create: says the backend's reason, keeps the workspace", async () => {
+		await openWorkspaces();
+		const lookups = api.getWorkspace.mock.calls.length;
+		api.switchWorkspace.mockRejectedValue(new ApiError(COLLISION, 403));
+
+		await expect(submitCreate('ws new')).resolves.toBe(false);
+
+		expect(messages()).toContain(`Failed to create workspace: ${COLLISION}`);
+		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect(get(workspaceUnconfirmed)).toBe(false);
+		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
+	});
+
+	it("a 403 to a switch: says the backend's reason, keeps the workspace, sends no create_only", async () => {
+		await openWorkspaces();
+		const lookups = api.getWorkspace.mock.calls.length;
+		api.switchWorkspace.mockRejectedValue(new ApiError(COLLISION, 403));
+
+		await fireEvent.click(switchButton('ws-b'));
+
+		await waitFor(() => expect(messages()).toContain(`Failed to switch workspace: ${COLLISION}`));
+		expect(api.switchWorkspace).toHaveBeenCalledWith('http://sindit#ws-b');
+		expect(api.getWorkspace).toHaveBeenCalledTimes(lookups);
+		expect(get(selectedWorkspace)).toBe('ws-a');
+		expect(get(workspaceUnconfirmed)).toBe(false);
+		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
 	});
 });
 

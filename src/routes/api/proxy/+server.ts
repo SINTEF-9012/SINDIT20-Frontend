@@ -27,7 +27,9 @@ import {
 import {
 	PROXY_FAILURE_MESSAGES,
 	SESSION_RENEWED_MESSAGE,
+	SIGN_IN_CHANGED_HEADER,
 	SIGN_IN_ENDED_HEADER,
+	SIGN_IN_HEADER,
 	TOKENS_RENEWED_HEADER,
 	WORKSPACE_REFUSED_HEADER
 } from '$lib/errors';
@@ -126,6 +128,22 @@ function removeTokens(cookies: Pick<Cookies, 'set'>, session: string) {
 	removeCookie(cookies, accessCookie(session));
 	removeCookie(cookies, refreshCookie(session));
 }
+
+// A write (any request but GET) and a vault read are bound to the sign-in the page's profile
+// belongs to: the page names it in SIGN_IN_HEADER, and it must be the request's own `session_id`,
+// else another tab's sign-in replaced the cookies and the request would reach that account
+// (vault writes F10.2b, the others F11.1). Not bound: other reads, and the sign-in's own requests
+// (login, logout and the public paths are answered before this check; token renewals are the
+// proxy's own).
+const isBoundRequest = (target: ProxyTarget, method: string) =>
+	method !== 'GET' || target.path === 'vault' || target.path.startsWith('vault/');
+
+// The answer to a bound request of another sign-in than the request's: nothing is forwarded
+const signInChangedResponse = () =>
+	json(
+		{ error: "This tab's sign-in is no longer the browser's. Please reload the page." },
+		{ status: 409, headers: { [SIGN_IN_CHANGED_HEADER]: 'true' } }
+	);
 
 const notSignedIn = () => json({ error: 'Session expired, please log in again.' }, { status: 401 });
 
@@ -484,16 +502,31 @@ async function handleProxy({
 		// A session from before refresh tokens keeps the password in a cookie: it is signed
 		// out, and the user signs in once again (X-03)
 		const session = signInOf(cookies);
+		const bound = isBoundRequest(target, method);
+		// The sign-in the page names: none from a signed-out tab
+		const tabSignIn = request.headers.get(SIGN_IN_HEADER);
+		// A bound request naming a sign-in while the browser holds none: not the tab's sign-in,
+		// rather than a 401, which the page takes for the end of the browser's (shared) sign-in
+		if (!session && bound && tabSignIn !== null) {
+			return signInChangedResponse();
+		}
 		if (!session || OLD_SESSION_COOKIES.some((name) => cookies.get(name) !== undefined)) {
 			dropOtherSignIns(cookies);
 			return notSignedIn();
 		}
-		// The sign-in's own token cookies (FE-11)
+		// The sign-in's own token cookies (FE-11); none after a sign-out, which keeps `session_id`
 		let tokens: SignInCookies = {
 			access: cookies.get(accessCookie(session)) || undefined,
 			refresh: cookies.get(refreshCookie(session)) || undefined
 		};
-		if (!tokens.access && !tokens.refresh) return notSignedIn();
+		const signedOut = !tokens.access && !tokens.refresh;
+		// Before any token is used or renewed (F10.2b, F11.1). A signed-out tab names no sign-in:
+		// in a browser whose session is signed out too it is not signed in, as without a session
+		// (F11.8); one that names another sign-in stays refused, as while the browser holds none
+		if (bound && tabSignIn !== session) {
+			return tabSignIn === null && signedOut ? notSignedIn() : signInChangedResponse();
+		}
+		if (signedOut) return notSignedIn();
 		// A request still carrying a refresh token this process has just spent uses the newer
 		// pair, and never sends the spent token again ($lib/server/proxy-refresh)
 		const newer = tokens.refresh ? newerPair(session, tokens.refresh) : undefined;
@@ -518,7 +551,24 @@ async function handleProxy({
 			if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
 				body = await readBody(request);
 			}
-			return forwardWithRefresh(target, method, body, workspace, session, tokens, cookies);
+			const res = await forwardWithRefresh(
+				target,
+				method,
+				body,
+				workspace,
+				session,
+				tokens,
+				cookies
+			);
+			// A vault read is of one sign-in: never kept by a cache, so it can't be given to a
+			// request that the check above would refuse (F11.1)
+			if (bound && method === 'GET') res.headers.set('Cache-Control', 'no-store');
+			// The profile names the sign-in it is of, so a page can tell a lookup answered for
+			// another sign-in than its own (F10.2b); so does the workspace lookup a restored tab
+			// checks its session with (F10.5)
+			if ((target.path === 'users/me' || target.path === 'ws/get') && res.ok)
+				res.headers.set(SIGN_IN_HEADER, session);
+			return res;
 		};
 		// The user's requests that use the default workspace are ordered around a switch of
 		// it (FE-05, see $lib/server/proxy-writes): a switch waits for those writes, those
@@ -709,8 +759,9 @@ async function signIn(request: Request, cookies: Cookies) {
 	storeTokens(cookies, session, tokens);
 	signedIn(session, tokens, userOf(tokens.access) ?? username);
 	if (previousRefresh) void endBackendSignIn(previousRefresh);
-	// The HTTP-only cookies are the only copy of the tokens: page scripts never see them.
-	return json({ success: true });
+	// The HTTP-only cookies are the only copy of the tokens: page scripts never see them. The
+	// page gets the sign-in's id, to bind its vault writes to this sign-in (F10.2b).
+	return json({ success: true, signIn: session });
 }
 
 // The refresh token to end sign-in `session` with at the backend: the newest one if this
@@ -725,8 +776,13 @@ function newestRefreshToken(cookies: Pick<Cookies, 'get'>, session: string) {
 // Signs out: ends the sign-in at the backend (a failure there does not stop the sign-out),
 // then removes its token cookies. `session_id` stays: the answer may reach the browser after
 // a new sign-in there, whose id it must not remove (FE-11); without tokens it signs nobody in.
-async function signOut(cookies: Cookies) {
+// A sign-out that names a sign-in (SIGN_IN_HEADER) ends only that one: if the browser's session
+// is another (newer) sign-in by now, nothing is ended and the answer says so (`ended: false`)
+// (F10.5, owner decision D1 2026-12-14).
+async function signOut(request: Request, cookies: Cookies) {
 	const session = signInOf(cookies);
+	const named = request.headers.get(SIGN_IN_HEADER);
+	if (named !== null && named !== session) return json({ success: true, ended: false });
 	const refresh = session ? newestRefreshToken(cookies, session) : undefined;
 	// Refreshes still running for this sign-in must not store their tokens (FE-11)
 	endSignIn(session);
@@ -739,7 +795,7 @@ async function signOut(cookies: Cookies) {
 export async function POST({ request, cookies, url }) {
 	const endpoint = url.searchParams.get('endpoint');
 	if (endpoint === 'login') return signIn(request, cookies);
-	if (endpoint === 'logout') return signOut(cookies);
+	if (endpoint === 'logout') return signOut(request, cookies);
 	return handleProxy({ request, cookies, url, method: 'POST' });
 }
 

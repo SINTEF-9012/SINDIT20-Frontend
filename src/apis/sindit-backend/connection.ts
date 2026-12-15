@@ -1,5 +1,5 @@
 import { authenticatedFetch } from '$lib/api-client';
-import { ApiError, RefreshRunningError, isStaleResponse } from '$lib/errors';
+import { ApiError, RefreshRunningError, isStaleResponse, loadFailureText } from '$lib/errors';
 import { readFailed } from '$apis/sindit-backend/failure';
 
 const API_BASE_URL = '/api/proxy';
@@ -122,10 +122,13 @@ export async function getRefreshStatus(signal?: AbortSignal): Promise<boolean> {
 /**
  * How a wait for a refresh ended: `done` (the status says idle; read the nodes again for the
  * outcome, a connection's `isConnected`), `still-running` (not idle within the time limit),
- * `unknown` (the status could not be read) or `cancelled` (`stop` said so, or the answer
- * belonged to a session or workspace that ended).
+ * `unknown` (the status could not be read; `RefreshUnknown` says why) or `cancelled` (`stop`
+ * said so, or the answer belonged to a session or workspace that ended).
  */
-export type RefreshOutcome = 'done' | 'still-running' | 'unknown' | 'cancelled';
+export type RefreshOutcome = 'done' | 'still-running' | RefreshUnknown | 'cancelled';
+
+/** The refresh status could not be read: why, in words a page can show (F10.1). */
+export type RefreshUnknown = { outcome: 'unknown'; reason: string };
 
 /**
  * Waits for the refresh started before (by `refreshConnections` or `refreshConnectionByUri`) by
@@ -165,7 +168,7 @@ export async function waitForRefresh(
 			if (isStaleResponse(err) || stop()) return 'cancelled';
 			if (controller.signal.aborted) return 'still-running';
 			console.error('Error reading the refresh status:', err);
-			return 'unknown';
+			return { outcome: 'unknown', reason: loadFailureText(err) };
 		} finally {
 			clearTimeout(timer);
 		}

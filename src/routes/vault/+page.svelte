@@ -1,14 +1,24 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { deleteSecret, listSecretPaths, storeSecret } from '$apis/sindit-backend/vault';
+	import { SecretExistsError } from '$apis/sindit-backend/create-only';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { getModalStore } from '@skeletonlabs/skeleton';
 	import { confirmDialog } from '$lib/utils/confirm';
+	import { secretPathProblem } from '$lib/utils/vault-path';
 	import { getAuthState } from '$lib/components/states/auth.svelte';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { currentScope, isCurrentScope } from '$lib/session-state';
-	import { ApiError, AuthError, failureText, loadFailureText, isStaleResponse } from '$lib/errors';
+	import {
+		ApiError,
+		AuthError,
+		failureText,
+		loadFailureText,
+		isStaleResponse,
+		SIGN_IN_CHANGED_MESSAGE,
+		SignInChangedError
+	} from '$lib/errors';
 	import {
 		KeyIcon,
 		PlusIcon,
@@ -70,7 +80,10 @@
 	onMount(loadPaths);
 
 	// The path is trimmed, the value never: spaces can be part of a secret (FE-32). A path that
-	// is already stored is replaced only after the user confirmed it (FE-33).
+	// is already stored is replaced only after the user confirmed it (FE-33). A path the list
+	// shows as free is saved create-only (F13.1): the backend keeps a secret stored there since
+	// (409) and the user is asked as for a listed one. The list check stays for a backend before
+	// B8.1, which ignores the option.
 	// Save attempts are numbered: Cancel and leaving the page end the running one, so a lookup
 	// that answers later neither writes nor asks.
 	let storeRuns = 0;
@@ -96,10 +109,58 @@
 		return true;
 	}
 
+	/** Says that a write was not sent because the browser's sign-in is not this tab's. */
+	function signInRefused(title: string) {
+		toastState.add(title, SIGN_IN_CHANGED_MESSAGE, 'warning');
+	}
+
+	/**
+	 * Takes the tab's sign-in when the user starts a write (a save or a delete); the returned check
+	 * tells, right before the write is sent, whether the browser's sign-in is still that one, and
+	 * says so under `refusedTitle` if not. Another tab's sign-in replaces the cookies the proxy
+	 * sends, so the write would reach another account's vault. Without a marker (browser storage
+	 * not writable) a change can't be told, so nothing is sent (F9.4, F10.2). The proxy checks the
+	 * write's sign-in id as well (F10.2b); a tab that has none (restored from a profile stored
+	 * before sign-in ids) sends nothing and asks to sign in again.
+	 */
+	function signInCheck(refusedTitle: string): () => boolean {
+		const signIn = authState.pinsSignIn;
+		const signInId = authState.signInId;
+		return () => {
+			if (signInId === null) {
+				toastState.add(
+					refusedTitle,
+					"This tab's sign-in could not be confirmed. Sign out and sign in again to change the vault.",
+					'warning'
+				);
+				return false;
+			}
+			if (
+				signIn !== null &&
+				authState.pinsSignIn === signIn &&
+				storedPinsSignIn() === signIn &&
+				authState.signInId === signInId
+			)
+				return true;
+			signInRefused(refusedTitle);
+			return false;
+		};
+	}
+
 	async function handleStore() {
 		const path = newPath.trim();
 		const value = newValue;
 		if (!path || !value || writing) return;
+		// A path the backend's rules refuse is not sent, nor looked up; the input stays as typed
+		// (F11.6)
+		const problem = secretPathProblem(path);
+		if (problem) {
+			toastState.add('Secret Not Saved', `${problem}.`, 'warning');
+			return;
+		}
+		const sameSignIn = signInCheck('Secret Not Saved');
+		// Another tab signed in already: no lookup in that account's vault either
+		if (!sameSignIn()) return;
 		const run = ++storeRuns;
 		const scope = currentScope();
 		// Still the user's current save, in the session it was started in (not after a sign-out)
@@ -118,10 +179,20 @@
 				if (run === storeRuns) submitting = false;
 				return;
 			}
+			// The proxy refused the lookup: the browser's sign-in is another tab's (F11.1)
+			if (err instanceof SignInChangedError) {
+				submitting = false;
+				return signInRefused('Secret Not Saved');
+			}
 			exists = undefined;
 		}
 		if (!current()) {
 			if (run === storeRuns) submitting = false;
+			return;
+		}
+		// Another tab signed in during the check: neither ask nor save
+		if (!sameSignIn()) {
+			submitting = false;
 			return;
 		}
 		if (exists === false) {
@@ -130,8 +201,12 @@
 				submitting = false;
 				return;
 			}
-			await saveSecret(path, value, run);
-			return;
+			// Saved create-only; a secret stored there since the list was read (another tab or
+			// client) is kept, and the user is asked as for a listed path (F13.1). Not after
+			// Cancel, leaving the page, a sign-out or another tab's sign-in meanwhile.
+			const kept = await saveSecret(path, value, run, true);
+			if (!kept || !current() || !sameSignIn()) return;
+			exists = true;
 		}
 		submitting = false;
 		// Replacing loses the stored value, so ask also when it can't be told
@@ -143,20 +218,32 @@
 					: `Could not check whether a secret is stored at "${path}". If one is, saving replaces its value.`,
 				'Save',
 				() => {
-					if (current() && !writeRunning()) saveSecret(path, value, run);
+					if (current() && sameSignIn() && !writeRunning()) saveSecret(path, value, run);
 				}
 			)
 		);
 	}
 
-	async function saveSecret(path: string, value: string, run: number) {
+	/**
+	 * Saves the secret; `createOnly` keeps one stored at the path (F13.1). Resolves true when the
+	 * backend kept such a secret (nothing saved, nothing said yet), else false.
+	 */
+	async function saveSecret(
+		path: string,
+		value: string,
+		run: number,
+		createOnly = false
+	): Promise<boolean> {
 		writing = true;
 		submitting = true;
 		const scope = currentScope();
 		try {
-			await storeSecret(path, value);
+			const signIn = authState.signInId;
+			// A replace is sent as before B8.1, without the option
+			if (createOnly) await storeSecret(path, value, signIn, { createOnly: true });
+			else await storeSecret(path, value, signIn);
 			// Signed out or switched meanwhile: nothing more to show
-			if (!isCurrentScope(scope)) return;
+			if (!isCurrentScope(scope)) return false;
 			toastState.add('Secret Stored', `Secret at "${path}" has been saved.`, 'info');
 			// Reset the form, masked again for the next secret (FE-49), unless it was cancelled
 			// (and maybe reopened) meanwhile; then refresh the list
@@ -169,24 +256,28 @@
 			await loadPaths();
 		} catch (err) {
 			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
-			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return false;
+			// The proxy refused it: the browser's sign-in is another tab's (F10.2b)
+			if (err instanceof SignInChangedError) {
+				signInRefused('Secret Not Saved');
+				return false;
+			}
+			// Create-only and a secret is stored there: kept, the caller asks (F13.1)
+			if (createOnly && err instanceof SecretExistsError) return true;
 			toastState.add('Error', `Failed to store secret: ${failureText(err)}`, 'error');
 		} finally {
 			writing = false;
 			submitting = false;
 		}
+		return false;
 	}
 
 	// The backend deletes a secret even while connections, AI deployments or dataspaces use it;
 	// they stop working on their next restart (F9.4, backend B6.13), so the dialog says so.
 	function confirmDelete(path: string) {
 		const scope = currentScope();
-		// The browser's sign-in when the dialog opened: another tab's sign-in replaces the cookies
-		// the proxy sends with the delete, so it would reach another account's vault. Without a
-		// marker (browser storage not writable) a change can't be told, so nothing is sent.
-		const signIn = authState.pinsSignIn;
-		const sameSignIn = () =>
-			signIn !== null && authState.pinsSignIn === signIn && storedPinsSignIn() === signIn;
+		// The browser's sign-in when the dialog opened
+		const sameSignIn = signInCheck('Secret Not Deleted');
 		modalStore.trigger(
 			confirmDialog(
 				'Delete secret?',
@@ -196,15 +287,7 @@
 					// Not after a sign-out, a switch, another tab's sign-in or leaving the page, nor
 					// while another write runs
 					if (destroyed || !isCurrentScope(scope)) return;
-					if (!sameSignIn()) {
-						toastState.add(
-							'Secret Not Deleted',
-							"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.",
-							'warning'
-						);
-						return;
-					}
-					if (!writeRunning()) removeSecret(path);
+					if (sameSignIn() && !writeRunning()) removeSecret(path);
 				}
 			)
 		);
@@ -214,7 +297,7 @@
 		const scope = currentScope();
 		writing = true;
 		try {
-			await deleteSecret(path);
+			await deleteSecret(path, authState.signInId);
 			if (!isCurrentScope(scope)) return;
 			toastState.add('Secret Deleted', `Secret at "${path}" has been deleted.`, 'info');
 			// No list to read again once the page is gone
@@ -222,6 +305,7 @@
 		} catch (err) {
 			// A failure of an earlier sign-in or workspace (its body may be read after a sign-out)
 			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			if (err instanceof SignInChangedError) return signInRefused('Secret Not Deleted');
 			if (err instanceof ApiError && err.statusCode === 404) {
 				// Deleted meanwhile (another tab) or never stored: the list is read again
 				toastState.add('Secret Not Found', `No secret is stored at "${path}".`, 'warning');
@@ -337,9 +421,14 @@
 								name="secret-path"
 								type="text"
 								bind:value={newPath}
-								placeholder="/path/to/secret"
+								placeholder="path/to/secret"
+								aria-describedby="secret-path-hint"
 								class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
 							/>
+							<p id="secret-path-hint" class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+								Segments separated by /, no leading or trailing slash (for example
+								<span class="font-mono">mqtt/broker</span>).
+							</p>
 						</div>
 						<div>
 							<label

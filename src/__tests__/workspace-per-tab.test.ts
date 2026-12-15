@@ -14,6 +14,7 @@ import {
 	type SessionStates
 } from '$lib/session-state';
 import { WORKSPACE_REFUSED_HEADER } from '$lib/errors';
+import { storedProfile } from './harness/stored-profile';
 
 // A workspace per browser tab (X-06, decision 12 as changed 2026-12-08): each tab keeps its
 // workspace and sends it with every request as `X-Workspace`; a new tab starts at the default;
@@ -22,7 +23,7 @@ import { WORKSPACE_REFUSED_HEADER } from '$lib/errors';
 // copy of the page's modules.
 
 vi.mock('$app/environment', () => ({ browser: true }));
-vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn() }));
+vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn(), loadPage: vi.fn() }));
 
 import SessionHarness from './harness/SessionHarness.svelte';
 import LayoutHarness from './harness/LayoutHarness.svelte';
@@ -142,6 +143,24 @@ describe('the X-Workspace header of a tab (X-06)', () => {
 
 		expect(headersTo('kg/nodes')).toEqual([null]);
 		expect(headersTo('ws/switch?workspace_name=')).toEqual([null]);
+	});
+
+	it("takes the switch's 403 (an account refused, F13.2) for no refusal of the tab's workspace", async () => {
+		const refusedEvents = vi.fn();
+		window.addEventListener('sindit:workspace-refused', refusedEvents);
+		setTabWorkspace(uri('ws-a'));
+		fetchMock.mockImplementationOnce(async () =>
+			jsonResponse({ detail: 'The account is refused.' }, 403)
+		);
+
+		await expect(switchWorkspace('ws new', { createOnly: true })).rejects.toMatchObject({
+			statusCode: 403,
+			message: 'The account is refused.'
+		});
+
+		expect(refusedEvents).not.toHaveBeenCalled();
+		expect(tabWorkspaceUri()).toBe(uri('ws-a'));
+		window.removeEventListener('sindit:workspace-refused', refusedEvents);
 	});
 
 	it('percent-encodes a workspace that is not printable ASCII', async () => {
@@ -333,7 +352,7 @@ describe('a workspace the backend refuses (X-06)', () => {
 	let states!: SessionStates;
 
 	async function openSignedIn() {
-		localStorage.setItem('sindit_auth_user', JSON.stringify({ username: 'user-a' }));
+		localStorage.setItem('sindit_auth_user', storedProfile({ username: 'user-a' }));
 		render(LayoutHarness, { props: { onStates: (s: SessionStates) => (states = s) } });
 	}
 

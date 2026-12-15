@@ -55,6 +55,7 @@
 		workspaceSwitching
 	} from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
+	import CanvasHelp from './CanvasHelp.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
 	import {
@@ -241,6 +242,7 @@
 	let livePoller: LivePoller | null = null;
 	let liveValuesEpoch = 0; // counts the loads started
 	let liveValuesFailed = false; // the last read failed: a quiet notice, never a sign-out
+	let liveValuesReason = ''; // why it failed (F10.1)
 	// Shows the drawn node's tooltip again when its values changed (set by the D3 setup)
 	let refreshTooltip: (changed: Set<string>) => void = () => {};
 
@@ -303,6 +305,7 @@
 				return;
 			}
 			console.warn('Live values could not be read:', error);
+			liveValuesReason = loadFailureText(error);
 			liveValuesFailed = true;
 		}
 	}
@@ -350,12 +353,6 @@
 				rightPanelState.set({ type: null, mode: 'create' });
 			}
 		}
-	}
-
-	function handleCanvasDoubleClick(): void {
-		// Clear the selected nodes and close panel
-		selectedNodes.set([]);
-		rightPanelState.set({ type: null, mode: 'create' });
 	}
 
 	function handleMouseWheel(event: WheelEvent): void {
@@ -958,7 +955,6 @@
 		window.addEventListener('mouseup', handleMouseUp);
 		window.addEventListener('mousemove', handleMouseMove);
 		canvas.addEventListener('click', handleCanvasClick);
-		canvas.addEventListener('dblclick', handleCanvasDoubleClick);
 		canvas.addEventListener('wheel', handleMouseWheel);
 
 		// Ensure data is loaded if we have a workspace
@@ -1575,7 +1571,7 @@
 				})
 				// Double-click to pin/unpin nodes
 				.on('dblclick', (event: MouseEvent, d: D3Node) => {
-					event.stopPropagation(); // Prevent canvas double-click
+					event.stopPropagation(); // The double-click is the node's
 
 					// Toggle the user's pin, not fx/fy: d3 leaves them undefined on a node it never
 					// fixed, and a fixed layout sets them on every node (FE-30). The marker goes on
@@ -2411,7 +2407,6 @@
 		window.removeEventListener('mousemove', handleMouseMove);
 		window.removeEventListener('mouseup', handleMouseUp);
 		canvas.removeEventListener('click', handleCanvasClick);
-		canvas.removeEventListener('dblclick', handleCanvasDoubleClick);
 		canvas.removeEventListener('wheel', handleMouseWheel);
 
 		if (simulation) simulation.stop();
@@ -2596,7 +2591,6 @@
 						on:mousemove={handleMouseMove}
 						on:mouseup={handleMouseUp}
 						on:click={handleCanvasClick}
-						on:dblclick={handleCanvasDoubleClick}
 					></canvas>
 					<div class="canvas-content" bind:this={canvasContent}>
 						<!-- Original node and link components are hidden now that we use D3 for rendering -->
@@ -2641,27 +2635,12 @@
 					<!-- A failed read of the live values: quiet, the next read tries again (F8.2) -->
 					{#if liveValuesFailed && !loadError}
 						<div class="live-values-notice" role="status">
-							Live values could not be updated; trying again.
+							Live values could not be updated; trying again. {liveValuesReason}
 						</div>
 					{/if}
 
-					<!-- Graph Help Overlay -->
-					<div class="graph-help-overlay">
-						<div class="help-content">
-							<div class="help-item">
-								<span class="help-key">Double-click node</span>
-								<span class="help-desc">Pin/unpin node position</span>
-							</div>
-							<div class="help-item">
-								<span class="help-key">Shift + drag</span>
-								<span class="help-desc">Pin node in new position</span>
-							</div>
-							<div class="help-item">
-								<span class="help-key">Hover</span>
-								<span class="help-desc">View node/link details</span>
-							</div>
-						</div>
-					</div>
+					<!-- Help, behind a "?" button; open by itself on the first visit (F10.5b) -->
+					<CanvasHelp graph={svgContainer} />
 				</div>
 			</div>
 
@@ -3230,7 +3209,6 @@
 		opacity: 0.8;
 	}
 
-	/* Help Overlay Styles */
 	.live-values-notice {
 		position: absolute;
 		bottom: 20px;
@@ -3243,49 +3221,5 @@
 		font-size: 12px;
 		z-index: 5;
 		pointer-events: none;
-	}
-
-	.graph-help-overlay {
-		position: absolute;
-		bottom: 80px;
-		right: 20px;
-		background: rgba(15, 23, 42, 0.85);
-		padding: 12px;
-		border-radius: 8px;
-		box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-		max-width: 280px;
-		z-index: 5;
-		opacity: 0.6;
-		transition: opacity 0.2s ease;
-	}
-
-	.graph-help-overlay:hover {
-		opacity: 1;
-	}
-
-	.help-content {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.help-item {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-	}
-
-	.help-key {
-		font-size: 12px;
-		font-weight: 600;
-		color: #f8f9fa;
-		background: rgba(255, 255, 255, 0.15);
-		padding: 2px 6px;
-		border-radius: 4px;
-	}
-
-	.help-desc {
-		font-size: 12px;
-		color: #cbd5e1;
 	}
 </style>

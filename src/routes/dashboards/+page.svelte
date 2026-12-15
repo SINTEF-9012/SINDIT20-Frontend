@@ -22,9 +22,17 @@
 	const modalCreateNewDashboard: ModalSettings = {
 		type: 'component',
 		component: 'createNew',
-		meta: { name: 'dashboard' },
-		response: (data: { name: string }) => {
-			addDashboard(data.name);
+		// The dialog's accessible name (Skeleton's modal is the dialog); the heading it shows
+		title: 'New Dashboard',
+		meta: {
+			name: 'dashboard',
+			nameLabel: 'Dashboard Name',
+			placeholder: 'my-dashboard',
+			submitLabel: 'Create Dashboard'
+		},
+		// Skeleton answers a close by the backdrop with no name (`undefined`): nothing to add (F11.3)
+		response: (data?: { name?: unknown }) => {
+			if (typeof data?.name === 'string' && data.name) addDashboard(data.name);
 		}
 	};
 
@@ -42,7 +50,6 @@
 
 	function onCreateNewDashboard() {
 		console.log('create new dashboard');
-		modalCreateNewDashboard.meta = { name: 'dashboard' };
 		modalStore.trigger(modalCreateNewDashboard);
 	}
 </script>

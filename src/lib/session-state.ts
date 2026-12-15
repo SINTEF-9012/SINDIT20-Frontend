@@ -13,7 +13,6 @@ import {
 	backendNodesData,
 	canvasDataLoadedForWorkspace,
 	createLinkMode,
-	createNodeMode,
 	isWorkspaceSelected,
 	rightPanelState,
 	selectedNodes,
@@ -104,6 +103,15 @@ export function startLogin(): void {
 	login++;
 	clearTabWorkspace();
 	setWorkspaceUnconfirmed(true);
+}
+
+/**
+ * Called when the browser's sign-in changed under the tab (another tab signed in or out) and
+ * the page is about to be loaded again: answers to the tab's requests, a 401 too, no longer
+ * speak for the browser's sign-in, so none of them signs the new one out (F10.5).
+ */
+export function endLogin(): void {
+	login++;
 }
 
 /**
@@ -243,7 +251,6 @@ export function resetSessionState(states: SessionStates, end: ScopeEnd): void {
 	backendNodesData.set([]);
 	canvasDataLoadedForWorkspace.set('');
 	selectedNodes.set([]);
-	createNodeMode.set(false);
 	createLinkMode.set(false);
 	rightPanelState.set({ type: null, mode: 'create' });
 	if (end === 'sign-out') {

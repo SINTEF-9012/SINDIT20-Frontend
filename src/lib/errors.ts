@@ -111,6 +111,35 @@ export const TOKENS_RENEWED_HEADER = 'x-sindit-tokens-renewed';
 export const WORKSPACE_REFUSED_HEADER = 'x-sindit-workspace-refused';
 
 /**
+ * Header of a page request naming the proxy sign-in the tab's profile belongs to (the login
+ * answer's `signIn`); the proxy forwards a write (any method but GET) or a vault read only if it
+ * is the sign-in of the request's own session cookie (vault writes F10.2b, the others F11.1).
+ * Never in a URL or a log.
+ */
+export const SIGN_IN_HEADER = 'x-sindit-sign-in';
+
+/**
+ * Header of the proxy's 409 to a write or vault read whose `SIGN_IN_HEADER` is missing or names
+ * another sign-in than the browser's session cookie (another tab signed in since): nothing was
+ * sent.
+ */
+export const SIGN_IN_CHANGED_HEADER = 'x-sindit-sign-in-changed';
+
+/** What a page says for a request not sent because the browser's sign-in is not the tab's. */
+export const SIGN_IN_CHANGED_MESSAGE =
+	"This tab's sign-in could not be confirmed (another tab may have signed in). Reload the page and try again.";
+
+/**
+ * Thrown for a write or vault read the proxy refused because the browser's sign-in is not the
+ * tab's (F10.2b, F11.1): nothing was sent.
+ */
+export class SignInChangedError extends SinditError {
+	constructor(url: string) {
+		super(SIGN_IN_CHANGED_MESSAGE, 'SIGN_IN_CHANGED', { url });
+	}
+}
+
+/**
  * The proxy's own answers to a request it could not complete (`{"error": <message>}`), shared
  * with the pages: a failed write shows one of these as its reason, but no other `error` text, as
  * the proxy passes the backend's answers on as they are (F8.3).
@@ -189,7 +218,8 @@ export function failureText(error: unknown): string {
 /**
  * Why a load failed, for a page or panel (F9.1): the message of a failed request (an API
  * client's says the backend's reason, that it is unavailable, or the status; or that the server
- * could not be reached, or the session was renewed); anything else, such as a configuration or
+ * could not be reached, the session was renewed, or the tab's sign-in is no longer the browser's);
+ * anything else, such as a configuration or
  * processing error, has a fixed message.
  */
 export function loadFailureText(error: unknown): string {
@@ -197,7 +227,18 @@ export function loadFailureText(error: unknown): string {
 		error instanceof ApiError ||
 		error instanceof NetworkError ||
 		error instanceof SessionRenewedError ||
+		error instanceof SignInChangedError ||
 		error instanceof AuthError;
 	if (fromRequest && error.message.trim()) return error.message;
 	return UNEXPECTED_ERROR_MESSAGE;
+}
+
+/**
+ * Why a suggestion list (data types, units, vault paths) could not be loaded, for a quiet hint
+ * under its field (F10.1), as `loadFailureText` says; null when nothing is to be said: the
+ * answer belongs to an ended session or workspace, or a 401 signs out.
+ */
+export function lookupFailureText(error: unknown): string | null {
+	if (isStaleResponse(error) || error instanceof AuthError) return null;
+	return loadFailureText(error);
 }

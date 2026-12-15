@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { authenticatedFetch } from '$lib/api-client';
+import { provideTabSignIn } from '$lib/tab-sign-in';
 import {
 	AuthError,
 	SessionRenewedError,
@@ -18,6 +19,7 @@ import {
 	type SessionStates
 } from '$lib/session-state';
 import { writable } from 'svelte/store';
+import { storedProfile } from './harness/stored-profile';
 
 // Every API call goes through authenticatedFetch, which ties its answer to the session scope
 // and the sign-in it was sent in (FE-04, FE-05): an answer from an earlier scope is not
@@ -61,7 +63,7 @@ beforeEach(() => {
 	vi.stubGlobal('fetch', fetchMock);
 	unauthorized = vi.fn();
 	window.addEventListener('sindit:unauthorized', unauthorized);
-	localStorage.setItem(STORAGE_KEY, JSON.stringify({ username: 'user-b' }));
+	localStorage.setItem(STORAGE_KEY, storedProfile({ username: 'user-b' }));
 	// A sign-in (`startLogin`) leaves the workspace unconfirmed until a lookup; these tests
 	// start with it confirmed
 	setWorkspaceUnconfirmed(false);
@@ -123,13 +125,27 @@ describe('a 401 and the sign-in it belongs to (FE-04)', () => {
 
 	it('signs out for a 401 to the current sign-in', async () => {
 		fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
+		// The tab is signed in (made-up id)
+		const stop = provideTabSignIn(() => '00000000-0000-4000-8000-00000000000a');
 
 		await expect(authenticatedFetch('/api/proxy?endpoint=kg/nodes')).rejects.toBeInstanceOf(
 			AuthError
 		);
+		stop();
 
 		expect(unauthorized).toHaveBeenCalledTimes(1);
 		expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+	});
+
+	it('a 401 to a signed-out tab signs nobody out: the browser may hold a new sign-in (F11.8)', async () => {
+		fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
+
+		await expect(authenticatedFetch('/api/proxy?endpoint=vault/path')).rejects.toBeInstanceOf(
+			AuthError
+		);
+
+		expect(unauthorized).not.toHaveBeenCalled();
+		expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
 	});
 
 	it('does not sign out when the proxy says the request’s sign-in ended (FE-11)', async () => {
