@@ -23,6 +23,9 @@ services:
       GMAIL_USER: ${GMAIL_USER:-}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
       CONTACT_RECIPIENTS: ${CONTACT_RECIPIENTS:-}
+      # Behind trusted reverse proxies only (README, Contact form); empty: not used.
+      ADDRESS_HEADER: ${ADDRESS_HEADER:-}
+      XFF_DEPTH: ${XFF_DEPTH:-1}
     # A backend on this machine: http://host.docker.internal:<port> (it must listen on an
     # address the container reaches, not only 127.0.0.1).
     extra_hosts:
