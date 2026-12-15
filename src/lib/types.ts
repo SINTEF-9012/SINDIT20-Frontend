@@ -45,12 +45,6 @@ export type RelationshipNodeType =
 	| 'UsesRelationship'
 	| 'CommunicatesWithRelationship'
 	| 'IsTypeOfRelationship';
-export type AllBackendNodeTypes =
-	| AssetNodeType
-	| ConnectionNodeType
-	| PropertyNodeType
-	| KGNodeType
-	| RelationshipNodeType;
 
 // Connection types
 export type ConnectionType = 'MQTT' | 'InfluxDB' | 'S3' | 'PostgreSQL';

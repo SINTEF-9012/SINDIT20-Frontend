@@ -1,13 +1,6 @@
 import { writable } from 'svelte/store';
 import type { BackendHealth } from '$apis/sindit-backend/connection';
-import type {
-	GLTFModel,
-	AssetNodeType,
-	ConnectionNodeType,
-	PropertyNodeType,
-	KGNodeType,
-	ConnectionType
-} from '$lib/types';
+import type { GLTFModel, PropertyNodeType, ConnectionType } from '$lib/types';
 
 // Backend running status: true once the backend and its database answer (`/health/ready`)
 export const isBackendRunning = writable(false);
@@ -19,8 +12,6 @@ export const selectedWorkspace = writable('');
 export const isWorkspaceSelected = writable(false);
 
 // node types
-export const assetNodeTypes: AssetNodeType[] = ['AbstractAsset'];
-export const connectionNodeTypes: ConnectionNodeType[] = ['Connection'];
 export const propertyNodeTypes: PropertyNodeType[] = [
 	'AbstractAssetProperty',
 	'DatabaseProperty',
@@ -29,7 +20,6 @@ export const propertyNodeTypes: PropertyNodeType[] = [
 	'S3ObjectProperty',
 	'PropertyCollection'
 ];
-export const kgNodeTypes: KGNodeType[] = ['SINDITKG'];
 export const nodeClasses = {
 	AbstractAsset: 'urn:samm:sindit.sintef.no:1.0.0#AbstractAsset',
 	Connection: 'urn:samm:sindit.sintef.no:1.0.0#Connection',
@@ -55,7 +45,6 @@ export const kgRefreshLoaded = writable<number>(0);
 export const createLinkMode = writable(false);
 
 // connections
-export const createConnectionMode = writable(false);
 export const connectionTypes: ConnectionType[] = ['MQTT', 'InfluxDB', 'S3', 'PostgreSQL'];
 
 // modals

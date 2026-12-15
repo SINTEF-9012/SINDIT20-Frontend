@@ -37,7 +37,6 @@ Use `PaginationController` when you want user-controlled pagination:
 <script lang="ts">
 	import { getNodes } from '$apis/sindit-backend/kg';
 	import { PaginationController } from '$lib/pagination';
-	import PaginationComponent from '$lib/components/pagination.svelte';
 	import { onMount } from 'svelte';
 
 	let nodes = [];
@@ -70,7 +69,10 @@ Use `PaginationController` when you want user-controlled pagination:
 		<div>{node.label}</div>
 	{/each}
 
-	<PaginationComponent state={paginationState} onLoadMore={loadMore} onLoadAll={loadAll} />
+	{#if paginationState.hasMore}
+		<button on:click={loadMore}>Load more</button>
+		<button on:click={loadAll}>Load all</button>
+	{/if}
 </div>
 ```
 
