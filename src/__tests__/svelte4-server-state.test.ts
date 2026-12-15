@@ -8,36 +8,65 @@ import { KIT_STATE_MODULE, svelte4ServerState } from '../../vite-plugins/svelte4
 // SvelteKit's Svelte-4 check fails in the server build. The plugin sets the check to true there;
 // these tests fail when the installed SvelteKit no longer has the check the plugin rewrites.
 
-type Transform = (
-	code: string,
-	id: string,
-	options?: { ssr?: boolean }
-) => { code: string; map: null } | undefined;
+type Result = { code: string; map: null } | undefined;
+type Hooks = {
+	configResolved: (config: { build: { ssr: boolean } }) => void;
+	buildStart: () => void;
+	transform: (code: string, id: string, options?: { ssr?: boolean }) => Result;
+	buildEnd: (error?: Error) => void;
+};
 
-const transform = svelte4ServerState().transform as unknown as Transform;
 const require = createRequire(import.meta.url);
 const kitDir = path.dirname(require.resolve('@sveltejs/kit/package.json'));
 const kitStatePath = path.join(kitDir, 'src/runtime/client/state.svelte.js');
-const kitStateId = `/app/node_modules/${KIT_STATE_MODULE}`;
+// Vite's module ids use forward slashes on every platform.
+const kitStateId = kitStatePath.split(path.sep).join('/');
+const kitState = readFileSync(kitStatePath, 'utf8');
+
+function serverBuild(): Hooks {
+	const hooks = svelte4ServerState() as unknown as Hooks;
+	hooks.configResolved({ build: { ssr: true } });
+	hooks.buildStart();
+	return hooks;
+}
 
 describe('svelte4ServerState', () => {
 	it("sets the installed SvelteKit's Svelte-4 check to true in the server build", () => {
-		const code = readFileSync(kitStatePath, 'utf8');
-		const result = transform(code, kitStatePath, { ssr: true });
+		expect(kitStateId.endsWith(KIT_STATE_MODULE)).toBe(true);
+		const build = serverBuild();
+		const result = build.transform(kitState, kitStateId, { ssr: true });
 		expect(result?.code).toContain('const is_legacy = true;');
 		expect(result?.code).not.toContain('onMount.toString()');
-		expect(result?.code.split('\n')).toHaveLength(code.split('\n').length);
+		expect(result?.code.split('\n')).toHaveLength(kitState.split('\n').length);
+		expect(() => build.buildEnd()).not.toThrow();
 	});
 
 	it('leaves the browser build and other modules unchanged', () => {
-		const code = readFileSync(kitStatePath, 'utf8');
-		expect(transform(code, kitStatePath, { ssr: false })).toBeUndefined();
-		expect(transform(code, '/app/src/lib/state.svelte.js', { ssr: true })).toBeUndefined();
+		const build = serverBuild();
+		expect(build.transform(kitState, kitStateId, { ssr: false })).toBeUndefined();
+		expect(
+			build.transform(kitState, '/app/src/lib/state.svelte.js', { ssr: true })
+		).toBeUndefined();
 	});
 
-	it('fails the build when SvelteKit no longer has the check', () => {
-		expect(() => transform('export let page;', kitStateId, { ssr: true })).toThrow(
+	it("fails the build when SvelteKit's check changed", () => {
+		const changed = kitState.replace(/const is_legacy\s*=[^;]+;/, 'const is_legacy = detect();');
+		expect(changed).not.toBe(kitState);
+		const build = serverBuild();
+		expect(() => build.transform(changed, kitStateId, { ssr: true })).toThrow(
 			/svelte4-server-state/
 		);
+	});
+
+	it('fails the server build when the module was never patched (moved or renamed)', () => {
+		const build = serverBuild();
+		expect(() => build.buildEnd()).toThrow(/patched .* 0 times/);
+	});
+
+	it('does not require the module in the browser build', () => {
+		const hooks = svelte4ServerState() as unknown as Hooks;
+		hooks.configResolved({ build: { ssr: false } });
+		hooks.buildStart();
+		expect(() => hooks.buildEnd()).not.toThrow();
 	});
 });
