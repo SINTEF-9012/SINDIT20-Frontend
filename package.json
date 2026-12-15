@@ -1,6 +1,6 @@
 {
 	"name": "sindit-frontend",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"private": true,
 	"scripts": {
 		"dev": "vite dev",
@@ -12,6 +12,7 @@
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"test": "vitest run",
+		"test:smoke": "npm run build && node scripts/smoke-test.mjs",
 		"test:ui": "vitest --ui",
 		"test:watch": "vitest",
 		"coverage": "vitest run --coverage",
@@ -22,7 +23,7 @@
 		"@skeletonlabs/tw-plugin": "0.4.0",
 		"@sveltejs/adapter-auto": "^3.0.0",
 		"@sveltejs/adapter-node": "^5.2.9",
-		"@sveltejs/kit": "^2.0.0",
+		"@sveltejs/kit": "2.70.4",
 		"@sveltejs/vite-plugin-svelte": "^3.1.2",
 		"@tailwindcss/forms": "0.5.7",
 		"@tailwindcss/typography": "0.5.14",

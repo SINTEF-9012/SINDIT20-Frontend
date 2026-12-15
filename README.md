@@ -101,6 +101,16 @@ npm run check
 npm run lint
 ```
 
+Smoke-test the built server (the CI `smoke-test` job runs it, and `docker-smoke-test` does the same against the Docker image, also before a tag's image is pushed): it builds, starts `node build` and expects `/` and `/about` to answer 200 with no error in the server's output. `npm run dev` and the unit tests don't run the built server, so they can pass while it fails.
+
+```bash
+npm run test:smoke
+```
+
+### SvelteKit on Svelte 4
+
+The frontend is on Svelte 4. SvelteKit 2.12 and newer decide at runtime whether they run on Svelte 4; in the built server that check says Svelte 5, and every page answers 500 with `$state is not defined` (release 0.4.0). `vite-plugins/svelte4-server-state.ts` sets the check to Svelte 4 in the server build, and fails the build if SvelteKit's code no longer has it. `@sveltejs/kit` is pinned exactly (2.70.4) so that `npm audit fix` or an update can't change it unnoticed: raise it on purpose and run `npm run test:smoke`. Both go away with the Svelte 5 migration.
+
 ### Run using vscode Run & Debug launcher
 
 This configuration can be applied to launch the application:
