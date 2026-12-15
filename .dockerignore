@@ -1,13 +1,20 @@
+# Kept out of the build context. Settings (.env and its variants, which may hold secrets) are
+# never copied into the image: the container gets them from the environment when it starts.
+.env
+.env.*
+.git
+.claude
 .svelte-kit
 node_modules
 build
+coverage
 package
 .dockerignore
-.env
 .gitignore
 .gitlab-ci.yml
 .npmrc
 .prettierignore
 .prettierrc
 Dockerfile
+docker-compose.yaml
 README.md
