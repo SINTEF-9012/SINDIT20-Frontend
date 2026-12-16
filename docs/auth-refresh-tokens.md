@@ -7,7 +7,7 @@ Repositories: `sindit-frontend` (most of the work) and `sindit` (backend)
 
 ## Built (2026-12-09)
 
-Backend (sindit B5.6, see its README, _Refresh tokens_): `/token` also answers
+Backend (sindit B5.6, see its docs/api.md, _Refresh tokens_): `/token` also answers
 `refresh_token`, `expires_in` and `refresh_expires_in`; `POST /token/refresh` and
 `POST /token/logout` take `{"refresh_token": "..."}`. A refresh spends the token sent, and
 **a spent token sent again ends the whole sign-in** (backend decision 34). Without its token
@@ -57,7 +57,7 @@ Frontend proxy (`src/routes/api/proxy/+server.ts`, `src/lib/server/proxy-refresh
   ends the earlier one (its newest refresh token) at the backend too.
 - Sessions from before (a `session_password` or `session_username` cookie) answer 401 and
   their cookies are removed: users sign in once again.
-- Requests that use the default workspace (no `X-Workspace`, see the README's _Workspace of a
+- Requests that use the default workspace (no `X-Workspace`, see docs/usage.md, _Workspace of a
   tab_) are still ordered per user around a workspace switch (FE-05): by the user the
   proxy process noted at sign-in (the access token's `preferred_username`, else `sub`, else
   the username), else by the one the access token names (read without checking it; the
@@ -126,17 +126,17 @@ names no sign-in only takes it to the start page: it removes no stored profile o
 no logout, as the browser may hold another tab's new sign-in by then. Login, logout, the
 public paths and other reads don't need it. The id is no token: it signs nobody in. A tab restored on page load takes
 the id with the profile, and other open tabs compare the stored profile's id with their own to
-notice another tab's sign-in or sign-out and load the page again (F10.5; README _Sign-in_,
+notice another tab's sign-in or sign-out and load the page again (F10.5; docs/usage.md _Sign-in_,
 _Other tabs_).
 The proxy also names the id in `ws/get` answers, which a restored tab checks its session with; a
 session of another sign-in than the profile's signs the browser out, with a logout that names the
 sign-in to end (`x-sindit-sign-in`): the proxy ends it only if it is the request's own
-`session_id`, else answers `{ success: true, ended: false }` (owner decision D1, README _Sign-in_,
+`session_id`, else answers `{ success: true, ended: false }` (owner decision D1, docs/usage.md _Sign-in_,
 _A session no tab shows_).
 A profile stored before the id or the sign-in marker (no `signIn` or `marker`) can't be checked
 that way and counts as signed out: the tab removes it, ends its session with a logout (naming the
 profile's id if it has one, otherwise by the cookies alone) and asks for a new sign-in (F11.5,
-README _Sign-in_, _Upgrading_).
+docs/usage.md _Sign-in_, _Upgrading_).
 
 ## Why it is not a quick fix
 
