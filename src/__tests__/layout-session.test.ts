@@ -190,6 +190,7 @@ describe('keyboard order of the header (F14.6)', () => {
 			header.querySelectorAll<HTMLElement>('a[href], button, [tabindex]:not([tabindex="-1"])')
 		)
 			.filter((el) => {
+				if (el.tabIndex < 0 || el.hasAttribute('disabled')) return false;
 				for (let e: Element | null = el; e && e !== header; e = e.parentElement) {
 					if (hiddenAt(e, wide)) return false;
 				}
@@ -202,6 +203,11 @@ describe('keyboard order of the header (F14.6)', () => {
 		Array.from(container.querySelectorAll('header, header *')).flatMap((el) =>
 			Array.from(el.classList).filter((c) => /(^|:)-?order-/.test(c))
 		);
+	let matchMediaSpy: { mockRestore: () => void } | null = null;
+	afterEach(() => {
+		matchMediaSpy?.mockRestore();
+		matchMediaSpy = null;
+	});
 	const PAGES = ['Workspaces', 'Connections', 'Knowledge Graph', 'Dataspaces', 'Vault'];
 
 	it('reaches the controls of the first row before the navigation row on narrow screens, signed out', async () => {
@@ -219,6 +225,39 @@ describe('keyboard order of the header (F14.6)', () => {
 		expect(orderClasses()).toEqual([]);
 		expect(tabOrder(false)).toEqual(['Sindit Home', 'Light Switch', 'Account', ...PAGES, 'About']);
 		expect(tabOrder(true)).toEqual(['Sindit Home', ...PAGES, 'About', 'Light Switch', 'Account']);
+	});
+
+	it('keeps the focus on the same link when the window crosses the breakpoint', async () => {
+		// The layout's listener on the `sm` media query; jsdom has no media queries
+		const listeners: (() => void)[] = [];
+		const matchMedia = window.matchMedia;
+		matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
+			const list = matchMedia(query);
+			if (query !== '(min-width: 640px)') return list;
+			return {
+				...list,
+				addEventListener: (_type: string, listener: () => void) => listeners.push(listener),
+				removeEventListener: () => {}
+			} as unknown as MediaQueryList;
+		});
+		await openSignedIn();
+		const [wideNav, narrowNav] = Array.from(container.querySelectorAll('nav[data-header-nav]'));
+		const link = (nav: Element, href: string) =>
+			nav.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!;
+		const crossBreakpoint = () => listeners.forEach((listener) => listener());
+		const focused = () => container.ownerDocument.activeElement;
+		expect(listeners).toHaveLength(1);
+
+		link(wideNav, '/about').focus();
+		crossBreakpoint();
+		expect(focused()).toBe(link(narrowNav, '/about'));
+		crossBreakpoint();
+		expect(focused()).toBe(link(wideNav, '/about'));
+
+		// Focus outside the navigation stays where it is
+		button('Account')!.focus();
+		crossBreakpoint();
+		expect(focused()).toBe(button('Account'));
 	});
 });
 

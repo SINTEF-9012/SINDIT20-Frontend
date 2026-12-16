@@ -2,6 +2,7 @@
 	// The header's page links. The root layout shows one copy on wide screens, between the logo
 	// and the controls, and one on narrow screens, on its own row after the controls: the copy
 	// shown is the one in the DOM where it is seen, so Tab follows the visual order (F14.6).
+	// `data-header-nav` marks both for `keepHeaderNavFocus` ($lib/header-nav-focus).
 	import {
 		BriefcaseIcon,
 		LinkIcon,
@@ -18,6 +19,7 @@
 </script>
 
 <nav
+	data-header-nav
 	class="{className} gap-1 text-sm text-gray-600 dark:text-gray-400 overflow-x-auto hide-scrollbar"
 >
 	{#if authenticated}

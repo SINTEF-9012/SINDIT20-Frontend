@@ -41,6 +41,7 @@
 	import { get } from 'svelte/store';
 	import { BriefcaseIcon, LogInIcon } from 'svelte-feather-icons';
 	import HeaderNav from '$lib/components/header-nav.svelte';
+	import { WIDE_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
 	import { env } from '$env/dynamic/public';
 
 	// Version from package.json (injected at build time)
@@ -195,6 +196,10 @@
 		showLogoutModal = false;
 	}
 
+	// Crossing the header's breakpoint swaps its two navs; focus in one goes to the other (F14.6)
+	let wideHeader: MediaQueryList | null = null;
+	const onHeaderBreakpoint = () => keepHeaderNavFocus(document);
+
 	onMount(async () => {
 		// Check backend health initially
 		checkBackendRunningStatus();
@@ -206,6 +211,8 @@
 
 		window.addEventListener('sindit:unauthorized', handleUnauthorized);
 		window.addEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+		wideHeader = window.matchMedia(WIDE_HEADER_QUERY);
+		wideHeader.addEventListener('change', onHeaderBreakpoint);
 
 		// The profile stored before this version counted as signed out (F11.5, owner decision
 		// 2026-12-14): the start page with the sign-in dialog, saying why
@@ -233,6 +240,7 @@
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
 			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+			wideHeader?.removeEventListener('change', onHeaderBreakpoint);
 		}
 		stopWatchingOtherTabs();
 		toastState.destroy();
