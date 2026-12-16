@@ -45,7 +45,8 @@
 		Share2Icon,
 		InfoIcon,
 		GlobeIcon,
-		KeyIcon
+		KeyIcon,
+		LogInIcon
 	} from 'svelte-feather-icons';
 	import { page } from '$app/stores';
 	import { env } from '$env/dynamic/public';
@@ -316,14 +317,20 @@
 <div class="h-screen flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
 	<!-- Header -->
 	<header
-		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex items-center justify-between h-20"
+		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap sm:flex-nowrap items-center justify-between pt-3 sm:pt-0 sm:h-20"
 	>
 		<!-- Left: Logo -->
-		<a href="/" class="flex items-center gap-2 flex-shrink-0 min-w-0 px-8" aria-label="Sindit Home">
+		<a
+			href="/"
+			class="flex items-center gap-2 flex-shrink-0 min-w-0 px-3 sm:px-8"
+			aria-label="Sindit Home"
+		>
 			<img src="/logo/sindit_logo_bg_removed.png" alt="Sindit Logo" class="max-h-8 w-auto block" />
 		</a>
 		<!-- Center: Navigation Tabs -->
-		<nav class="flex gap-1 text-sm text-gray-600 dark:text-gray-400 overflow-x-auto hide-scrollbar">
+		<nav
+			class="order-last w-full sm:order-none sm:w-auto flex gap-1 text-sm text-gray-600 dark:text-gray-400 overflow-x-auto hide-scrollbar"
+		>
 			{#if $isAuthenticated}
 				<a
 					href="/workspaces"
@@ -375,8 +382,8 @@
 				About
 			</a>
 		</nav>
-		<!-- Right: LightSwitch and Avatar -->
-		<div class="flex items-center gap-4 flex-shrink-0 px-8">
+		<!-- Right: LightSwitch, and the Avatar or the Sign in button -->
+		<div class="flex items-center gap-2 sm:gap-4 flex-shrink-0 px-3 sm:px-8">
 			<div
 				class="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors duration-200"
 			>
@@ -403,22 +410,17 @@
 					/>
 				</button>
 			{:else}
+				<!-- Visible text, not an avatar: a new user doesn't guess that the "U" opens the sign-in (F14.5) -->
 				<button
-					class="focus:outline-none"
+					class="flex items-center gap-2 py-2 px-3 rounded-md text-sm font-medium whitespace-nowrap border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-300 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
 					aria-label="Sign in"
 					on:click={(e) => {
 						signInOpener = e.currentTarget;
 						showSignInModal = true;
 					}}
 				>
-					<Avatar
-						initials="U"
-						background="bg-gradient-to-r from-gray-600 to-gray-800 text-white"
-						border="border border-gray-200 dark:border-slate-700"
-						rounded="rounded-full"
-						width="w-8"
-						class="hover:ring-2 hover:ring-gray-200 dark:hover:ring-slate-700 transition-all duration-200"
-					/>
+					<LogInIcon class="w-4 h-4" />
+					Sign in
 				</button>
 			{/if}
 		</div>

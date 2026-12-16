@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { publicBackendUrl } from '$lib/backend-url';
+	import { backendUrlIsPublic, publicBackendUrl } from '$lib/backend-url';
 	import { backendHealth, isBackendRunning } from '$lib/stores';
 	import { getBackendVersion } from '$apis/sindit-backend/connection';
 	import {
@@ -10,6 +10,8 @@
 	} from '$lib/contact-form';
 
 	const backendUrl = publicBackendUrl() || undefined;
+	// A link only to a URL set for browsers; the API URL may be a Compose-internal name (F14.5)
+	const backendUrlLinked = backendUrlIsPublic();
 
 	let version: string | null = null;
 
@@ -149,13 +151,19 @@
 							<span class="font-semibold text-red-600 dark:text-red-400">Offline</span>
 						</div>
 					{/if}
-					<a
-						href={backendUrl}
-						target="_blank"
-						rel="noopener noreferrer"
-						class="text-sm text-slate-500 dark:text-slate-400 font-mono hover:text-indigo-600 dark:hover:text-indigo-400 break-all transition-colors"
-						>{backendUrl}</a
-					>
+					{#if backendUrlLinked}
+						<a
+							href={backendUrl}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="text-sm text-slate-500 dark:text-slate-400 font-mono hover:text-indigo-600 dark:hover:text-indigo-400 break-all transition-colors"
+							>{backendUrl}</a
+						>
+					{:else if backendUrl}
+						<p class="text-sm text-slate-500 dark:text-slate-400 font-mono break-all">
+							{backendUrl}
+						</p>
+					{/if}
 				</div>
 				<span
 					class="flex-shrink-0 px-2.5 py-1 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 text-xs font-mono rounded-full"

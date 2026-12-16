@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { env } from '$env/dynamic/public';
-import { publicBackendUrl } from '$lib/backend-url';
+import { backendUrlIsPublic, publicBackendUrl } from '$lib/backend-url';
 
 // F14.1: in Docker, PUBLIC_SINDIT_BACKEND_API is the backend's name on the Compose network
 // (http://sindit:9017), which an EDC connector or a browser can't reach; the public URL setting
@@ -38,5 +38,17 @@ describe('publicBackendUrl', () => {
 		setEnv('PUBLIC_SINDIT_BACKEND_API', undefined);
 		setEnv('PUBLIC_SINDIT_BACKEND_PUBLIC_URL', undefined);
 		expect(publicBackendUrl()).toBe('');
+	});
+});
+
+describe('backendUrlIsPublic (F14.5)', () => {
+	it('is true only when the public URL is set and not blank', () => {
+		setEnv('PUBLIC_SINDIT_BACKEND_API', 'http://sindit:9017');
+		setEnv('PUBLIC_SINDIT_BACKEND_PUBLIC_URL', undefined);
+		expect(backendUrlIsPublic()).toBe(false);
+		setEnv('PUBLIC_SINDIT_BACKEND_PUBLIC_URL', '  ');
+		expect(backendUrlIsPublic()).toBe(false);
+		setEnv('PUBLIC_SINDIT_BACKEND_PUBLIC_URL', 'https://sindit.example.org');
+		expect(backendUrlIsPublic()).toBe(true);
 	});
 });
