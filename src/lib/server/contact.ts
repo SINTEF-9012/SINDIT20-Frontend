@@ -12,7 +12,7 @@ import { domainToASCII } from 'node:url';
 /** Largest request body accepted, in bytes. The fields' limits fit well within it. */
 export const CONTACT_MAX_BODY_BYTES = 64 * 1024;
 
-/** Messages a client may send per window (counted per server process, see README). */
+/** Messages a client may send per window (counted per server process, see docs/usage.md, Contact form). */
 export const CONTACT_RATE_LIMIT = 5;
 export const CONTACT_RATE_WINDOW_MS = 10 * 60 * 1000;
 /**
