@@ -1,0 +1,19 @@
+// The root layout shows one of the header's two navigation copies per breakpoint (F14.6). When
+// the window crosses the breakpoint, the copy that had keyboard focus is hidden; the link with
+// the same address in the copy now shown takes the focus over. Focus outside them stays put.
+
+/** Tailwind's `sm`: the wide header from here on. */
+export const WIDE_HEADER_QUERY = '(min-width: 640px)';
+
+/** Moves the focus from a link of one header nav to the same link in the other. */
+export function keepHeaderNavFocus(doc: Document) {
+	const active = doc.activeElement;
+	const from = active?.closest('nav[data-header-nav]');
+	if (!from || !active || active.tagName !== 'A') return;
+	const href = active.getAttribute('href');
+	const to = Array.from(doc.querySelectorAll('nav[data-header-nav]')).find((nav) => nav !== from);
+	const link = Array.from(to?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []).find(
+		(a) => a.getAttribute('href') === href
+	);
+	link?.focus();
+}

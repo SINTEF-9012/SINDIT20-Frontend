@@ -39,16 +39,9 @@
 	import { loadPage, reloadPage } from '$lib/reload-page';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { get } from 'svelte/store';
-	import {
-		BriefcaseIcon,
-		LinkIcon,
-		Share2Icon,
-		InfoIcon,
-		GlobeIcon,
-		KeyIcon,
-		LogInIcon
-	} from 'svelte-feather-icons';
-	import { page } from '$app/stores';
+	import { BriefcaseIcon, LogInIcon } from 'svelte-feather-icons';
+	import HeaderNav from '$lib/components/header-nav.svelte';
+	import { WIDE_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
 	import { env } from '$env/dynamic/public';
 
 	// Version from package.json (injected at build time)
@@ -203,6 +196,10 @@
 		showLogoutModal = false;
 	}
 
+	// Crossing the header's breakpoint swaps its two navs; focus in one goes to the other (F14.6)
+	let wideHeader: MediaQueryList | null = null;
+	const onHeaderBreakpoint = () => keepHeaderNavFocus(document);
+
 	onMount(async () => {
 		// Check backend health initially
 		checkBackendRunningStatus();
@@ -214,6 +211,8 @@
 
 		window.addEventListener('sindit:unauthorized', handleUnauthorized);
 		window.addEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+		wideHeader = window.matchMedia(WIDE_HEADER_QUERY);
+		wideHeader.addEventListener('change', onHeaderBreakpoint);
 
 		// The profile stored before this version counted as signed out (F11.5, owner decision
 		// 2026-12-14): the start page with the sign-in dialog, saying why
@@ -241,6 +240,7 @@
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
 			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+			wideHeader?.removeEventListener('change', onHeaderBreakpoint);
 		}
 		stopWatchingOtherTabs();
 		toastState.destroy();
@@ -327,61 +327,8 @@
 		>
 			<img src="/logo/sindit_logo_bg_removed.png" alt="Sindit Logo" class="max-h-8 w-auto block" />
 		</a>
-		<!-- Center: Navigation Tabs -->
-		<nav
-			class="order-last w-full sm:order-none sm:w-auto flex gap-1 text-sm text-gray-600 dark:text-gray-400 overflow-x-auto hide-scrollbar"
-		>
-			{#if $isAuthenticated}
-				<a
-					href="/workspaces"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/workspaces') ? 'text-black dark:text-white' : ''}"
-				>
-					<BriefcaseIcon class="w-4 h-4" />
-					Workspaces
-				</a>
-				<a
-					href="/connections"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/connections') ? 'text-black dark:text-white' : ''}"
-				>
-					<LinkIcon class="w-4 h-4" />
-					Connections
-				</a>
-				<a
-					href="/canvas"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/canvas') ? 'text-black dark:text-white' : ''}"
-				>
-					<Share2Icon class="w-4 h-4" />
-					Knowledge Graph
-				</a>
-				<a
-					href="/dataspaces"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/dataspaces') ? 'text-black dark:text-white' : ''}"
-				>
-					<GlobeIcon class="w-4 h-4" />
-					Dataspaces
-				</a>
-				<a
-					href="/vault"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/vault') ? 'text-black dark:text-white' : ''}"
-				>
-					<KeyIcon class="w-4 h-4" />
-					Vault
-				</a>
-			{/if}
-			<a
-				href="/about"
-				class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/about') ? 'text-black dark:text-white' : ''}"
-			>
-				<InfoIcon class="w-4 h-4" />
-				About
-			</a>
-		</nav>
+		<!-- Center: Navigation Tabs (wide screens) -->
+		<HeaderNav authenticated={$isAuthenticated} class="hidden sm:flex" />
 		<!-- Right: LightSwitch, and the Avatar or the Sign in button -->
 		<div class="flex items-center gap-2 sm:gap-4 flex-shrink-0 px-3 sm:px-8">
 			<div
@@ -424,6 +371,9 @@
 				</button>
 			{/if}
 		</div>
+		<!-- Narrow screens: the navigation on its own row, after the controls in the DOM as on
+		     screen, so Tab follows what is seen; CSS order would move it only visually (F14.6) -->
+		<HeaderNav authenticated={$isAuthenticated} class="flex w-full sm:hidden" />
 	</header>
 
 	<!-- Page Content -->
@@ -708,13 +658,3 @@
 		</style>
 	</div>
 {/if}
-
-<style>
-	.hide-scrollbar::-webkit-scrollbar {
-		display: none;
-	}
-	.hide-scrollbar {
-		-ms-overflow-style: none;
-		scrollbar-width: none;
-	}
-</style>
