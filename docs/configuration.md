@@ -19,7 +19,7 @@ The frontend reads its settings from environment variables when its server start
 
 The built server (`node build`) also takes adapter-node's own variables, such as `PORT` (3000 by default, the port the Docker image listens on; `npm start` sets 5173) and `HOST`. `ORIGIN` need not be set (see [Docker image](#docker-image)).
 
-The backend's all-in-one Compose sets these itself: `PUBLIC_SINDIT_BACKEND_API=http://sindit:9017`, `PUBLIC_USE_KEYCLOAK` (from its `USE_KEYCLOAK`), `PUBLIC_KEYCLOAK_ACCOUNT_URL` (from its `KC_HOSTNAME`) and `PUBLIC_SINDIT_BACKEND_PUBLIC_URL` (from its `SINDIT_API_PUBLIC_URL`).
+The backend's all-in-one Compose sets the frontend's variables itself: `PUBLIC_SINDIT_BACKEND_API=http://sindit:9017`, `PUBLIC_SINDIT_BACKEND_API_BASE_URI=http://`, `PUBLIC_USE_KEYCLOAK` (from its `USE_KEYCLOAK`), `PUBLIC_KEYCLOAK_ACCOUNT_URL` (from its `KC_HOSTNAME`), `PUBLIC_SINDIT_BACKEND_PUBLIC_URL` (from its `SINDIT_API_PUBLIC_URL`) and `PUBLIC_ENABLE_PROTOTYPES=false`; the contact form is not set up there.
 
 ## The backend's URL
 
