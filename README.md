@@ -12,10 +12,10 @@ SINDIT (SINTEF Digital Twin) is a framework for digital twins: a knowledge graph
 
 With Docker (Compose 2.20 or later; on Windows in WSL 2) and git, as in the [backend's quick start](https://gitlab.sintef.no/sct/sd/sindit/sindit/-/blob/develop/README.md#quick-start):
 
-1. Clone both repositories side by side:
+1. Clone both repositories side by side, from `develop` (`main`, the default branch, gets this setup with the next releases):
    ```bash
-   git clone https://gitlab.sintef.no/sct/sd/sindit/sindit.git sindit
-   git clone https://gitlab.sintef.no/sct/sd/sindit/sindit-frontend.git sindit-frontend
+   git clone --branch develop https://gitlab.sintef.no/sct/sd/sindit/sindit.git sindit
+   git clone --branch develop https://gitlab.sintef.no/sct/sd/sindit/sindit-frontend.git sindit-frontend
    cd sindit
    ```
 2. Set up and start (the first time takes several minutes, then it asks for the first user):
@@ -65,7 +65,7 @@ The backend's [add-ons](https://gitlab.sintef.no/sct/sd/sindit/sindit/-/blob/dev
 
 D6: the frontend on its own, from this checkout, against a backend that runs elsewhere. It needs Docker with Compose.
 
-1. `cp .env.example .env` and set at least `PUBLIC_SINDIT_BACKEND_API` (every variable is explained there and in [docs/configuration.md](docs/configuration.md)). In the container `localhost` is the container itself: for a backend on this machine use `http://host.docker.internal:9017`, and let the backend listen on an address the container reaches (not only `127.0.0.1`; a backend from source, as in L1, listens on every address; the backend's Docker setup, D4, publishes its API on `127.0.0.1` only, so run the frontend [from source](#run-from-source) against that one). With Keycloak, set `PUBLIC_USE_KEYCLOAK=true` and `PUBLIC_KEYCLOAK_ACCOUNT_URL`. If people or an EDC connector reach the backend at another URL than the frontend's server does, set that URL as `PUBLIC_SINDIT_BACKEND_PUBLIC_URL` (About page link, dataspace form default; unset, the About page shows `PUBLIC_SINDIT_BACKEND_API` as text, not as a link).
+1. `cp .env.example .env` and set at least `PUBLIC_SINDIT_BACKEND_API` (every variable is explained there and in [docs/configuration.md](docs/configuration.md)). In the container `localhost` is the container itself: for a backend on this machine use `http://host.docker.internal:9017`, and let the backend listen on an address the container reaches (not only `127.0.0.1`; a backend from source, as in L1, listens on every address; the backend's Docker setup, D4, publishes its API on `127.0.0.1` only, so run the frontend [from source](#run-from-source) against that one). `.env.example` assumes Keycloak (`PUBLIC_USE_KEYCLOAK=true`): set `PUBLIC_KEYCLOAK_ACCOUNT_URL` to your Keycloak's account console, or, for a backend with an accounts file (D2, L1), `PUBLIC_USE_KEYCLOAK=false`. If people or an EDC connector reach the backend at another URL than the frontend's server does, set that URL as `PUBLIC_SINDIT_BACKEND_PUBLIC_URL` (About page link, dataspace form default; unset, the About page shows `PUBLIC_SINDIT_BACKEND_API` as text, not as a link).
 2. `docker compose up -d --build`
 3. Open http://localhost:5173 (`SINDIT_FRONTEND_PORT`; `SINDIT_FRONTEND_BIND` is `127.0.0.1` by default). The sign-in cookies are `Secure`: browsers accept them over plain HTTP only on `localhost`, so serve any other address through HTTPS.
 
@@ -87,7 +87,7 @@ D5, L1, L2 and development: `npm run dev` against a backend this machine reaches
    ```
 4. Open http://localhost:5173 and sign in.
 
-A production build instead of the development server: `npm run build`, then `npm start` (port 5173) or `node build` (port 3000, `PORT` sets another).
+A production build instead of the development server: `npm run build`, then `node --env-file=.env build` (port 3000; `PORT=5173 node --env-file=.env build` for another). The built server reads no `.env` by itself, and neither does `npm start`.
 
 ### Build and run the image by hand
 
@@ -101,7 +101,7 @@ Or use the image CI builds for each release in the project's container registry 
 
 1. Create a [personal access token](https://docs.gitlab.com/ee/user/profile/personal_access_tokens.html) with the `read_registry` scope.
 2. `docker login gitlab.sintef.no:5050 -u <your GitLab username>`, and give the token as the password when it asks.
-3. `docker run --env-file .env --add-host=host.docker.internal:host-gateway -d -p 127.0.0.1:5173:3000 --name sindit-frontend gitlab.sintef.no:5050/sct/sd/sindit/sindit-frontend:latest`
+3. `docker run --env-file .env --add-host=host.docker.internal:host-gateway -d -p 127.0.0.1:5173:3000 --name sindit-frontend gitlab.sintef.no:5050/sct/sd/sindit/sindit-frontend/sindit-frontend:latest`
 
 ## Development
 

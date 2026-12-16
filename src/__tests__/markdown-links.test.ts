@@ -3,17 +3,30 @@
 // that exists, and every anchor (#...) at a heading of the target file. Links with a scheme
 // (https:, mailto:) are not checked here.
 import { describe, expect, it } from 'vitest';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
 const ROOT = process.cwd();
 const SKIP_DIRS = new Set(['node_modules', '.git', '.svelte-kit', 'build', 'coverage', '.claude']);
 
+/** The repository's tracked Markdown files; without git, a walk that follows no symlink. */
 function markdownFiles(dir: string): string[] {
-	return readdirSync(dir).flatMap((name) => {
-		const path = join(dir, name);
-		if (statSync(path).isDirectory()) return SKIP_DIRS.has(name) ? [] : markdownFiles(path);
-		return name.endsWith('.md') ? [path] : [];
+	try {
+		return execFileSync('git', ['ls-files', '-z', '--', '*.md'], { cwd: dir, encoding: 'utf8' })
+			.split('\0')
+			.filter((name) => name && existsSync(join(dir, name)))
+			.map((name) => join(dir, name));
+	} catch {
+		return walk(dir);
+	}
+}
+
+function walk(dir: string): string[] {
+	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) return SKIP_DIRS.has(entry.name) ? [] : walk(path);
+		return entry.isFile() && entry.name.endsWith('.md') ? [path] : [];
 	});
 }
 
@@ -70,13 +83,32 @@ function links(markdown: string): string[] {
 	return found;
 }
 
+/** Reference links (`[text][label]`, `[label][]`) whose label has no definition. */
+function undefinedReferences(markdown: string): string[] {
+	const lines = proseLines(markdown);
+	const label = (l: string) => l.trim().replace(/\s+/g, ' ').toLowerCase();
+	const defined = new Set(
+		lines.flatMap((line) => {
+			const m = /^\s*\[([^\]]+)\]:/.exec(line);
+			return m ? [label(m[1])] : [];
+		})
+	);
+	const missing: string[] = [];
+	for (const line of lines)
+		for (const m of line.matchAll(/\[([^\]]*)\]\[([^\]]*)\]/g)) {
+			const name = m[2] || m[1];
+			if (!defined.has(label(name))) missing.push(`[${name}]: no definition`);
+		}
+	return missing;
+}
+
 /** Broken relative links and anchors of one file, as "<link>: <why>". */
 function brokenLinks(
 	file: string,
 	markdown: string,
 	read = (p: string) => readFileSync(p, 'utf8')
 ) {
-	const broken: string[] = [];
+	const broken: string[] = undefinedReferences(markdown);
 	for (const link of links(markdown)) {
 		if (/^[a-z][a-z0-9+.-]*:/i.test(link)) continue;
 		const [path, anchor] = link.split('#', 2);
@@ -107,7 +139,7 @@ describe('Markdown links', () => {
 		expect([...anchors('# A\n## A\n```\n# B\n```\n')]).toEqual(['a', 'a-1']);
 	});
 
-	it('reports a missing file and a missing anchor, and skips code and absolute URLs', () => {
+	it('reports a missing file, a missing anchor and an undefined reference; skips code and absolute URLs', () => {
 		const file = join(ROOT, 'README.md');
 		const md = [
 			'# Top',
@@ -116,9 +148,12 @@ describe('Markdown links', () => {
 			'```',
 			'[fenced](#not-a-link-either)',
 			'```',
-			'[docs](docs/usage.md#no-such-heading)'
+			'[docs](docs/usage.md#no-such-heading)',
+			'[defined][ok-ref] [Ok-Ref][] [undefined][gone-ref]',
+			'[ok-ref]: #top'
 		].join('\n');
 		expect(brokenLinks(file, md)).toEqual([
+			'[gone-ref]: no definition',
 			'#nowhere: no heading #nowhere',
 			'docs/missing.md: no such file',
 			'docs/usage.md#no-such-heading: no heading #no-such-heading'
