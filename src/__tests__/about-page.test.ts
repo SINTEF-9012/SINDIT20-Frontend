@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup } from '@testing-library/svelte';
+import { render, cleanup, waitFor } from '@testing-library/svelte';
 import { env } from '$env/dynamic/public';
 
 // F14.5: in the backend's Compose setup PUBLIC_SINDIT_BACKEND_API is the internal
@@ -25,6 +25,14 @@ afterEach(() => {
 	setEnv('PUBLIC_SINDIT_BACKEND_API', saved.PUBLIC_SINDIT_BACKEND_API);
 	setEnv('PUBLIC_SINDIT_BACKEND_PUBLIC_URL', saved.PUBLIC_SINDIT_BACKEND_PUBLIC_URL);
 });
+
+/** The Backend card: its heading, status, URL and version. */
+function backendCard(container: HTMLElement): HTMLElement {
+	const heading = [...container.querySelectorAll('p')].find(
+		(p) => p.textContent?.trim() === 'Backend'
+	);
+	return heading!.closest<HTMLElement>('.rounded-2xl')!;
+}
 
 const linksTo = (container: HTMLElement, url: string) =>
 	[...container.querySelectorAll('a')].filter((a) => a.getAttribute('href') === url);
@@ -56,11 +64,13 @@ describe('About page backend URL (F14.5)', () => {
 		expect(container.textContent).not.toContain('http://sindit:9017');
 	});
 
-	it('shows no backend URL when neither is set', () => {
+	it('shows no backend URL when neither is set', async () => {
 		setEnv('PUBLIC_SINDIT_BACKEND_API', undefined);
 		setEnv('PUBLIC_SINDIT_BACKEND_PUBLIC_URL', undefined);
 		const { container } = render(AboutPage);
-		expect(container.querySelector('a:not([href])')).toBeNull();
-		expect(container.querySelector('.font-mono.break-all')).toBeNull();
+		const card = backendCard(container);
+		await waitFor(() => expect(card.textContent).toContain('v2.3.0'));
+		expect(card.querySelector('a')).toBeNull();
+		expect(card.textContent!.replace(/\s+/g, ' ').trim()).toBe('Backend Offline v2.3.0');
 	});
 });
