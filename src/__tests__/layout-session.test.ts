@@ -238,6 +238,15 @@ describe('sign-in dialog (F6.2)', () => {
 		expect(dialog()).not.toBeNull();
 	}
 
+	it('opens from a button that says "Sign in", not from an avatar (F14.5)', async () => {
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		expect(button('Sign in')!.textContent?.trim()).toBe('Sign in');
+		expect(container.querySelector('header .avatar, header [data-testid="avatar"]')).toBeNull();
+	});
+
 	it('is a labelled modal dialog that starts in the username field', async () => {
 		await openSignIn();
 		expect(dialog()!.getAttribute('aria-modal')).toBe('true');

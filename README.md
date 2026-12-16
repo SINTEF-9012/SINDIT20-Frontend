@@ -39,6 +39,8 @@ Limits (constants in `src/lib/contact-form.ts` and `src/lib/server/contact.ts`):
 
 ## Sign-in
 
+Signed out, the header shows a **Sign in** button at the top right; it opens the sign-in dialog. Signed in, the avatar there opens the account dialog with **Log Out**.
+
 The frontend's proxy (`/api/proxy`) sends the password to the backend's `/token` once, at sign-in, and keeps only the access token and the refresh token, in `httpOnly`, `secure`, `sameSite=strict` cookies of that sign-in (`api_token_<id>`, `refresh_token_<id>`, with `session_id` holding the sign-in's random id). The cookies last as long as the refresh token (`refresh_expires_in`; `expires_in` for a sign-in without one), so the proxy can tell whose requests they are when the access token has expired. When the backend refuses the access token, the proxy gets a new pair from `/token/refresh` and sends the request once more; a refused refresh token signs the user out, while a sign-in service that is down, slow or failing answers 503, 502 or 504 and keeps the sign-in. Sign-out ends the sign-in at the backend (`/token/logout`) and removes the token cookies, also when that call fails. Tokens go in JSON bodies and cookies only, never in URLs or logs. Design and details: [docs/auth-refresh-tokens.md](docs/auth-refresh-tokens.md).
 
 - **Backend:** needs a backend with `/token/refresh` and `/token/logout` (sindit `develop` from 6ece5f2); deploy the backend first. A backend that answers `/token` without a refresh token still works, but its users are signed out when their access token expires.
@@ -137,7 +139,7 @@ In development mode, the frontend is available at http://localhost:5173.
 
 All of SINDIT (GraphDB, Keycloak, backend and this frontend) runs with one command from the [backend repository](https://gitlab.sintef.no/sct/sd/sindit/sindit), which builds the frontend from this checkout. To run the frontend on its own, against a backend that runs elsewhere:
 
-1. `cp .env.example .env` and set at least `PUBLIC_SINDIT_BACKEND_API` (every variable is explained there). In the container `localhost` is the container itself: for a backend on this machine use `http://host.docker.internal:9017`, and let the backend listen on an address the container reaches (not only `127.0.0.1`). If people or an EDC connector reach the backend at another URL than the frontend's server does, set that URL as `PUBLIC_SINDIT_BACKEND_PUBLIC_URL` (About page link, dataspace form default).
+1. `cp .env.example .env` and set at least `PUBLIC_SINDIT_BACKEND_API` (every variable is explained there). In the container `localhost` is the container itself: for a backend on this machine use `http://host.docker.internal:9017`, and let the backend listen on an address the container reaches (not only `127.0.0.1`). If people or an EDC connector reach the backend at another URL than the frontend's server does, set that URL as `PUBLIC_SINDIT_BACKEND_PUBLIC_URL` (About page link, dataspace form default; unset, the About page shows `PUBLIC_SINDIT_BACKEND_API` as text, not as a link).
 2. `docker compose up -d --build`
 3. Open http://localhost:5173 (`SINDIT_FRONTEND_PORT`; `SINDIT_FRONTEND_BIND` is `127.0.0.1` by default). The sign-in cookies are `Secure`: browsers accept them over plain HTTP only on `localhost`, so serve any other address through HTTPS.
 
