@@ -844,9 +844,12 @@
 		}
 
 		if (selectedNodeIds.length === 0) {
-			// Nothing selected in the graph: nothing selected in the inspector either
-			if (jsonEditor.select) {
-				jsonEditor.select(undefined).catch((error: unknown) => {
+			// Nothing selected in the graph: nothing selected in the inspector either.
+			// svelte-jsoneditor 2.4 ignores select(undefined); collapsing a path clears a
+			// selection inside it, so collapse the root and expand it again. Both calls change
+			// the editor's state before either awaits a render, so the tree doesn't flicker.
+			if (jsonEditor.collapse && jsonEditor.expand) {
+				Promise.all([jsonEditor.collapse([]), jsonEditor.expand([])]).catch((error: unknown) => {
 					logger.error('Could not clear the selection in the Data Inspector', error);
 				});
 			}

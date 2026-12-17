@@ -116,7 +116,11 @@ describe('canvas Data Inspector (F16.4)', () => {
 		await waitFor(() => expect(editorProbe.calls.map((c) => c.method)).toContain('scrollTo'));
 		editorProbe.calls.length = 0;
 		selectedNodes.set([]);
-		expect(editorProbe.calls).toEqual([{ method: 'select', arg: undefined }]);
+		// svelte-jsoneditor ignores select(undefined); collapsing the root clears the selection
+		expect(editorProbe.calls).toEqual([
+			{ method: 'collapse', arg: [] },
+			{ method: 'expand', arg: [] }
+		]);
 	});
 
 	it('logs a failed selection instead of hiding it', async () => {
