@@ -58,6 +58,9 @@ function proxy(url: string): Response | Promise<Response> {
 	if (url.includes('endpoint=users/me'))
 		return jsonResponse({}, 200, { 'x-sindit-sign-in': ID_OWN });
 	if (url.includes('endpoint=logout')) return jsonResponse({ success: true });
+	// The lists of the connections and dataspaces pages
+	if (url.includes('endpoint=kg/nodes_by_type') || url.includes('endpoint=dataspace'))
+		return jsonResponse([]);
 	return jsonResponse({});
 }
 
@@ -349,6 +352,69 @@ describe('a tab that sees another tab sign out or in sends nothing before it rel
 		expect(reloadPage).toHaveBeenCalledTimes(1);
 		await settled();
 		expect(calls()).toEqual([]);
+	});
+
+	it('stops the footer’s health check', async () => {
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+		try {
+			await openSignedIn();
+			fetchMock.mockClear();
+			vi.advanceTimersByTime(10_000);
+			expect(calls().filter((url) => url.includes('health/ready'))).toHaveLength(1);
+			fetchMock.mockClear();
+
+			otherTabWrites(KEY, null);
+			vi.advanceTimersByTime(30_000);
+			await settled();
+			expect(calls()).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('neither signs out nor in once it is leaving', async () => {
+		await openSignedIn();
+		await fireEvent.click(button('Account')!);
+		otherTabWrites(KEY, entry('user-b', ID_B));
+		fetchMock.mockClear();
+		await fireEvent.click(
+			Array.from(container.ownerDocument.querySelectorAll('button')).find(
+				(b) => b.textContent?.trim() === 'Log Out'
+			)!
+		);
+		await settled();
+		expect(calls()).toEqual([]);
+		// The other tab's sign-in stays
+		expect(JSON.parse(localStorage.getItem(KEY)!).signIn).toBe(ID_B);
+
+		cleanup();
+		localStorage.clear();
+		vi.mocked(reloadPage).mockClear();
+		open();
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		otherTabWrites(KEY, entry('user-b', ID_B));
+		expect(reloadPage).toHaveBeenCalledTimes(1);
+		fetchMock.mockClear();
+		await submitSignIn('user-c');
+		await settled();
+		expect(calls()).toEqual([]);
+		expect(JSON.parse(localStorage.getItem(KEY)!).signIn).toBe(ID_B);
+	});
+
+	it('loads the page again when the browser shows it from its back-forward cache', async () => {
+		await openSignedIn();
+		const pageShow = (persisted: boolean) =>
+			window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+		// Not before it has left
+		pageShow(true);
+		expect(reloadPage).not.toHaveBeenCalled();
+
+		otherTabWrites(KEY, null);
+		expect(loadPage).toHaveBeenCalledWith('/');
+		pageShow(false);
+		expect(reloadPage).not.toHaveBeenCalled();
+		pageShow(true);
+		expect(reloadPage).toHaveBeenCalledTimes(1);
 	});
 });
 

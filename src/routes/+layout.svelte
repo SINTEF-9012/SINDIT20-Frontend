@@ -191,6 +191,12 @@
 	}
 	const stopWatchingOtherTabs = authState.watchOtherTabs(reloadForOtherSignIn);
 
+	// The page left for another tab's sign-in, shown again from the browser's back-forward cache:
+	// it sends nothing (F16.1), so it is loaded again for the browser's current sign-in
+	function onPageShow(event: PageTransitionEvent) {
+		if (event.persisted && reloading) reloadPage();
+	}
+
 	// Clears the previous session's data, so whoever signs in next starts empty; that
 	// includes the sign-in form, which must not offer the previous account's credentials
 	function endSession() {
@@ -220,6 +226,7 @@
 
 		window.addEventListener('sindit:unauthorized', handleUnauthorized);
 		window.addEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+		window.addEventListener('pageshow', onPageShow);
 		wideHeader = window.matchMedia(WIDE_HEADER_QUERY);
 		wideHeader.addEventListener('change', onHeaderBreakpoint);
 
@@ -249,6 +256,7 @@
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
 			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+			window.removeEventListener('pageshow', onPageShow);
 			wideHeader?.removeEventListener('change', onHeaderBreakpoint);
 		}
 		stopWatchingOtherTabs();
@@ -289,6 +297,8 @@
 	// Use $authError, $authLoading, $isAuthenticated for reactivity
 
 	function handleSignInSubmit() {
+		// The page is going away for another tab's sign-in: no sign-in of its own (F16.1)
+		if (reloading) return;
 		signInError = '';
 		signInLoading = true;
 
@@ -318,6 +328,9 @@
 	}
 
 	function handleLogout() {
+		// The page is going away for another tab's sign-in: its sign-out would remove that one's
+		// profile and end its session (F16.1)
+		if (reloading) return;
 		endSession();
 		authState.signOut();
 		showLogoutModal = false;
