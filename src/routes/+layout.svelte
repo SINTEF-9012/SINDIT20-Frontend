@@ -43,6 +43,12 @@
 	import HeaderNav from '$lib/components/header-nav.svelte';
 	import { WIDE_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
 	import { env } from '$env/dynamic/public';
+	import { browser } from '$app/environment';
+	import SignInHint from '$lib/components/sign-in-hint.svelte';
+	import type { LayoutData } from './$types';
+
+	// From +layout.ts: whether the page needs a sign-in (F14.8)
+	export let data: LayoutData = { signInRequired: false };
 
 	// Version from package.json (injected at build time)
 	const APP_VERSION = __APP_VERSION__;
@@ -267,6 +273,15 @@
 	// Not the page the tab was loaded at while it goes to the start page: that page would already
 	// send its requests for a sign-in the tab no longer shows (F11.5)
 	let holdPage = authState.signInAfterUpdate && window.location.pathname !== '/';
+	// Signed out, a page that shows the account's data is not shown, so it sends nothing the proxy
+	// refuses; a hint to sign in is (F14.8). A restored profile counts as signed in, so the page
+	// loads while the session check runs, as before. The server renders the page as before.
+	$: signInFirst = browser && !$authUser && !!data?.signInRequired;
+
+	function openSignIn(opener: HTMLElement) {
+		signInOpener = opener;
+		showSignInModal = true;
+	}
 
 	// Use $authError, $authLoading, $isAuthenticated for reactivity
 
@@ -361,10 +376,7 @@
 				<button
 					class="flex items-center gap-2 py-2 px-3 rounded-md text-sm font-medium whitespace-nowrap border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-300 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
 					aria-label="Sign in"
-					on:click={(e) => {
-						signInOpener = e.currentTarget;
-						showSignInModal = true;
-					}}
+					on:click={(e) => openSignIn(e.currentTarget)}
 				>
 					<LogInIcon class="w-4 h-4" />
 					Sign in
@@ -379,7 +391,11 @@
 	<!-- Page Content -->
 	<!-- Main Content Area -->
 	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[72px]">
-		{#if !holdPage}
+		{#if holdPage}
+			<!-- Nothing: the start page comes (F11.5) -->
+		{:else if signInFirst}
+			<SignInHint onSignIn={openSignIn} />
+		{:else}
 			<slot />
 		{/if}
 
