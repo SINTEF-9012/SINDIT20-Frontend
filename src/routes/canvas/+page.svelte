@@ -844,6 +844,12 @@
 		}
 
 		if (selectedNodeIds.length === 0) {
+			// Nothing selected in the graph: nothing selected in the inspector either
+			if (jsonEditor.select) {
+				jsonEditor.select(undefined).catch((error: unknown) => {
+					logger.error('Could not clear the selection in the Data Inspector', error);
+				});
+			}
 			return;
 		}
 

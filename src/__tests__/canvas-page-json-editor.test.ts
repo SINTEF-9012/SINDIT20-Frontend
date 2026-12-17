@@ -93,6 +93,8 @@ describe('canvas Data Inspector (F16.4)', () => {
 		expect(container.querySelector('.json-editor')!.classList.contains('jse-theme-dark')).toBe(
 			true
 		);
+		modeCurrent.set(true);
+		await waitFor(() => expect(container.querySelectorAll('.jse-theme-dark')).toHaveLength(0));
 	});
 
 	it('selects the node chosen in the graph with a value selection on its string path', async () => {
@@ -105,6 +107,16 @@ describe('canvas Data Inspector (F16.4)', () => {
 		expect(select()!.arg).toEqual(createValueSelection(['1']));
 		expect(editorProbe.calls).toContainEqual({ method: 'expand', arg: ['1'] });
 		expect(editorProbe.calls).toContainEqual({ method: 'collapse', arg: ['0'] });
+	});
+
+	it('clears the inspector selection when nothing is selected in the graph any more', async () => {
+		await openCanvas();
+		selectedNodes.set([`${BASE}ws/b`]);
+		// the last step of a selection: scrolling to it after a short delay
+		await waitFor(() => expect(editorProbe.calls.map((c) => c.method)).toContain('scrollTo'));
+		editorProbe.calls.length = 0;
+		selectedNodes.set([]);
+		expect(editorProbe.calls).toEqual([{ method: 'select', arg: undefined }]);
 	});
 
 	it('logs a failed selection instead of hiding it', async () => {
