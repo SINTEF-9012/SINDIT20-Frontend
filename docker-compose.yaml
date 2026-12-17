@@ -1,0 +1,35 @@
+# The frontend on its own, built from this checkout, against a backend that runs elsewhere.
+# For all of SINDIT in one setup (GraphDB, Keycloak, backend, frontend) use the backend
+# repository's Compose, which builds this checkout too.
+#
+#   cp .env.example .env   # set PUBLIC_SINDIT_BACKEND_API and the rest (see the comments)
+#   docker compose up -d --build
+#
+# Then open http://localhost:5173 (SINDIT_FRONTEND_BIND, SINDIT_FRONTEND_PORT). The settings
+# are read when the container starts; none is baked into the image.
+name: sindit-frontend
+
+services:
+  frontend:
+    build: .
+    image: sindit-frontend:local
+    environment:
+      PUBLIC_SINDIT_BACKEND_API: ${PUBLIC_SINDIT_BACKEND_API:?set PUBLIC_SINDIT_BACKEND_API in .env}
+      PUBLIC_SINDIT_BACKEND_API_BASE_URI: ${PUBLIC_SINDIT_BACKEND_API_BASE_URI:-http://}
+      PUBLIC_SINDIT_BACKEND_PUBLIC_URL: ${PUBLIC_SINDIT_BACKEND_PUBLIC_URL:-}
+      PUBLIC_USE_KEYCLOAK: ${PUBLIC_USE_KEYCLOAK:-false}
+      PUBLIC_KEYCLOAK_ACCOUNT_URL: ${PUBLIC_KEYCLOAK_ACCOUNT_URL:-}
+      PUBLIC_ENABLE_PROTOTYPES: ${PUBLIC_ENABLE_PROTOTYPES:-false}
+      GMAIL_USER: ${GMAIL_USER:-}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      CONTACT_RECIPIENTS: ${CONTACT_RECIPIENTS:-}
+      # Behind trusted reverse proxies only (docs/usage.md, Contact form); empty: not used.
+      ADDRESS_HEADER: ${ADDRESS_HEADER:-}
+      XFF_DEPTH: ${XFF_DEPTH:-1}
+    # A backend on this machine: http://host.docker.internal:<port> (it must listen on an
+    # address the container reaches, not only 127.0.0.1).
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - '${SINDIT_FRONTEND_BIND:-127.0.0.1}:${SINDIT_FRONTEND_PORT:-5173}:3000'
+    restart: unless-stopped

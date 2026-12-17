@@ -8,6 +8,7 @@ import type { DataspaceManagement } from '$lib/types';
 import type { ToastState } from '$lib/components/states/toast-state.svelte';
 import type { DataspacesState } from '$lib/components/states/dataspace-state.svelte';
 import { NodeExistsError } from '$apis/sindit-backend/create-only';
+import { env } from '$env/dynamic/public';
 
 // Dataspace dialogs (F4.6): update needs the callback key path create needs (FE-34); the publish
 // dialog offers assets and properties only, no Connection nodes (FE-35); select all with a
@@ -512,6 +513,76 @@ describe('vault path placeholders the backend accepts (F11.7)', () => {
 		expect(field<HTMLInputElement>(`${prefix}-auth-key`).placeholder).toBe('path/to/key');
 		expect(field<HTMLInputElement>(`${prefix}-callback-key`).placeholder).toBe(
 			'path/to/callback-key'
+		);
+	});
+});
+
+describe('the SINDIT API Base URL default is the public URL (F14.1)', () => {
+	const publicEnv = env as Record<string, string | undefined>;
+	const saved = { ...publicEnv };
+
+	afterEach(() => {
+		for (const name of ['PUBLIC_SINDIT_BACKEND_API', 'PUBLIC_SINDIT_BACKEND_PUBLIC_URL']) {
+			if (saved[name] === undefined) delete publicEnv[name];
+			else publicEnv[name] = saved[name];
+		}
+	});
+
+	async function defaultUrl() {
+		openModal(CreateNewDataspace, { type: 'component', component: 'createNewDataspace' });
+		await waitFor(() => expect(field<HTMLSelectElement>('ds-callback-key').tagName).toBe('SELECT'));
+		return field<HTMLInputElement>('ds-sindit-url').value;
+	}
+
+	it('offers PUBLIC_SINDIT_BACKEND_PUBLIC_URL, not the internal API URL', async () => {
+		publicEnv.PUBLIC_SINDIT_BACKEND_API = 'http://sindit:9017';
+		publicEnv.PUBLIC_SINDIT_BACKEND_PUBLIC_URL = 'https://sindit.example.org';
+		expect(await defaultUrl()).toBe('https://sindit.example.org');
+	});
+
+	it('offers PUBLIC_SINDIT_BACKEND_API while no public URL is set', async () => {
+		publicEnv.PUBLIC_SINDIT_BACKEND_API = 'http://192.168.1.222:9017';
+		delete publicEnv.PUBLIC_SINDIT_BACKEND_PUBLIC_URL;
+		expect(await defaultUrl()).toBe('http://192.168.1.222:9017');
+	});
+});
+
+describe('create dialog, label typed before the workspace lookup returns (F14.7b)', () => {
+	/** Opens the dialog with the workspace lookup pending; settle it with the returned function. */
+	function openPending() {
+		let resolve!: (value: unknown) => void;
+		api.getWorkspace.mockReturnValue(new Promise((res) => (resolve = res)));
+		openModal(CreateNewDataspace, { type: 'component', component: 'createNewDataspace' });
+		return resolve;
+	}
+	const typeInto = (id: string, value: string) =>
+		fireEvent.input(field<HTMLInputElement>(id), { target: { value } });
+
+	it('derives the URI from the label when the lookup returns', async () => {
+		const resolve = openPending();
+		await typeInto('ds-label', 'Partner EDC');
+		resolve({ workspace_uri: 'http://sindit#ws-a/workspace' });
+		await waitFor(() =>
+			expect(field<HTMLInputElement>('ds-uri').value).toBe('http://sindit#ws-a/partner-edc')
+		);
+	});
+
+	it('keeps a URI typed by hand before the lookup returns', async () => {
+		const resolve = openPending();
+		await typeInto('ds-label', 'Partner EDC');
+		await typeInto('ds-uri', 'http://mine#edc');
+		resolve({ workspace_uri: 'http://sindit#ws-a/workspace' });
+		await waitFor(() =>
+			expect(field<HTMLInputElement>('ds-workspace-uri').value).toBe('http://sindit#ws-a/workspace')
+		);
+		expect(field<HTMLInputElement>('ds-uri').value).toBe('http://mine#edc');
+	});
+
+	it('still starts with the default URI when no label was typed', async () => {
+		const resolve = openPending();
+		resolve({ workspace_uri: 'http://sindit#ws-a/workspace' });
+		await waitFor(() =>
+			expect(field<HTMLInputElement>('ds-uri').value).toBe('http://sindit#ws-a/dataspace')
 		);
 	});
 });

@@ -42,19 +42,6 @@ export class AuthError extends SinditError {
 }
 
 /**
- * Error thrown when data validation fails
- */
-export class ValidationError extends SinditError {
-	constructor(
-		message: string,
-		public readonly field?: string,
-		details?: unknown
-	) {
-		super(message, 'VALIDATION_ERROR', details);
-	}
-}
-
-/**
  * Error thrown when required configuration is missing
  */
 export class ConfigError extends SinditError {

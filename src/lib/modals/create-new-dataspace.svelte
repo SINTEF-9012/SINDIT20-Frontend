@@ -9,7 +9,7 @@
 	import { getDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 	import { getWorkspace } from '$apis/sindit-backend/workspace';
 	import { listSecretPaths } from '$apis/sindit-backend/vault';
-	import { env } from '$env/dynamic/public';
+	import { publicBackendUrl } from '$lib/backend-url';
 	import { DATASPACE_AUTH_TYPES } from '$lib/dataspace-auth';
 
 	/** Skeleton's modal passes its settings in; this dialog takes the Cancel label from them */
@@ -47,7 +47,8 @@
 			.replace(/^-+|-+$/g, '');
 	}
 
-	function onLabelInput() {
+	/** The URI from the label, unless the user edited the URI; also once the prefix is known (F14.7b) */
+	function deriveUri() {
 		if (!uriManuallyEdited && uriPrefix) {
 			const slug = slugify(form.label) || 'dataspace';
 			form.uri = `${uriPrefix}${slug}`;
@@ -70,14 +71,14 @@
 				// Derive namespace prefix: everything up to and including the last '#' or '/'
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
 				uriPrefix = sepIdx >= 0 ? wsUri.substring(0, sepIdx + 1) : wsUri + '#';
-				form.uri = `${uriPrefix}dataspace`;
+				deriveUri();
 			}
 		} catch (_) {
 			// non-critical — user can fill it in manually
 		}
 
 		try {
-			form.sinditApiBaseUrl = env.PUBLIC_SINDIT_BACKEND_API ?? '';
+			form.sinditApiBaseUrl = publicBackendUrl();
 		} catch (_) {
 			// non-critical
 		}
@@ -155,7 +156,7 @@
 					name="ds-label"
 					type="text"
 					bind:value={form.label}
-					on:input={onLabelInput}
+					on:input={deriveUri}
 					placeholder="My Dataspace"
 					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>

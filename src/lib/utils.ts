@@ -226,21 +226,6 @@ async function lookUpCurrentWorkspace(id: number): Promise<Workspace> {
 }
 
 /**
- * Update a specific node in the backend nodes data store
- * @param node2update - Node with updates to apply
- */
-export async function updateBackendNodesData(node2update: BackendNode): Promise<void> {
-	backendNodesData.update((nodes) => {
-		return nodes.map((node) => {
-			if (isBackendNode(node) && node.uri === node2update.uri) {
-				return node2update;
-			}
-			return node;
-		});
-	});
-}
-
-/**
  * Check backend readiness and update its status: running only when the backend and its
  * database answer (F8.5)
  */

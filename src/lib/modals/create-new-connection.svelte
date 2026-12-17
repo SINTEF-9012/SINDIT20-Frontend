@@ -50,7 +50,8 @@
 			.replace(/^-+|-+$/g, '');
 	}
 
-	function onLabelInput() {
+	/** The URI from the label, unless the user edited the URI; also once the prefix is known (F14.7) */
+	function deriveUri() {
 		if (!uriManuallyEdited && uriPrefix) {
 			const slug = slugify(form.label) || 'connection';
 			form.uri = `${uriPrefix}${slug}`;
@@ -71,13 +72,13 @@
 			if (wsUri) {
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
 				uriPrefix = sepIdx >= 0 ? wsUri.substring(0, sepIdx + 1) : wsUri + '#';
-				form.uri = `${uriPrefix}connection`;
+				deriveUri();
 			}
 		} catch (_) {
 			// non-critical — fall back to api base uri
 			try {
 				uriPrefix = getApiBaseUri();
-				form.uri = `${uriPrefix}connection`;
+				deriveUri();
 			} catch (_) {
 				// No base URI configured either: the URI field stays empty
 			}
@@ -227,7 +228,7 @@
 					name="conn-label"
 					type="text"
 					bind:value={form.label}
-					on:input={onLabelInput}
+					on:input={deriveUri}
 					placeholder="My Connection"
 					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>

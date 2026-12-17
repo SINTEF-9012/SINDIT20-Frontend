@@ -304,6 +304,7 @@
 			.replace(/^-+|-+$/g, '');
 	}
 
+	/** The URI from the name, unless the user edited the URI; also once the prefix is known (F14.7b) */
 	function onNameInput() {
 		if (!uriManuallyEdited && uriPrefix) {
 			const name =
@@ -562,12 +563,12 @@
 			if (wsUri) {
 				const sepIdx = Math.max(wsUri.lastIndexOf('#'), wsUri.lastIndexOf('/'));
 				uriPrefix = sepIdx >= 0 ? wsUri.substring(0, sepIdx + 1) : wsUri + '#';
-				if (!uriManuallyEdited) formUri = `${uriPrefix}node`;
+				onNameInput();
 			}
 		} catch (_) {
 			try {
 				uriPrefix = getApiBaseUri();
-				if (!uriManuallyEdited) formUri = `${uriPrefix}node`;
+				onNameInput();
 			} catch (_) {
 				// No base URI configured either: the URI field stays as it is
 			}

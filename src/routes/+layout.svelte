@@ -39,16 +39,16 @@
 	import { loadPage, reloadPage } from '$lib/reload-page';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { get } from 'svelte/store';
-	import {
-		BriefcaseIcon,
-		LinkIcon,
-		Share2Icon,
-		InfoIcon,
-		GlobeIcon,
-		KeyIcon
-	} from 'svelte-feather-icons';
-	import { page } from '$app/stores';
+	import { BriefcaseIcon, LogInIcon } from 'svelte-feather-icons';
+	import HeaderNav from '$lib/components/header-nav.svelte';
+	import { WIDE_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
 	import { env } from '$env/dynamic/public';
+	import { browser } from '$app/environment';
+	import SignInHint from '$lib/components/sign-in-hint.svelte';
+	import type { LayoutData } from './$types';
+
+	// From +layout.ts: whether the page needs a sign-in (F14.8)
+	export let data: LayoutData = { signInRequired: false };
 
 	// Version from package.json (injected at build time)
 	const APP_VERSION = __APP_VERSION__;
@@ -202,6 +202,10 @@
 		showLogoutModal = false;
 	}
 
+	// Crossing the header's breakpoint swaps its two navs; focus in one goes to the other (F14.6)
+	let wideHeader: MediaQueryList | null = null;
+	const onHeaderBreakpoint = () => keepHeaderNavFocus(document);
+
 	onMount(async () => {
 		// Check backend health initially
 		checkBackendRunningStatus();
@@ -213,6 +217,8 @@
 
 		window.addEventListener('sindit:unauthorized', handleUnauthorized);
 		window.addEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+		wideHeader = window.matchMedia(WIDE_HEADER_QUERY);
+		wideHeader.addEventListener('change', onHeaderBreakpoint);
 
 		// The profile stored before this version counted as signed out (F11.5, owner decision
 		// 2026-12-14): the start page with the sign-in dialog, saying why
@@ -240,6 +246,7 @@
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('sindit:unauthorized', handleUnauthorized);
 			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
+			wideHeader?.removeEventListener('change', onHeaderBreakpoint);
 		}
 		stopWatchingOtherTabs();
 		toastState.destroy();
@@ -266,6 +273,15 @@
 	// Not the page the tab was loaded at while it goes to the start page: that page would already
 	// send its requests for a sign-in the tab no longer shows (F11.5)
 	let holdPage = authState.signInAfterUpdate && window.location.pathname !== '/';
+	// Signed out, a page that shows the account's data is not shown, so it sends nothing the proxy
+	// refuses; a hint to sign in is (F14.8). A restored profile counts as signed in, so the page
+	// loads while the session check runs, as before. The server renders the page as before.
+	$: signInFirst = browser && !$authUser && !!data?.signInRequired;
+
+	function openSignIn(opener: HTMLElement) {
+		signInOpener = opener;
+		showSignInModal = true;
+	}
 
 	// Use $authError, $authLoading, $isAuthenticated for reactivity
 
@@ -316,67 +332,20 @@
 <div class="h-screen flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
 	<!-- Header -->
 	<header
-		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex items-center justify-between h-20"
+		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap sm:flex-nowrap items-center justify-between pt-3 sm:pt-0 sm:h-20"
 	>
 		<!-- Left: Logo -->
-		<a href="/" class="flex items-center gap-2 flex-shrink-0 min-w-0 px-8" aria-label="Sindit Home">
+		<a
+			href="/"
+			class="flex items-center gap-2 flex-shrink-0 min-w-0 px-3 sm:px-8"
+			aria-label="Sindit Home"
+		>
 			<img src="/logo/sindit_logo_bg_removed.png" alt="Sindit Logo" class="max-h-8 w-auto block" />
 		</a>
-		<!-- Center: Navigation Tabs -->
-		<nav class="flex gap-1 text-sm text-gray-600 dark:text-gray-400 overflow-x-auto hide-scrollbar">
-			{#if $isAuthenticated}
-				<a
-					href="/workspaces"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/workspaces') ? 'text-black dark:text-white' : ''}"
-				>
-					<BriefcaseIcon class="w-4 h-4" />
-					Workspaces
-				</a>
-				<a
-					href="/connections"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/connections') ? 'text-black dark:text-white' : ''}"
-				>
-					<LinkIcon class="w-4 h-4" />
-					Connections
-				</a>
-				<a
-					href="/canvas"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/canvas') ? 'text-black dark:text-white' : ''}"
-				>
-					<Share2Icon class="w-4 h-4" />
-					Knowledge Graph
-				</a>
-				<a
-					href="/dataspaces"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/dataspaces') ? 'text-black dark:text-white' : ''}"
-				>
-					<GlobeIcon class="w-4 h-4" />
-					Dataspaces
-				</a>
-				<a
-					href="/vault"
-					class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/vault') ? 'text-black dark:text-white' : ''}"
-				>
-					<KeyIcon class="w-4 h-4" />
-					Vault
-				</a>
-			{/if}
-			<a
-				href="/about"
-				class="flex items-center gap-2 py-4 px-3 rounded-md transition-all duration-200 focus:outline-none whitespace-nowrap hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800
-					{$page?.url?.pathname?.startsWith('/about') ? 'text-black dark:text-white' : ''}"
-			>
-				<InfoIcon class="w-4 h-4" />
-				About
-			</a>
-		</nav>
-		<!-- Right: LightSwitch and Avatar -->
-		<div class="flex items-center gap-4 flex-shrink-0 px-8">
+		<!-- Center: Navigation Tabs (wide screens) -->
+		<HeaderNav authenticated={$isAuthenticated} class="hidden sm:flex" />
+		<!-- Right: LightSwitch, and the Avatar or the Sign in button -->
+		<div class="flex items-center gap-2 sm:gap-4 flex-shrink-0 px-3 sm:px-8">
 			<div
 				class="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors duration-200"
 			>
@@ -403,31 +372,30 @@
 					/>
 				</button>
 			{:else}
+				<!-- Visible text, not an avatar: a new user doesn't guess that the "U" opens the sign-in (F14.5) -->
 				<button
-					class="focus:outline-none"
+					class="flex items-center gap-2 py-2 px-3 rounded-md text-sm font-medium whitespace-nowrap border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-300 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
 					aria-label="Sign in"
-					on:click={(e) => {
-						signInOpener = e.currentTarget;
-						showSignInModal = true;
-					}}
+					on:click={(e) => openSignIn(e.currentTarget)}
 				>
-					<Avatar
-						initials="U"
-						background="bg-gradient-to-r from-gray-600 to-gray-800 text-white"
-						border="border border-gray-200 dark:border-slate-700"
-						rounded="rounded-full"
-						width="w-8"
-						class="hover:ring-2 hover:ring-gray-200 dark:hover:ring-slate-700 transition-all duration-200"
-					/>
+					<LogInIcon class="w-4 h-4" />
+					Sign in
 				</button>
 			{/if}
 		</div>
+		<!-- Narrow screens: the navigation on its own row, after the controls in the DOM as on
+		     screen, so Tab follows what is seen; CSS order would move it only visually (F14.6) -->
+		<HeaderNav authenticated={$isAuthenticated} class="flex w-full sm:hidden" />
 	</header>
 
 	<!-- Page Content -->
 	<!-- Main Content Area -->
 	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[72px]">
-		{#if !holdPage}
+		{#if holdPage}
+			<!-- Nothing: the start page comes (F11.5) -->
+		{:else if signInFirst}
+			<SignInHint onSignIn={openSignIn} />
+		{:else}
 			<slot />
 		{/if}
 
@@ -706,13 +674,3 @@
 		</style>
 	</div>
 {/if}
-
-<style>
-	.hide-scrollbar::-webkit-scrollbar {
-		display: none;
-	}
-	.hide-scrollbar {
-		-ms-overflow-style: none;
-		scrollbar-width: none;
-	}
-</style>
