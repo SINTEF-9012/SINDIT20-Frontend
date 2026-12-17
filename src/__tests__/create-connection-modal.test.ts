@@ -240,8 +240,8 @@ describe('create-connection modal, label typed before the workspace lookup retur
 	it('derives the URI from the label when the lookup returns', async () => {
 		const lookup = openPending();
 		await set('conn-label', 'Plant Floor');
-		lookup.resolve({ uri: 'http://ws#' });
-		await waitFor(() => expect(field('conn-uri')!.value).toBe('http://ws#plant-floor'));
+		lookup.resolve({ workspace_uri: 'http://ws#user/workspace' });
+		await waitFor(() => expect(field('conn-uri')!.value).toBe('http://ws#user/plant-floor'));
 	});
 
 	it('derives the URI from the label when the lookup fails', async () => {
