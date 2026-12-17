@@ -587,14 +587,15 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 		await openWorkspaces();
 		api.getWorkspace.mockRejectedValueOnce(new Error('Gateway Timeout'));
 		const list = deferred<unknown>();
-		// The name check before the switch reads the list, then the list after it waits
+		// The name check before the switch reads the list, then the list after it waits (the
+		// page has listed twice: its first lookup began the tab's workspace scope, X-06)
 		api.listWorkspaces.mockResolvedValueOnce(workspaces).mockReturnValueOnce(list.promise);
 		const create = Array.from(container.querySelectorAll('button')).find((b) =>
 			b.textContent?.includes('Create Workspace')
 		)!;
 		await fireEvent.click(create);
 		get(states.modalStore)[0].response!({ name: 'ws-new' });
-		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(3));
+		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(4));
 		expect(get(workspaceUnconfirmed)).toBe(true);
 
 		// The page opened again meanwhile confirms the active workspace
@@ -617,6 +618,7 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 		)!;
 		await fireEvent.click(create);
 		get(states.modalStore)[0].response!({ name: 'ws-new' });
+		await waitFor(() => expect(get(workspaceUnconfirmed)).toBe(true));
 		await waitFor(() => expect(get(workspaceUnconfirmed)).toBe(true));
 		const toastsBefore = toastTitles().length;
 

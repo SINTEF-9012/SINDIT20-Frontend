@@ -69,3 +69,35 @@ global.window.matchMedia =
 			dispatchEvent: function () {}
 		};
 	};
+
+// jsdom has no Web Animations API, and Svelte 5 runs transitions (Skeleton's modal fade and fly)
+// through element.animate(). This stand-in finishes an animation after its duration, as a
+// browser does, without computing any styles.
+if (typeof Element !== 'undefined' && !Element.prototype.animate) {
+	Element.prototype.animate = function (_keyframes, options) {
+		const duration = Number(typeof options === 'number' ? options : (options?.duration ?? 0)) || 0;
+		const animation = {
+			effect: {},
+			playState: 'running',
+			currentTime: 0,
+			onfinish: null,
+			oncancel: null,
+			cancel() {
+				clearTimeout(timer);
+				animation.playState = 'idle';
+				animation.oncancel?.();
+			},
+			finish() {
+				clearTimeout(timer);
+				animation.currentTime = duration;
+				animation.playState = 'finished';
+				animation.onfinish?.();
+			}
+		};
+		const timer = setTimeout(() => animation.finish(), duration);
+		return animation;
+	};
+	Element.prototype.getAnimations = function () {
+		return [];
+	};
+}

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
-import type { ComponentType } from 'svelte';
+import type { AnyComponent } from './harness/component';
 import type { ModalSettings } from '@skeletonlabs/skeleton';
 import { nodeClasses, rightPanelState, selectedWorkspace } from '$lib/stores';
 import { addNodesToStates } from '$lib/utils';
@@ -72,11 +72,11 @@ afterEach(() => {
 	rightPanelState.set({ type: null, mode: 'create' });
 });
 
-function openModal(modal: ComponentType, settings: ModalSettings) {
+function openModal(modal: AnyComponent, settings: ModalSettings) {
 	({ container } = render(ModalHarness, { props: { modal, settings, onStates: () => {} } }));
 }
 
-const dialogs: Array<[string, ComponentType, ModalSettings, string[]]> = [
+const dialogs: Array<[string, AnyComponent, ModalSettings, string[]]> = [
 	[
 		'create connection',
 		CreateNewConnection,

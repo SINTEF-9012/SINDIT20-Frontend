@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Opens a modal component with the given settings and the states the root layout normally
 	// sets, and hands the states to the test. The modal is shown while the modal store has it.
-	import type { ComponentType } from 'svelte';
+	import type { AnyComponent } from './component';
 	import {
 		initializeStores,
 		getModalStore,
@@ -16,7 +16,7 @@
 	import { setLinksState } from '$lib/components/states/links-state.svelte';
 	import { setDataspacesState } from '$lib/components/states/dataspace-state.svelte';
 
-	export let modal: ComponentType;
+	export let modal: AnyComponent;
 	export let settings: ModalSettings;
 	// Shows the modal in Skeleton's Modal, as the root layout does (backdrop, Escape)
 	export let skeletonModal = false;
