@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
-import { render, waitFor, cleanup } from '@testing-library/svelte';
+import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import {
 	backendNodesData,
@@ -34,16 +34,26 @@ const asset = (id: string) => ({
 });
 
 let container: HTMLElement;
-// in the tree; the menu's mode buttons use jse-selected too
+// in the tree or the table; the menu's mode buttons use jse-selected too
 const highlighted = () =>
 	container.querySelectorAll('.json-editor .jse-contents [class*="jse-selected"]').length;
+const contents = () => container.querySelector('.json-editor .jse-contents')!.textContent;
+const showMode = async (mode: 'tree' | 'table') => {
+	const button = [...container.querySelectorAll<HTMLButtonElement>('.json-editor button')].find(
+		(b) => b.textContent!.trim() === mode
+	)!;
+	await fireEvent.click(button);
+	await waitFor(() =>
+		expect(container.querySelector(`.json-editor .jse-${mode}-mode`)).toBeTruthy()
+	);
+};
 
-async function openCanvas() {
-	backend.getAllNodes.mockResolvedValue([asset('ws/a'), asset('ws/b')]);
+async function openCanvas(ids = ['ws/a', 'ws/b']) {
+	backend.getAllNodes.mockResolvedValue(ids.map(asset));
 	selectedWorkspace.set('ws');
 	({ container } = render(CanvasPageHarness, { props: { onStates: () => {} } }));
 	await waitFor(() => expect(get(canvasDataLoadedForWorkspace)).toBe('ws'));
-	await waitFor(() => expect(get(backendNodesData)).toHaveLength(2));
+	await waitFor(() => expect(get(backendNodesData)).toHaveLength(ids.length));
 	await waitFor(() => expect(container.querySelector('.json-editor .jse-tree-mode')).toBeTruthy());
 }
 
@@ -74,6 +84,7 @@ afterEach(() => {
 	cleanup();
 	selectedNodes.set([]);
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 describe('canvas Data Inspector, real editor (F16.5)', () => {
@@ -85,8 +96,39 @@ describe('canvas Data Inspector, real editor (F16.5)', () => {
 		selectedNodes.set([]);
 		await waitFor(() => expect(highlighted()).toBe(0));
 		// the tree stays as it was: the root and the deselected node are still expanded
-		expect(container.querySelector('.json-editor .jse-contents')!.textContent).toContain(
-			'Asset ws/b'
+		expect(contents()).toContain('Asset ws/b');
+	});
+
+	it('keeps a node past the first 100 shown when it is deselected', async () => {
+		const ids = Array.from({ length: 101 }, (_, i) => `ws/n${i}`);
+		await openCanvas(ids);
+		selectedNodes.set([`${BASE}ws/n100`]);
+		await waitFor(() => expect(highlighted()).toBeGreaterThan(0));
+		expect(contents()).toContain('Asset ws/n100');
+		selectedNodes.set([]);
+		await waitFor(() => expect(highlighted()).toBe(0));
+		expect(contents()).toContain('Asset ws/n100');
+	});
+
+	it('shows no selection in the tree after a deselect in table mode', async () => {
+		// jsdom has none; table mode measures its rows with one
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			}
 		);
+		await openCanvas();
+		await showMode('table');
+		// a selection made in table mode carries over to the tree shown next
+		selectedNodes.set([`${BASE}ws/b`]);
+		await showMode('tree');
+		await waitFor(() => expect(highlighted()).toBeGreaterThan(0));
+		await showMode('table');
+		selectedNodes.set([]);
+		await showMode('tree');
+		expect(highlighted()).toBe(0);
 	});
 });

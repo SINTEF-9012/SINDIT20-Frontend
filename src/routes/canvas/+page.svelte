@@ -163,6 +163,8 @@
 	let svgElement: d3.Selection<SVGSVGElement, unknown, null, undefined> | null = null;
 	// Reference to JSONEditor instance (must be declared before subscriptions)
 	let jsonEditor: JSONEditor | null = null;
+	// The element around it, to reach the mode it shows
+	let jsonEditorElement: HTMLElement | null = null;
 
 	// JSON Editor state (must be declared before subscriptions)
 	let showJSONEditor = true;
@@ -845,11 +847,15 @@
 
 		if (selectedNodeIds.length === 0) {
 			// Nothing selected in the graph: nothing selected in the inspector either.
-			// svelte-jsoneditor 2.4 ignores select(undefined); collapsing a path clears a
-			// selection inside it, so collapse the root and expand it again. Both calls change
-			// the editor's state before either awaits a render, so the tree doesn't flicker.
-			if (jsonEditor.collapse && jsonEditor.expand) {
-				Promise.all([jsonEditor.collapse([]), jsonEditor.expand([])]).catch((error: unknown) => {
+			// svelte-jsoneditor 2.4's modes ignore select(undefined), and it has no call that
+			// clears a selection; its tree and table modes clear theirs on Escape, so send the
+			// shown mode one (not bubbling, so nothing else on the page sees it). select(undefined)
+			// still clears the editor's own copy, which a mode shown later starts from.
+			jsonEditorElement
+				?.querySelector('.jse-tree-mode, .jse-table-mode')
+				?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+			if (jsonEditor.select) {
+				jsonEditor.select(undefined).catch((error: unknown) => {
 					logger.error('Could not clear the selection in the Data Inspector', error);
 				});
 			}
@@ -2682,7 +2688,7 @@
 								</svg>
 							</button>
 						</div>
-						<div class="json-editor {darkMode} flex-1 min-h-0">
+						<div class="json-editor {darkMode} flex-1 min-h-0" bind:this={jsonEditorElement}>
 							<JSONEditor bind:this={jsonEditor} bind:content />
 						</div>
 					</div>
