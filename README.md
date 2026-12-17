@@ -1,6 +1,6 @@
-![Static Badge](https://img.shields.io/badge/4.1-blue?style=flat&logo=svelte&label=svelte)
+![Static Badge](https://img.shields.io/badge/5-blue?style=flat&logo=svelte&label=svelte)
 ![Static Badge](https://img.shields.io/badge/2.10-blue?style=flat&label=skeletonlabs)
-![Static Badge](https://img.shields.io/badge/5.4-blue?style=flat&logo=vite&label=vite)
+![Static Badge](https://img.shields.io/badge/6.4-blue?style=flat&logo=vite&label=vite)
 ![Static Badge](https://img.shields.io/badge/5.5-blue?style=flat&logo=typescript&label=typescript)
 ![Static Badge](https://img.shields.io/badge/0.5-blue?style=flat&logo=tailwindcss&label=tailwind)
 
@@ -128,9 +128,9 @@ Smoke-test the built server (the CI `smoke-test` job runs it, and `docker-smoke-
 npm run test:smoke
 ```
 
-### SvelteKit on Svelte 4
+### Svelte 5 in legacy mode
 
-The frontend is on Svelte 4. SvelteKit 2.12 and newer decide at runtime whether they run on Svelte 4; in the built server that check says Svelte 5, and every page answers 500 with `$state is not defined` (release 0.4.0). `vite-plugins/svelte4-server-state.ts` sets the check to Svelte 4 in the server build, and fails the build if SvelteKit's code no longer has it. `@sveltejs/kit` is pinned exactly (2.70.4) so that `npm audit fix` or an update can't change it unnoticed: raise it on purpose and run `npm run test:smoke`. Both go away with the Svelte 5 migration.
+The frontend runs on Svelte 5, with its components in Svelte 4 syntax (`export let`, `$:`, `on:`), which Svelte 5 runs in legacy mode. Write new components the same way; moving to runes is a separate step.
 
 ### Run using vscode Run & Debug launcher
 

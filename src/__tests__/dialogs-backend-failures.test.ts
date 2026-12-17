@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
-import type { ComponentType } from 'svelte';
+import { tick } from 'svelte';
+import type { AnyComponent } from './harness/component';
 import type { ModalSettings, ModalStore } from '@skeletonlabs/skeleton';
 import { isWorkspaceSelected, nodeClasses, selectedWorkspace } from '$lib/stores';
 import type { DataspaceManagement } from '$lib/types';
@@ -94,7 +95,7 @@ const button = (text: string) =>
 		b.textContent?.trim().startsWith(text)
 	) as HTMLButtonElement | undefined;
 
-function openPage(page: ComponentType, withModals = false) {
+function openPage(page: AnyComponent, withModals = false) {
 	({ container } = render(SessionHarness, {
 		props: {
 			page,
@@ -105,7 +106,7 @@ function openPage(page: ComponentType, withModals = false) {
 	}));
 }
 
-function openModal(modal: ComponentType, settings: ModalSettings, skeletonModal = false) {
+function openModal(modal: AnyComponent, settings: ModalSettings, skeletonModal = false) {
 	({ container } = render(ModalHarness, {
 		props: { modal, settings, skeletonModal, onStates: (s: States) => (states = s) }
 	}));
@@ -577,6 +578,9 @@ describe('creating a workspace with a name in use (FE-36)', () => {
 		);
 		states.modalStore.trigger({ type: 'confirm', title: 'Next', response: next });
 		expect(modals()).toHaveLength(2);
+		// Skeleton's Modal draws its content again when the queue changes ({#key $modalStore}):
+		// let it, so the key goes to the dialog shown, not to the one it replaced
+		await tick();
 
 		await fireEvent.keyDown(container.querySelector('#ws-name')!, {
 			key: 'Escape',

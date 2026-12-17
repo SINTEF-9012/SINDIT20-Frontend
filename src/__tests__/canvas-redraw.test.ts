@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import {
 	createRedrawScheduler,
 	drawableLinks,
@@ -102,7 +102,7 @@ describe('graphSnapshot / redrawKind', () => {
 });
 
 describe('createRedrawScheduler', () => {
-	let redraw: ReturnType<typeof vi.fn>;
+	let redraw: Mock<(kind: 'nodes' | 'content') => void>;
 	let scheduler: ReturnType<typeof createRedrawScheduler>;
 
 	// Plays the page: every redraw records what the stores describe at that moment.

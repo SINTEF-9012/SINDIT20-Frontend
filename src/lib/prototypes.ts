@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { env } from '$env/dynamic/public';
 
 /**
- * Whether the unfinished prototype pages (/dashboards, /3d) are served and linked.
+ * Whether the unfinished prototype page (/dashboards) is served and linked.
  * Off unless `PUBLIC_ENABLE_PROTOTYPES` is `true` (decision 14).
  */
 export function prototypesEnabled(): boolean {

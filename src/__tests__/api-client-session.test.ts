@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { authenticatedFetch } from '$lib/api-client';
 import { provideTabSignIn } from '$lib/tab-sign-in';
 import {
@@ -56,7 +56,7 @@ function endScope(end: 'sign-out' | 'workspace') {
 }
 
 let fetchMock: ReturnType<typeof vi.fn>;
-let unauthorized: ReturnType<typeof vi.fn>;
+let unauthorized: Mock<(event: Event) => void>;
 
 beforeEach(() => {
 	fetchMock = vi.fn();

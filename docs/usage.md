@@ -46,7 +46,7 @@ The canvas's help (lower right, behind the "?" button) opens by itself only on t
 
 ## Prototype pages
 
-`/dashboards` and `/3d` are unfinished prototypes. They are off by default: the routes answer `404`. Set `PUBLIC_ENABLE_PROTOTYPES=true` to serve them (see [Configuration](configuration.md#environment-variables)); they are reached by URL only, the navigation doesn't link them.
+`/dashboards` is an unfinished prototype. It is off by default: the route answers `404`. Set `PUBLIC_ENABLE_PROTOTYPES=true` to serve it (see [Configuration](configuration.md#environment-variables)); it is reached by URL only, the navigation doesn't link it. The `/3d` prototype was removed with the move to Svelte 5 (its 3D library, Threlte 7, does not run on Svelte 5); it can come back on Threlte 8.
 
 ## Contact form
 
