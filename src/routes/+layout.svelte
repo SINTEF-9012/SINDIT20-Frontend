@@ -174,13 +174,16 @@
 	// Another tab signed in or out: what this tab shows, also on its own pages, belongs to the
 	// earlier sign-in, so the page is loaded again for the current one, starting at its default
 	// workspace, or (signed out) the start page is (F10.5, owner decision 2026-12-14: a reload,
-	// not a notice). Answers still on their way, a 401 too, no longer sign anyone out. Once: the
-	// page is going away.
+	// not a notice). Answers still on their way, a 401 too, no longer sign anyone out, and no
+	// request is sent until the page goes, not by the pages loading again for the new scope
+	// (`endLogin`) nor by the health check (F16.1). Once: the page is going away.
 	let reloading = false;
 	function reloadForOtherSignIn() {
 		if (reloading) return;
 		reloading = true;
 		endLogin();
+		if (healthCheckInterval) clearInterval(healthCheckInterval);
+		healthCheckInterval = null;
 		clearTabWorkspace();
 		session.reset('workspace');
 		if (storedProfileUsername() === null) loadPage('/');

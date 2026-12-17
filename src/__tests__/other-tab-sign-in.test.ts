@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { selectedWorkspace, isWorkspaceSelected } from '$lib/stores';
 import { loadPage, reloadPage } from '$lib/reload-page';
@@ -21,6 +22,9 @@ vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn(), loadPage: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 import LayoutHarness from './harness/LayoutHarness.svelte';
+import LayoutPageHarness from './harness/LayoutPageHarness.svelte';
+import ConnectionsPage from '../routes/connections/+page.svelte';
+import DataspacesPage from '../routes/dataspaces/+page.svelte';
 
 const KEY = 'sindit_auth_user';
 const MARKER = 'sindit_canvas_pins_signin';
@@ -299,6 +303,52 @@ describe('another tab signs in or out (F10.5)', () => {
 		cleanup();
 		otherTabWrites(KEY, entry('user-b', ID_B));
 		expect(reloadPage).not.toHaveBeenCalled();
+	});
+});
+
+// The reload starts with a new scope, which pages that load again on a new scope (connections,
+// dataspaces) took for a reason to load: their request went out as the tab left, and the reload
+// cut it off (F16.1, seen in the 0.4.2 D1 test on /connections)
+describe('a tab that sees another tab sign out or in sends nothing before it reloads (F16.1)', () => {
+	const calls = () => fetchMock.mock.calls.map(([url]) => String(url));
+	const settled = async () => {
+		await tick();
+		for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+	};
+	/** Waits until the page has loaded for the tab's workspace, then forgets the requests. */
+	async function loaded(endpoint: string) {
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-a'));
+		await waitFor(() => expect(calls().some((url) => url.includes(endpoint))).toBe(true));
+		await settled();
+		fetchMock.mockClear();
+	}
+
+	it.each([
+		['connections', ConnectionsPage, 'kg/nodes_by_type'],
+		['dataspaces', DataspacesPage, 'endpoint=dataspace']
+	])('sends no request from the %s page', async (_, page, endpoint) => {
+		localStorage.setItem(KEY, entry('user-a', ID_A));
+		({ container } = render(LayoutPageHarness, {
+			props: { page, data: { signInRequired: true } }
+		}));
+		await loaded(endpoint);
+
+		otherTabWrites(KEY, null);
+		expect(loadPage).toHaveBeenCalledWith('/');
+		await settled();
+		expect(calls()).toEqual([]);
+
+		// As when another tab signs in
+		cleanup();
+		localStorage.setItem(KEY, entry('user-a', ID_A));
+		({ container } = render(LayoutPageHarness, {
+			props: { page, data: { signInRequired: true } }
+		}));
+		await loaded(endpoint);
+		otherTabWrites(KEY, entry('user-b', ID_B));
+		expect(reloadPage).toHaveBeenCalledTimes(1);
+		await settled();
+		expect(calls()).toEqual([]);
 	});
 });
 

@@ -22,6 +22,7 @@ import {
 	currentScope,
 	isCurrentLogin,
 	isCurrentScope,
+	isTabLeaving,
 	workspaceSwitching,
 	workspaceUnconfirmed,
 	writeStarted
@@ -77,7 +78,8 @@ const withWorkspace = (options: RequestInit | undefined, uri: string) =>
  *   the sign-in's tokens: the request failed and is not sent again; the user retries it
  * @throws {StaleResponseError} When the answer arrives after the session scope it was
  *   requested in ended (sign-out, workspace switch, the tab's first workspace): the caller
- *   must not use it (FE-05, X-06)
+ *   must not use it (FE-05, X-06); also, without sending it, for a request made while the page
+ *   is being loaded again for another tab's sign-in or sign-out (F16.1)
  * @throws {SignInChangedError} When the proxy refused a write or a vault read because the
  *   browser's sign-in is not the tab's (another tab signed in or out): nothing was sent, and it
  *   is not sent again (F11.1)
@@ -90,6 +92,8 @@ export async function authenticatedFetch(
 	options?: RequestInit,
 	duringSwitch = false
 ): Promise<Response> {
+	// The page is going away: the reload would cut the request off (F16.1)
+	if (isTabLeaving()) throw new StaleResponseError(url);
 	const method = (options?.method ?? 'GET').toUpperCase();
 	const isWrite = method !== 'GET' && method !== 'HEAD';
 	if (isWrite && !duringSwitch && (get(workspaceSwitching) || get(workspaceUnconfirmed))) {
