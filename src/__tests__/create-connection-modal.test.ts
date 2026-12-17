@@ -3,7 +3,8 @@ import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 
 // The create-connection modal checks and sends only the fields the chosen type shows (FE-38),
 // and an optional configuration erased after invalid JSON no longer blocks Create (FE-39); a URI
-// that exists is refused, and the dialog stays open with the error (X-01).
+// that exists is refused, and the dialog stays open with the error (X-01). A label typed before
+// the workspace lookup returns still gives the URI (F14.7).
 // The backend is mocked; the values are made up.
 
 const api = vi.hoisted(() => ({
@@ -24,6 +25,9 @@ vi.mock('$apis/sindit-backend/connection', () => ({
 }));
 vi.mock('$apis/sindit-backend/vault', () => ({ listSecretPaths: api.listSecretPaths }));
 vi.mock('$apis/sindit-backend/workspace', () => ({ getWorkspace: api.getWorkspace }));
+vi.mock('$env/dynamic/public', () => ({
+	env: { PUBLIC_SINDIT_BACKEND_API_BASE_URI: 'http://base/' }
+}));
 
 import { get } from 'svelte/store';
 import type { ModalStore } from '@skeletonlabs/skeleton';
@@ -215,5 +219,50 @@ describe('create-connection modal, InfluxDB organisation (F8.8)', () => {
 		await set('conn-type', 'MQTT');
 		expect(field('conn-org')).toBeNull();
 		expect((await create()).configuration).toBeUndefined();
+	});
+});
+
+describe('create-connection modal, label typed before the workspace lookup returns (F14.7)', () => {
+	/** Opens the dialog with the workspace lookup pending; settle it with the returned functions. */
+	function openPending() {
+		let resolve!: (value: unknown) => void;
+		let reject!: (reason: unknown) => void;
+		api.getWorkspace.mockReturnValue(
+			new Promise((res, rej) => {
+				resolve = res;
+				reject = rej;
+			})
+		);
+		({ container } = render(CreateConnectionHarness));
+		return { resolve, reject };
+	}
+
+	it('derives the URI from the label when the lookup returns', async () => {
+		const lookup = openPending();
+		await set('conn-label', 'Plant Floor');
+		lookup.resolve({ uri: 'http://ws#' });
+		await waitFor(() => expect(field('conn-uri')!.value).toBe('http://ws#plant-floor'));
+	});
+
+	it('derives the URI from the label when the lookup fails', async () => {
+		const lookup = openPending();
+		await set('conn-label', 'Plant Floor');
+		lookup.reject(new Error('offline'));
+		await waitFor(() => expect(field('conn-uri')!.value).toBe('http://base/plant-floor'));
+	});
+
+	it('keeps a URI typed by hand before the lookup returns', async () => {
+		const lookup = openPending();
+		await set('conn-label', 'Plant Floor');
+		await set('conn-uri', 'http://mine#plant');
+		lookup.resolve({ uri: 'http://ws#' });
+		await waitFor(() => expect(api.listSecretPaths).toHaveBeenCalled());
+		expect(field('conn-uri')!.value).toBe('http://mine#plant');
+	});
+
+	it('still starts with the default URI when no label was typed', async () => {
+		const lookup = openPending();
+		lookup.resolve({ uri: 'http://ws#' });
+		await waitFor(() => expect(field('conn-uri')!.value).toBe('http://ws#connection'));
 	});
 });
