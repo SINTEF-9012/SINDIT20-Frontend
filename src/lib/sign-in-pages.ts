@@ -3,8 +3,8 @@
 // request the proxy would refuse (F14.8).
 export const SIGN_IN_PAGES = ['/workspaces', '/connections', '/canvas', '/dataspaces', '/vault'];
 
-/** Whether the page at `pathname` needs a sign-in (also the pages below it). */
-export function needsSignIn(pathname: string | null | undefined): boolean {
-	if (!pathname) return false;
-	return SIGN_IN_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`));
+/** Whether the page of route `routeId` (SvelteKit's route id) needs a sign-in, also the pages below it. */
+export function needsSignIn(routeId: string | null | undefined): boolean {
+	if (!routeId) return false;
+	return SIGN_IN_PAGES.some((page) => routeId === page || routeId.startsWith(`${page}/`));
 }

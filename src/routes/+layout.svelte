@@ -43,10 +43,12 @@
 	import HeaderNav from '$lib/components/header-nav.svelte';
 	import { WIDE_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
 	import { env } from '$env/dynamic/public';
-	import { page } from '$app/stores';
 	import { browser } from '$app/environment';
 	import SignInHint from '$lib/components/sign-in-hint.svelte';
-	import { needsSignIn } from '$lib/sign-in-pages';
+	import type { LayoutData } from './$types';
+
+	// From +layout.ts: whether the page needs a sign-in (F14.8)
+	export let data: LayoutData = { signInRequired: false };
 
 	// Version from package.json (injected at build time)
 	const APP_VERSION = __APP_VERSION__;
@@ -274,7 +276,7 @@
 	// Signed out, a page that shows the account's data is not shown, so it sends nothing the proxy
 	// refuses; a hint to sign in is (F14.8). A restored profile counts as signed in, so the page
 	// loads while the session check runs, as before. The server renders the page as before.
-	$: signInFirst = browser && !$authUser && needsSignIn($page?.url?.pathname);
+	$: signInFirst = browser && !$authUser && !!data?.signInRequired;
 
 	function openSignIn(opener: HTMLElement) {
 		signInOpener = opener;

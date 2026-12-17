@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import type { ComponentType } from 'svelte';
-import type { Writable } from 'svelte/store';
 import { selectedWorkspace, isWorkspaceSelected } from '$lib/stores';
 import { resetTabWorkspaceForTests } from '$lib/tab-workspace';
 import { storedProfile } from './harness/stored-profile';
@@ -13,16 +13,9 @@ import { storedProfile } from './harness/stored-profile';
 
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$lib/reload-page', () => ({ reloadPage: vi.fn(), loadPage: vi.fn() }));
-vi.mock('$app/stores', async () => {
-	const { writable } = await import('svelte/store');
-	return {
-		page: writable({ url: new URL('http://localhost/') }),
-		navigating: writable(null),
-		updated: writable(false)
-	};
-});
 
-import { page } from '$app/stores';
+import { load } from '../routes/+layout';
+import { needsSignIn } from '$lib/sign-in-pages';
 import LayoutPageHarness from './harness/LayoutPageHarness.svelte';
 import PageProbe from './harness/PageProbe.svelte';
 import ConnectionsPage from '../routes/connections/+page.svelte';
@@ -33,6 +26,7 @@ const KEY = 'sindit_auth_user';
 const SIGN_IN = '00000000-0000-4000-8000-0000000000f8';
 
 let container: HTMLElement;
+let harness: { $set: (props: Record<string, unknown>) => void };
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
@@ -49,7 +43,7 @@ function proxy(url: string): Response {
 	if (url.includes('endpoint=login')) return jsonResponse({ success: true, signIn: SIGN_IN });
 	if (url.includes('endpoint=users/me'))
 		return jsonResponse({}, 200, { 'x-sindit-sign-in': SIGN_IN });
-	if (url.includes('endpoint=vault/path')) return jsonResponse({ paths: [] });
+	if (url.includes('endpoint=vault/path')) return jsonResponse({ secret_paths: ['mqtt/broker'] });
 	return jsonResponse([]);
 }
 
@@ -60,9 +54,17 @@ function backendCalls(): string[] {
 		.filter((endpoint) => endpoint !== 'health/ready');
 }
 
-function open(path: string, pageComponent: ComponentType = PageProbe) {
-	(page as unknown as Writable<{ url: URL }>).set({ url: new URL(`http://localhost${path}`) });
-	({ container } = render(LayoutPageHarness, { props: { page: pageComponent } }));
+/** The root layout's data for the page of route `routeId`, from its load. */
+function layoutData(routeId: string) {
+	return load({ route: { id: routeId } } as Parameters<typeof load>[0]) as {
+		signInRequired: boolean;
+	};
+}
+
+function open(routeId: string, pageComponent: ComponentType = PageProbe) {
+	({ container, component: harness } = render(LayoutPageHarness, {
+		props: { page: pageComponent, data: layoutData(routeId) }
+	}));
 }
 
 const hint = () => container.querySelector('[data-sign-in-hint]');
@@ -103,6 +105,18 @@ describe('signed out (F14.8)', () => {
 		expect(hint()).toBeNull();
 	});
 
+	it('a navigation to a page that needs a sign-in shows the hint before the page is created', async () => {
+		// SvelteKit hands the layout its data together with the new page; the `page` store follows
+		// only after the update (from the start page, signing out and going Back to the vault)
+		open('/');
+		await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+		harness.$set({ page: VaultPage, data: layoutData('/vault') });
+		await tick();
+		expect(hint()).not.toBeNull();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(backendCalls()).toEqual([]);
+	});
+
 	it('the connections page sends nothing, and loads once the hint’s Sign in has signed in', async () => {
 		open('/connections', ConnectionsPage);
 		await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -127,12 +141,23 @@ describe('signed out (F14.8)', () => {
 	});
 });
 
+describe('which pages need a sign-in (F14.8)', () => {
+	it('by the route id, also below the page; not the start page, About or an unknown route', () => {
+		for (const id of ['/workspaces', '/connections', '/canvas', '/dataspaces', '/vault'])
+			expect(needsSignIn(id)).toBe(true);
+		expect(needsSignIn('/vault/[path]')).toBe(true);
+		for (const id of ['/', '/about', '/vaults', '/dashboards/[dashboard]', null])
+			expect(needsSignIn(id)).toBe(false);
+	});
+});
+
 describe('signed in (F14.8)', () => {
 	it('a restored sign-in shows the vault page and loads it at once, as before', async () => {
 		localStorage.setItem(KEY, storedProfile({ username: 'user-a' }));
 		open('/vault', VaultPage);
 		expect(hint()).toBeNull();
-		await waitFor(() => expect(backendCalls()).toContain('vault/path'));
+		await waitFor(() => expect(container.textContent).toContain('mqtt/broker'));
+		expect(backendCalls()).toContain('vault/path');
 	});
 
 	it('the hint replaces the page when the session check finds the sign-in ended', async () => {
