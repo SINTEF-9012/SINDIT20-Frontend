@@ -105,13 +105,24 @@ export function startLogin(): void {
 	setWorkspaceUnconfirmed(true);
 }
 
+// The page is being loaded again for another tab's sign-in or sign-out (`endLogin`): until it
+// goes, the tab sends no request (F16.1). A new root layout is a newly loaded page.
+let leaving = false;
+
 /**
  * Called when the browser's sign-in changed under the tab (another tab signed in or out) and
  * the page is about to be loaded again: answers to the tab's requests, a 401 too, no longer
- * speak for the browser's sign-in, so none of them signs the new one out (F10.5).
+ * speak for the browser's sign-in, so none of them signs the new one out (F10.5); and no new
+ * request is sent, as the reload would cut it off (F16.1).
  */
 export function endLogin(): void {
 	login++;
+	leaving = true;
+}
+
+/** Whether the page is being loaded again for another tab's sign-in (`endLogin`). */
+export function isTabLeaving(): boolean {
+	return leaving;
 }
 
 /**
@@ -287,6 +298,7 @@ export function setSessionState(states: SessionStates, onReset: () => void = () 
 	};
 	setContext(KEY, session);
 	layoutSession = session;
+	leaving = false;
 	return session;
 }
 
