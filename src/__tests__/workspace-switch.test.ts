@@ -68,6 +68,18 @@ function deferred<T>() {
 	return { promise, resolve, reject };
 }
 
+/** A mock answer that waits for the test, and settles `requested` once it has been asked for. */
+function heldAnswer<T>() {
+	const answer = deferred<T>();
+	let asked!: () => void;
+	const requested = new Promise<void>((r) => (asked = r));
+	const reply = () => {
+		asked();
+		return answer.promise;
+	};
+	return { ...answer, requested, reply };
+}
+
 const toastTitles = () => get(states.toastState.toasts).map((t) => t.title);
 const switchButton = (name: string) =>
 	container.querySelector<HTMLButtonElement>(`#workspace-${name} button`)!;
@@ -586,16 +598,15 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 	it('keeps a later confirmation when an earlier create\u2019s lookup failed', async () => {
 		await openWorkspaces();
 		api.getWorkspace.mockRejectedValueOnce(new Error('Gateway Timeout'));
-		const list = deferred<unknown>();
-		// The name check before the switch reads the list, then the list after it waits (the
-		// page has listed twice: its first lookup began the tab's workspace scope, X-06)
-		api.listWorkspaces.mockResolvedValueOnce(workspaces).mockReturnValueOnce(list.promise);
+		const list = heldAnswer<unknown>();
+		// The name check before the switch reads the list, then the list after it waits
+		api.listWorkspaces.mockResolvedValueOnce(workspaces).mockImplementationOnce(list.reply);
 		const create = Array.from(container.querySelectorAll('button')).find((b) =>
 			b.textContent?.includes('Create Workspace')
 		)!;
 		await fireEvent.click(create);
 		get(states.modalStore)[0].response!({ name: 'ws-new' });
-		await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledTimes(4));
+		await list.requested;
 		expect(get(workspaceUnconfirmed)).toBe(true);
 
 		// The page opened again meanwhile confirms the active workspace
@@ -611,15 +622,15 @@ describe('writes and lost answers around a switch (FE-05)', () => {
 
 	it('ignores an earlier create’s lookup that fails after a later one confirmed', async () => {
 		await openWorkspaces();
-		const createLookup = deferred<unknown>();
-		api.getWorkspace.mockReturnValueOnce(createLookup.promise);
+		const createLookup = heldAnswer<unknown>();
+		api.getWorkspace.mockImplementationOnce(createLookup.reply);
 		const create = Array.from(container.querySelectorAll('button')).find((b) =>
 			b.textContent?.includes('Create Workspace')
 		)!;
 		await fireEvent.click(create);
 		get(states.modalStore)[0].response!({ name: 'ws-new' });
-		await waitFor(() => expect(get(workspaceUnconfirmed)).toBe(true));
-		await waitFor(() => expect(get(workspaceUnconfirmed)).toBe(true));
+		await createLookup.requested;
+		expect(get(workspaceUnconfirmed)).toBe(true);
 		const toastsBefore = toastTitles().length;
 
 		// The page opened again meanwhile confirms the active workspace

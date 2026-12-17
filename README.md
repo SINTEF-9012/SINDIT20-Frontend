@@ -1,6 +1,6 @@
-![Static Badge](https://img.shields.io/badge/4.1-blue?style=flat&logo=svelte&label=svelte)
+![Static Badge](https://img.shields.io/badge/5-blue?style=flat&logo=svelte&label=svelte)
 ![Static Badge](https://img.shields.io/badge/2.10-blue?style=flat&label=skeletonlabs)
-![Static Badge](https://img.shields.io/badge/5.4-blue?style=flat&logo=vite&label=vite)
+![Static Badge](https://img.shields.io/badge/6.4-blue?style=flat&logo=vite&label=vite)
 ![Static Badge](https://img.shields.io/badge/5.5-blue?style=flat&logo=typescript&label=typescript)
 ![Static Badge](https://img.shields.io/badge/0.5-blue?style=flat&logo=tailwindcss&label=tailwind)
 
