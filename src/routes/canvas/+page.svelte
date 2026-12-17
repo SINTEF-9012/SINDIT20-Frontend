@@ -15,7 +15,8 @@
 	import RightPanel from './RightPanel.svelte';
 	import { rightPanelState } from '$lib/stores';
 	import { get } from 'svelte/store';
-	import { JSONEditor } from 'svelte-jsoneditor';
+	import { JSONEditor, createValueSelection } from 'svelte-jsoneditor';
+	import { logger } from '$lib/utils/logger';
 	import { modeCurrent } from '@skeletonlabs/skeleton';
 	import {
 		backendNodesData,
@@ -160,10 +161,8 @@
 
 	// Store reference to SVG for updating node selection visuals (must be declared before subscriptions)
 	let svgElement: d3.Selection<SVGSVGElement, unknown, null, undefined> | null = null;
-	// Reference to JSONEditor instance (must be declared before subscriptions). Untyped: the page
-	// passes index paths (and a path to select), which svelte-jsoneditor's typings don't take
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	let jsonEditor: any = null;
+	// Reference to JSONEditor instance (must be declared before subscriptions)
+	let jsonEditor: JSONEditor | null = null;
 
 	// JSON Editor state (must be declared before subscriptions)
 	let showJSONEditor = true;
@@ -335,8 +334,9 @@
 		text: undefined, // can be used to pass a stringified JSON document instead
 		json: $backendNodesData
 	};
+	// The class svelte-jsoneditor's dark theme (imported in the styles below) styles
 	let darkMode = '';
-	$: darkMode = $modeCurrent === false ? 'dark' : '';
+	$: darkMode = $modeCurrent === false ? 'jse-theme-dark' : '';
 
 	async function handleCanvasClick(_event: MouseEvent): Promise<void> {
 		// Canvas click — close panel if open
@@ -788,7 +788,7 @@
 			if (relationshipsLoaded) linksState.setRelationships(relationships);
 
 			// Update JSON editor content after data refresh
-			if (refresh && jsonEditor && jsonEditor.update) {
+			if (refresh && jsonEditor) {
 				content = {
 					text: undefined,
 					json: $backendNodesData
@@ -860,7 +860,9 @@
 			});
 
 			if (nodeIndex !== -1) {
-				const path = [nodeIndex];
+				// svelte-jsoneditor's paths hold array indices as strings; its selection matches
+				// them with ===, so a number would select nothing
+				const path = [String(nodeIndex)];
 
 				// First, collapse all other nodes to clean up the view
 				if (jsonEditor.collapse) {
@@ -868,7 +870,7 @@
 						// Collapse each item in the array except the one we want to expand
 						for (let i = 0; i < $backendNodesData.length; i++) {
 							if (i !== nodeIndex) {
-								jsonEditor.collapse([i]).catch(() => {});
+								jsonEditor.collapse([String(i)]).catch(() => {});
 							}
 						}
 					} catch {
@@ -883,7 +885,9 @@
 
 				// Select the node to highlight it
 				if (jsonEditor.select) {
-					jsonEditor.select(path).catch(() => {});
+					jsonEditor.select(createValueSelection(path)).catch((error: unknown) => {
+						logger.error('Could not select the node in the Data Inspector', error, { path });
+					});
 				}
 
 				// Finally scroll to it with a small delay to ensure DOM is updated
