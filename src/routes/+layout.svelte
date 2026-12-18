@@ -177,7 +177,7 @@
 				'Workspace not available',
 				fallback.name
 					? `${gone} This tab now uses "${fallback.name}".`
-					: `${gone} This tab moves to your default workspace, which could not be confirmed yet.`,
+					: `${gone} Your default workspace could not be confirmed yet.`,
 				'error'
 			);
 		});

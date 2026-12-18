@@ -444,7 +444,7 @@ describe('a workspace the backend refuses (X-06)', () => {
 
 		await waitFor(() =>
 			expect(fallbackText()).toEqual([
-				'The workspace "ws-b" is no longer available (deleted, or another account signed in). This tab moves to your default workspace, which could not be confirmed yet.'
+				'The workspace "ws-b" is no longer available (deleted, or another account signed in). Your default workspace could not be confirmed yet.'
 			])
 		);
 		expect(get(selectedWorkspace)).toBe('');
