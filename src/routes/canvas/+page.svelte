@@ -911,10 +911,11 @@
 			// Find the node in the document the inspector shows
 			const items = inspectorItems();
 			const nodeIndex = items.findIndex((entry) => {
-				const node = entry as { uri?: string };
+				// an edit in the inspector can leave entries that aren't nodes
+				const uri = (entry as { uri?: unknown } | null)?.uri;
+				if (typeof uri !== 'string') return false;
 				// Match by URI without the backend base URL
-				const nodeId = node.uri ? getNodeIdFromBackendUri(node.uri) : null;
-				return nodeId === selectedId || node.uri === selectedId;
+				return getNodeIdFromBackendUri(uri) === selectedId || uri === selectedId;
 			});
 
 			if (nodeIndex !== -1) {

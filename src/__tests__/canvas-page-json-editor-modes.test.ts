@@ -143,6 +143,15 @@ describe('canvas Data Inspector in table mode, real editor (F17.1)', () => {
 		await waitFor(() => expect(expanded()).toEqual(['', '/1']));
 	});
 
+	it('finds the node past an entry that is not a node (an edit in the inspector)', async () => {
+		await openCanvas();
+		await showMode('table');
+		backendNodesData.set([null, ...get(backendNodesData)]);
+		await waitFor(() => expect(inspector().querySelectorAll('.jse-table-row').length).toBe(5));
+		selectedNodes.set([`${BASE}ws/b`]);
+		await waitFor(() => expect(highlightedUris()).toEqual([`${BASE}ws/b`]));
+	});
+
 	it('highlights the row of a node selected before the table is shown', async () => {
 		await openCanvas();
 		selectedNodes.set([`${BASE}ws/c`]);
