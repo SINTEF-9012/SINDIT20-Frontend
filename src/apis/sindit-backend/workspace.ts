@@ -1,6 +1,10 @@
 import { authenticatedFetch } from '$lib/api-client';
 import { readFailed, requestFailed } from '$apis/sindit-backend/failure';
 import { workspaceExistsError } from '$apis/sindit-backend/create-only';
+import {
+	WORKSPACE_NOT_FOUND,
+	WorkspaceDeleteUnsupportedError
+} from '$apis/sindit-backend/workspace-delete';
 
 // Workspaces - SINDIT API endpoints
 const API_BASE_URL = '/api/proxy';
@@ -59,6 +63,47 @@ export async function switchWorkspace(
 			if (exists) throw exists;
 		}
 		throw await requestFailed(response, url);
+	}
+	return response.json();
+}
+
+/** The account's current workspace after a delete, as the backend answers it. */
+export type DeletedWorkspaceAnswer = { name?: unknown; uri?: unknown; is_default?: unknown };
+
+/**
+ * Deletes one of the account's workspaces (backend B10.1): its connections, AI models and
+ * dataspaces stop, its offers are withdrawn and its graph is removed; vault secrets are kept.
+ * The workspace (its name, or URI) goes in the JSON body, never in the URL. Answers the
+ * account's current workspace afterwards (DefaultWorkspace if the deleted one was current).
+ * Failures are ApiErrors with the backend's reason: 404 (none of the account's), 409
+ * (DefaultWorkspace, a shared graph, a refresh running), 503/504 (the graph could not be
+ * reached; deleting again finishes it). A backend without the route (a 404 without that
+ * reason, or 405) throws WorkspaceDeleteUnsupportedError.
+ *
+ * @param duringSwitch - Sent as a workspace switch's own request (the tab's own workspace is
+ *   deleted): while the switch runs, and without `X-Workspace`
+ */
+export async function deleteWorkspace(
+	workspace: string,
+	options: { duringSwitch?: boolean } = {}
+): Promise<DeletedWorkspaceAnswer> {
+	const url = `${API_BASE_ENDPOINT}/workspace`;
+	const response = await authenticatedFetch(
+		url,
+		{
+			method: 'DELETE',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ workspace })
+		},
+		options.duringSwitch ?? false
+	);
+	if (!response.ok) {
+		const failed = await requestFailed(response, url);
+		const missingRoute =
+			response.status === 405 ||
+			(response.status === 404 && failed.message !== WORKSPACE_NOT_FOUND);
+		if (missingRoute) throw new WorkspaceDeleteUnsupportedError(response.status, url);
+		throw failed;
 	}
 	return response.json();
 }
