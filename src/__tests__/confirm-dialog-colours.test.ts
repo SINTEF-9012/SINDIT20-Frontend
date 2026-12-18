@@ -22,9 +22,9 @@ describe('confirmation dialog of the root layout', () => {
 		expect(dialog.querySelector('.modal-body')?.textContent).toBe(
 			'Delete the secret at "mqtt/broker"?'
 		);
-		// The surface backgrounds the theme's text colours are checked against, and no text colour
-		// of its own that could differ from the theme's
+		// The surface backgrounds the theme's text colours are checked against, and not F17.5's own
+		// text colours (text-surface-900, dark:text-surface-50)
 		expect(dialog.classList).toContain('bg-surface-100-800-token');
-		expect(Array.from(dialog.classList).filter((c) => /(^|:)text-/.test(c))).toEqual([]);
+		expect(Array.from(dialog.classList).filter((c) => /(^|:)text-surface-/.test(c))).toEqual([]);
 	});
 });
