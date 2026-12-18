@@ -32,6 +32,7 @@
 		setSessionState,
 		currentScope,
 		isCurrentScope,
+		isCurrentOrTabScope,
 		setWorkspaceUnconfirmed,
 		endLogin
 	} from '$lib/session-state';
@@ -163,12 +164,23 @@
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
 		setWorkspaceUnconfirmed(true);
-		toastState.add(
-			'Workspace not available',
-			`${name ? `The workspace "${name}"` : 'The workspace of this tab'} is no longer available (deleted, or another account signed in). This tab now uses your default workspace.`,
-			'error'
-		);
-		getCurrentWorkspace();
+		// One message on the tab's next request and after a reload (F17.6): it names the refused
+		// workspace if the tab knows it (not after a reload: the tab keeps only its URI) and the
+		// one the tab moved to, once the lookup has named it. None if this session's scope ended
+		// meanwhile (a sign-out, another sign-in, a switch); the lookup's own new scope for the
+		// tab's first workspace doesn't count
+		const scope = currentScope();
+		const gone = `${name ? `The workspace "${name}"` : 'The workspace of this tab'} is no longer available (deleted, or another account signed in).`;
+		getCurrentWorkspace().then((fallback) => {
+			if (!isCurrentOrTabScope(scope)) return;
+			toastState.add(
+				'Workspace not available',
+				fallback.name
+					? `${gone} This tab now uses "${fallback.name}".`
+					: `${gone} Your default workspace could not be confirmed yet.`,
+				'error'
+			);
+		});
 	}
 
 	// Another tab signed in or out: what this tab shows, also on its own pages, belongs to the
@@ -341,7 +353,7 @@
 <!-- Toaster for messages-->
 <Toaster />
 
-<!-- Modals -->
+<!-- Modals. Confirmation dialogs take the theme's text colours (F17.5, F17.8). -->
 <Modal components={modalRegistry} />
 
 <!-- App Layout with Modern Design -->
@@ -381,6 +393,7 @@
 							? ($authUser.full_name || $authUser.username || 'U')[0].toUpperCase()
 							: 'U'}
 						background="bg-gradient-to-r from-gray-600 to-gray-800 text-white"
+						fill="fill-white"
 						border="border border-gray-200 dark:border-slate-700"
 						rounded="rounded-full"
 						width="w-8"

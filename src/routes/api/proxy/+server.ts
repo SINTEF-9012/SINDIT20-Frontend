@@ -574,8 +574,12 @@ async function handleProxy({
 		// it (FE-05, see $lib/server/proxy-writes): a switch waits for those writes, those
 		// reads wait for a switch in progress, such a write arriving during one is refused; a
 		// write counts from its arrival. A request that names its workspace (X-Workspace)
-		// reaches that one whatever a switch does, so it takes no part (X-06).
-		if (target.path === 'ws/switch') return await runSwitch(key, forward);
+		// reaches that one whatever a switch does, so it takes no part (X-06). Deleting a
+		// workspace (F17.4) can change the default too (when it deletes the current one), so it
+		// runs as a switch, also when it names a workspace.
+		const changesDefault =
+			target.path === 'ws/switch' || (method === 'DELETE' && target.path === 'ws/workspace');
+		if (changesDefault) return await runSwitch(key, forward);
 		if (workspace !== undefined) return await forward();
 		if (method !== 'GET') return await runWrite(key, forward);
 		await afterSwitch(key);

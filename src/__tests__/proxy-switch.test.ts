@@ -1,5 +1,5 @@
 import { describe, it, vi, expect, beforeEach, afterEach } from 'vitest';
-import { GET, POST } from '../routes/api/proxy/+server';
+import { DELETE, GET, POST } from '../routes/api/proxy/+server';
 import { runSwitch, runWrite, SwitchInProgress } from '$lib/server/proxy-writes';
 import { signInCookies, testAccessToken } from './harness/sign-in-cookies';
 
@@ -37,6 +37,24 @@ function proxyRequest(endpoint: string, username: string, body: BodyInit = '{}')
 		duplex: 'half'
 	} as RequestInit);
 	return POST({ request, cookies: jar, url } as never);
+}
+
+// A delete of a workspace (F17.4), with the tab's workspace header when `workspace` is given
+function proxyDelete(username: string, workspace?: string) {
+	const url = new URL('http://frontend.test/api/proxy?endpoint=ws/workspace');
+	const jar = cookies(username);
+	const headers: Record<string, string> = {
+		'Content-Type': 'application/json',
+		'x-sindit-sign-in': jar.get('session_id') ?? ''
+	};
+	if (workspace) headers['X-Workspace'] = workspace;
+	const request = new Request(url, {
+		method: 'DELETE',
+		headers,
+		body: JSON.stringify({ workspace: 'ws-gone' }),
+		duplex: 'half'
+	} as RequestInit);
+	return DELETE({ request, cookies: jar, url } as never);
 }
 
 function proxyGet(endpoint: string, username: string) {
@@ -108,6 +126,48 @@ describe('a workspace switch in the proxy (FE-05)', () => {
 		expect(backendPaths()).toContain('/ws/switch');
 		write.resolve(json({}));
 		await pending;
+	});
+});
+
+// Deleting the account's current workspace makes DefaultWorkspace the default (F17.4): a
+// write sent without a workspace before it must still reach the workspace it was sent to
+describe('a workspace delete in the proxy (F17.4)', () => {
+	it.each([
+		['without a workspace header', undefined],
+		['naming the tab\u2019s workspace', 'http://sindit#ws-a']
+	])('waits for the user\u2019s earlier write (%s)', async (_, workspace) => {
+		const write = deferred<Response>();
+		fetchMock.mockImplementation(async (url: string) =>
+			new URL(url).pathname === '/kg/node' ? write.promise : json({})
+		);
+
+		const pending = proxyRequest('kg/node', 'user-a');
+		await vi.waitFor(() => expect(backendPaths()).toContain('/kg/node'));
+		const deleting = proxyDelete('user-a', workspace);
+		await new Promise((r) => setTimeout(r, 10));
+		expect(backendPaths()).not.toContain('/ws/workspace');
+
+		write.resolve(json({}));
+		await pending;
+		expect((await deleting).status).toBe(200);
+		const paths = backendPaths();
+		expect(paths.indexOf('/ws/workspace')).toBeGreaterThan(paths.indexOf('/kg/node'));
+	});
+
+	it('refuses a write without a workspace that arrives while the delete runs', async () => {
+		const deleted = deferred<Response>();
+		fetchMock.mockImplementation(async (url: string) =>
+			new URL(url).pathname === '/ws/workspace' ? deleted.promise : json({})
+		);
+
+		const deleting = proxyDelete('user-a');
+		await vi.waitFor(() => expect(backendPaths()).toContain('/ws/workspace'));
+		const late = await proxyRequest('kg/node', 'user-a');
+		expect(late.status).toBe(409);
+		expect(backendPaths()).not.toContain('/kg/node');
+
+		deleted.resolve(json({ name: 'DefaultWorkspace' }));
+		await deleting;
 	});
 });
 
