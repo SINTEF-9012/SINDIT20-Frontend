@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup } from '@testing-library/svelte';
 import { get } from 'svelte/store';
-import type { ComponentType } from 'svelte';
+import type { AnyComponent } from './harness/component';
 import type { ModalStore } from '@skeletonlabs/skeleton';
 import { nodeClasses, selectedWorkspace } from '$lib/stores';
 import {
@@ -53,7 +53,7 @@ const connection = (workspace: string) => ({
 });
 const dataspace = (workspace: string) => ({ uri: `ds-${workspace}`, label: workspace });
 
-function open(page: ComponentType) {
+function open(page: AnyComponent) {
 	render(SessionHarness, { props: { page, onStates: (s: States) => (states = s) } });
 }
 

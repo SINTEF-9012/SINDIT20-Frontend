@@ -3,18 +3,14 @@ import { render, cleanup } from '@testing-library/svelte';
 import { isHttpError } from '@sveltejs/kit';
 import { env } from '$env/dynamic/public';
 
-// Decision 14 (FE-44): the /dashboards and /3d prototypes are served only with
+// Decision 14 (FE-44): the /dashboards prototype is served only with
 // PUBLIC_ENABLE_PROTOTYPES=true (reached by URL; layout-session.test.ts: not linked).
 
 import StoresHarness from './harness/StoresHarness.svelte';
 import DashboardsPage from '../routes/dashboards/+page.svelte';
 import { load as loadDashboards } from '../routes/dashboards/+layout';
-import { load as load3d } from '../routes/3d/+layout';
 
-const prototypeRoutes = [
-	['/dashboards', loadDashboards],
-	['/3d', load3d]
-] as const;
+const prototypeRoutes = [['/dashboards', loadDashboards]] as const;
 
 function setFlag(value: string | undefined) {
 	const publicEnv = env as Record<string, string | undefined>;

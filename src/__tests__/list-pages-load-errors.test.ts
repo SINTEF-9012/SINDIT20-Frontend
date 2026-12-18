@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
-import type { ComponentType } from 'svelte';
+import type { AnyComponent } from './harness/component';
 import { nodeClasses, selectedWorkspace } from '$lib/stores';
 
 // A list page whose load fails says so, with a Retry, instead of "create your first ...",
@@ -48,7 +48,7 @@ import VaultPage from '../routes/vault/+page.svelte';
 
 let container: HTMLElement;
 
-function open(page: ComponentType) {
+function open(page: AnyComponent) {
 	({ container } = render(SessionHarness, { props: { page, onStates: () => {} } }));
 }
 
@@ -81,7 +81,7 @@ afterEach(() => {
 describe('a list page whose load fails (FE-26)', () => {
 	const pages: Array<{
 		name: string;
-		page: ComponentType;
+		page: AnyComponent;
 		fail: () => void;
 		succeed: () => void;
 		shown: string;
@@ -202,7 +202,7 @@ const answer = (body: string, status: number, statusText: string) =>
 	);
 
 describe('a list page whose load fails says why (F9.1)', () => {
-	const pages: Array<[string, ComponentType, ReturnType<typeof vi.fn>]> = [
+	const pages: Array<[string, AnyComponent, ReturnType<typeof vi.fn>]> = [
 		['Connections', ConnectionsPage, api.getAllNodesByClass],
 		['Dataspaces', DataspacesPage, api.getAllDataspaces],
 		['Workspaces', WorkspacesPage, api.listWorkspaces],

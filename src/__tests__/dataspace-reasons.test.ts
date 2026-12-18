@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
-import type { ComponentType } from 'svelte';
+import type { AnyComponent } from './harness/component';
 import type { ModalSettings } from '@skeletonlabs/skeleton';
 import { isWorkspaceSelected, nodeClasses, selectedWorkspace } from '$lib/stores';
 import type { DataspaceManagement } from '$lib/types';
@@ -335,7 +335,7 @@ describe('publish explains the reasons (F8.7)', () => {
 	function openPublish(settings: ModalSettings) {
 		({ container } = render(ModalHarness, {
 			props: {
-				modal: PublishToDataspace as ComponentType,
+				modal: PublishToDataspace as AnyComponent,
 				settings,
 				onStates: (s: States) => (states = s)
 			}

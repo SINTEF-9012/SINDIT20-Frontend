@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
 import type { BackendHealth } from '$apis/sindit-backend/connection';
-import type { GLTFModel, PropertyNodeType, ConnectionType } from '$lib/types';
+import type { PropertyNodeType, ConnectionType } from '$lib/types';
 
 // Backend running status: true once the backend and its database answer (`/health/ready`)
 export const isBackendRunning = writable(false);
@@ -49,9 +49,6 @@ export const connectionTypes: ConnectionType[] = ['MQTT', 'InfluxDB', 'S3', 'Pos
 
 // modals
 export const modalMetadata = writable({ toolName: '', operationMode: '' });
-
-// 3D model
-export const selected3DModel = writable<GLTFModel>({ name: '', path: '' });
 
 // Right panel (create/update node or relationship)
 export type RightPanelType = 'node' | 'relationship' | null;

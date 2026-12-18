@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
-import { tick } from 'svelte';
-import type { ComponentType } from 'svelte';
+import type { AnyComponent } from './harness/component';
 import { selectedWorkspace, isWorkspaceSelected } from '$lib/stores';
 import { resetTabWorkspaceForTests } from '$lib/tab-workspace';
 import { storedProfile } from './harness/stored-profile';
@@ -26,7 +25,8 @@ const KEY = 'sindit_auth_user';
 const SIGN_IN = '00000000-0000-4000-8000-0000000000f8';
 
 let container: HTMLElement;
-let harness: { $set: (props: Record<string, unknown>) => void };
+// Sets the harness's props together, in one update (`$set` is gone in Svelte 5)
+let rerender: (props: { page?: AnyComponent; data?: { signInRequired: boolean } }) => Promise<void>;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
@@ -61,8 +61,8 @@ function layoutData(routeId: string) {
 	};
 }
 
-function open(routeId: string, pageComponent: ComponentType = PageProbe) {
-	({ container, component: harness } = render(LayoutPageHarness, {
+function open(routeId: string, pageComponent: AnyComponent = PageProbe) {
+	({ container, rerender } = render(LayoutPageHarness, {
 		props: { page: pageComponent, data: layoutData(routeId) }
 	}));
 }
@@ -110,8 +110,7 @@ describe('signed out (F14.8)', () => {
 		// only after the update (from the start page, signing out and going Back to the vault)
 		open('/');
 		await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-		harness.$set({ page: VaultPage, data: layoutData('/vault') });
-		await tick();
+		await rerender({ page: VaultPage, data: layoutData('/vault') });
 		expect(hint()).not.toBeNull();
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(backendCalls()).toEqual([]);

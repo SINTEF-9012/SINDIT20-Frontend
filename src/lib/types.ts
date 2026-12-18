@@ -16,10 +16,6 @@ export type Toast = {
 
 export type LogLevel = 'debug' | 'info' | 'warning' | 'error';
 
-// 3D Model
-
-export type GLTFModel = { name: string; path: string };
-
 // Backend node types
 export type AssetNodeType = 'AbstractAsset';
 export type ConnectionNodeType = 'Connection';

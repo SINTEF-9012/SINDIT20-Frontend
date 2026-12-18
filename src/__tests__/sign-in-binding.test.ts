@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { GET, POST, DELETE } from '../routes/api/proxy/+server';
@@ -53,7 +53,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 		headers: { 'Content-Type': 'application/json', ...headers }
 	});
 
-let backendFetch: ReturnType<typeof vi.fn>;
+let backendFetch: Mock<(url: string, init?: RequestInit) => Promise<Response>>;
 
 // A request of the page through the proxy, with the cookies of one sign-in; `signIn` is what the
 // page names: 'own' (the cookie's id), another sign-in's id, or none. `expired`: the access token
@@ -520,7 +520,7 @@ describe('the page names the tab’s sign-in and takes the refusal (F11.1)', () 
 				([url, init]) => String(url).includes('endpoint=kg/connection') && init?.method === 'POST'
 			);
 			expect(writes).toHaveLength(1);
-			expect(new Headers(writes[0][1].headers).get(SIGN_IN_HEADER)).toBe(TAB_SIGN_IN);
+			expect(new Headers(writes[0][1]?.headers).get(SIGN_IN_HEADER)).toBe(TAB_SIGN_IN);
 		});
 	});
 });
