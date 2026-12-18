@@ -32,6 +32,7 @@
 		setSessionState,
 		currentScope,
 		isCurrentScope,
+		isCurrentOrTabScope,
 		setWorkspaceUnconfirmed,
 		endLogin
 	} from '$lib/session-state';
@@ -165,13 +166,18 @@
 		setWorkspaceUnconfirmed(true);
 		// One message on the tab's next request and after a reload (F17.6): it names the refused
 		// workspace if the tab knows it (not after a reload: the tab keeps only its URI) and the
-		// one the tab moved to, once the lookup has named it; none once the tab signed out or
-		// is being loaded again meanwhile
+		// one the tab moved to, once the lookup has named it. None if this session's scope ended
+		// meanwhile (a sign-out, another sign-in, a switch); the lookup's own new scope for the
+		// tab's first workspace doesn't count
+		const scope = currentScope();
+		const gone = `${name ? `The workspace "${name}"` : 'The workspace of this tab'} is no longer available (deleted, or another account signed in).`;
 		getCurrentWorkspace().then((fallback) => {
-			if (reloading || !get(isAuthenticated)) return;
+			if (!isCurrentOrTabScope(scope)) return;
 			toastState.add(
 				'Workspace not available',
-				`${name ? `The workspace "${name}"` : 'The workspace of this tab'} is no longer available (deleted, or another account signed in). This tab now uses ${fallback.name ? `"${fallback.name}"` : 'your default workspace'}.`,
+				fallback.name
+					? `${gone} This tab now uses "${fallback.name}".`
+					: `${gone} This tab moves to your default workspace, which could not be confirmed yet.`,
 				'error'
 			);
 		});

@@ -10,6 +10,7 @@ import { resetTabWorkspaceForTests, setTabWorkspace, tabWorkspaceUri } from '$li
 import {
 	currentScope,
 	isCurrentScope,
+	resetSessionState,
 	setWorkspaceUnconfirmed,
 	type SessionStates
 } from '$lib/session-state';
@@ -430,6 +431,41 @@ describe('a workspace the backend refuses (X-06)', () => {
 		await waitFor(() =>
 			expect(fallbackText()).toEqual([notAvailable('The workspace of this tab')])
 		);
+	});
+
+	it('does not say the tab moved when the lookup of the default fails', async () => {
+		setTabWorkspace(uri('ws-b'));
+		await openSignedIn();
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		refused = [uri('ws-b')];
+		held['ws/get'] = Promise.resolve(jsonResponse({ detail: 'unavailable' }, 503));
+
+		await authenticatedFetch('/api/proxy?endpoint=kg/nodes').catch(() => {});
+
+		await waitFor(() =>
+			expect(fallbackText()).toEqual([
+				'The workspace "ws-b" is no longer available (deleted, or another account signed in). This tab moves to your default workspace, which could not be confirmed yet.'
+			])
+		);
+		expect(get(selectedWorkspace)).toBe('');
+	});
+
+	it('says nothing once the session ended while the default was looked up', async () => {
+		setTabWorkspace(uri('ws-b'));
+		await openSignedIn();
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		refused = [uri('ws-b')];
+		const lookup = deferred<Response>();
+		held['ws/get'] = lookup.promise;
+
+		await authenticatedFetch('/api/proxy?endpoint=kg/nodes').catch(() => {});
+		await waitFor(() => expect(headersTo('ws/get').at(-1)).toBeNull());
+		// Signed out (and, as far as the page can tell, another sign-in begun) meanwhile
+		resetSessionState(states, 'sign-out');
+		lookup.resolve(jsonResponse({ name: 'ws-a', uri: uri('ws-a') }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+
+		expect(fallbackText()).toEqual([]);
 	});
 
 	it('loads the page again when another account signed in in the browser', async () => {
