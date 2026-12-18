@@ -261,6 +261,17 @@ describe('keyboard order of the header (F14.6)', () => {
 	});
 });
 
+describe('header avatar (F17.8)', () => {
+	it("draws the avatar's initial in white on its dark circle in both modes (F17.8)", async () => {
+		await openSignedIn();
+		const initial = container.querySelector('header text.avatar-text');
+		expect(initial?.textContent?.trim()).toBe('U');
+		// Not Skeleton's fill-token, which follows the theme's text colour (dark in light mode)
+		expect(initial?.classList.contains('fill-white')).toBe(true);
+		expect(initial?.classList.contains('fill-token')).toBe(false);
+	});
+});
+
 describe('backend status in the footer (F8.5)', () => {
 	const footer = () => container.querySelector('footer')?.textContent ?? '';
 

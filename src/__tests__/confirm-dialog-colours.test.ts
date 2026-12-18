@@ -3,12 +3,12 @@ import { render, waitFor } from '@testing-library/svelte';
 import LayoutConfirmHarness from './harness/LayoutConfirmHarness.svelte';
 
 // Confirmation dialogs are readable in light and dark mode (F17.5): Skeleton's dialog inherits
-// the theme's font colours, which are swapped in src/theme.ts (light text in light mode, dark
-// text in dark mode), so the root layout gives the dialog its own text colour for each mode.
-// The contrast itself is measured in a browser (headless check on the built server).
+// the theme's text colours, which are checked against its backgrounds (surface-100 in light mode,
+// surface-800 in dark mode) in theme-font-colours.test.ts since the theme has them the right way
+// round (F17.8). The contrast itself is measured in a browser (headless check on the built server).
 
 describe('confirmation dialog of the root layout', () => {
-	it('sets its own text colour for light and dark mode', async () => {
+	it("takes the theme's text colours on its surface background", async () => {
 		const { container } = render(LayoutConfirmHarness, {
 			props: { title: 'Delete secret?', message: 'Delete the secret at "mqtt/broker"?' }
 		});
@@ -22,9 +22,9 @@ describe('confirmation dialog of the root layout', () => {
 		expect(dialog.querySelector('.modal-body')?.textContent).toBe(
 			'Delete the secret at "mqtt/broker"?'
 		);
-		// Dark text on the light dialog, light text on the dark one (surface-100 / surface-800)
+		// The surface backgrounds the theme's text colours are checked against, and not F17.5's own
+		// text colours (text-surface-900, dark:text-surface-50)
 		expect(dialog.classList).toContain('bg-surface-100-800-token');
-		expect(dialog.classList).toContain('text-surface-900');
-		expect(dialog.classList).toContain('dark:text-surface-50');
+		expect(Array.from(dialog.classList).filter((c) => /(^|:)text-surface-/.test(c))).toEqual([]);
 	});
 });

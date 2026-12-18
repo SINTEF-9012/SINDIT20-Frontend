@@ -6,8 +6,9 @@ export const TheTheme: CustomThemeConfig = {
 		// =~= Theme Properties =~=
 		'--theme-font-family-base': `system-ui`,
 		'--theme-font-family-heading': `system-ui`,
-		'--theme-font-color-base': '241 245 249',
-		'--theme-font-color-dark': '15 23 42',
+		// Text in light mode (base) and dark mode (dark), F17.8
+		'--theme-font-color-base': '15 23 42',
+		'--theme-font-color-dark': '241 245 249',
 		'--theme-rounded-base': '12px',
 		'--theme-rounded-container': '16px',
 		'--theme-border-base': '1px',

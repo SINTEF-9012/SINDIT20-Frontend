@@ -353,12 +353,8 @@
 <!-- Toaster for messages-->
 <Toaster />
 
-<!-- Modals. Confirmation dialogs inherit the theme's font colours, which are light in light mode
-     and dark in dark mode: they get their own (F17.5). -->
-<Modal
-	components={modalRegistry}
-	background="bg-surface-100-800-token text-surface-900 dark:text-surface-50"
-/>
+<!-- Modals. Confirmation dialogs take the theme's text colours (F17.5, F17.8). -->
+<Modal components={modalRegistry} />
 
 <!-- App Layout with Modern Design -->
 <div class="h-screen flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
@@ -397,6 +393,7 @@
 							? ($authUser.full_name || $authUser.username || 'U')[0].toUpperCase()
 							: 'U'}
 						background="bg-gradient-to-r from-gray-600 to-gray-800 text-white"
+						fill="fill-white"
 						border="border border-gray-200 dark:border-slate-700"
 						rounded="rounded-full"
 						width="w-8"
