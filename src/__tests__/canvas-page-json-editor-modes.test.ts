@@ -203,3 +203,47 @@ describe('canvas Data Inspector after a switch from table to tree, real editor (
 		await waitFor(() => expect(expanded()).toEqual(['']));
 	});
 });
+
+describe('canvas Data Inspector in table mode, horizontal scroll (F17.7)', () => {
+	// jsdom lays nothing out and keeps no scroll position: the table's viewport is 300 px wide,
+	// its uri cells start right of it, and the viewport keeps the scroll it is given
+	function layOut(contents: Element) {
+		const scroll = { left: 0, top: 0 };
+		Object.defineProperties(contents, {
+			scrollLeft: { get: () => scroll.left, set: (v: number) => (scroll.left = v) },
+			scrollTop: { get: () => scroll.top, set: (v: number) => (scroll.top = v) }
+		});
+		(contents as HTMLElement).scrollTo = ((x: number, y: number) => {
+			scroll.left = x;
+			scroll.top = y;
+		}) as never;
+		const box = (left: number, right: number, top: number, bottom: number) =>
+			({ left, right, top, bottom, width: right - left, height: bottom - top }) as DOMRect;
+		const rect = Element.prototype.getBoundingClientRect;
+		vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+			this: Element
+		) {
+			if (this === contents) return box(0, 300, 0, 400);
+			// a uri cell: the row's index from its path ("/25/uri"), rows 20 px high
+			const path = decodeURIComponent(this.getAttribute('data-path') ?? '');
+			const row = Number(path.match(/^\/(\d+)\/uri$/)?.[1]);
+			if (!isNaN(row)) return box(500, 900, row * 20 - scroll.top, row * 20 + 20 - scroll.top);
+			return rect.call(this);
+		});
+		return scroll;
+	}
+
+	it('scrolls to the selected row without scrolling the table sideways', async () => {
+		await openCanvas(Array.from({ length: 30 }, (_, i) => `ws/n${i}`));
+		await showMode('table');
+		const scroll = layOut(inspector());
+
+		selectedNodes.set([`${BASE}ws/n25`]);
+
+		await waitFor(() => expect(highlightedUris()).toEqual([`${BASE}ws/n25`]));
+		// the page's delayed scroll (100 ms), then the editor's animated one (300 ms)
+		await new Promise((resolve) => setTimeout(resolve, 800));
+		expect(scroll.top).toBeGreaterThan(0);
+		expect(scroll.left).toBe(0);
+	});
+});

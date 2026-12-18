@@ -953,11 +953,15 @@
 					});
 				}
 
-				// Finally scroll to it with a small delay to ensure DOM is updated
+				// Finally scroll to it with a small delay to ensure DOM is updated. In the table, to
+				// the row: scrolled to the uri cell, the table would also scroll sideways to it and
+				// hide the first columns (F17.7); svelte-jsoneditor's table scrolls to a row's path
+				// vertically only (it finds no cell for it)
+				const target = table ? path.slice(0, 1) : path;
 				inspectorScroll = setTimeout(() => {
 					// The editor is gone if the page (or the inspector) closed meanwhile
 					if (jsonEditor?.scrollTo) {
-						jsonEditor.scrollTo(path).catch(() => {});
+						jsonEditor.scrollTo(target).catch(() => {});
 					}
 				}, 100);
 			}
