@@ -1,8 +1,11 @@
 <script context="module" lang="ts">
 	import { writable } from 'svelte/store';
-	// Workspace deletes answered in this tab (F17.4): a list read before one is out of date, also
-	// in a page opened again while the delete ran
-	const deletesAnswered = writable(0);
+	// Shared by every Workspaces page of the tab, so a page opened again while a delete runs
+	// knows of it (F17.4): the workspace being deleted ('' when none; one delete at a time), and
+	// the deletes answered so far (the last one's workspace and sign-in). A list read before a
+	// delete was answered is out of date.
+	const deletingWorkspace = writable('');
+	const deletesAnswered = writable({ count: 0, name: '', login: -1 });
 </script>
 
 <script lang="ts">
@@ -98,7 +101,7 @@
 	// open tabs keep theirs (X-06).
 	async function selectWorkspace(workspace: Workspace) {
 		// Not while a delete runs: a switch to the workspace being deleted would create it again
-		if (get(workspaceSwitching) || deleting) return;
+		if (get(workspaceSwitching) || get(deletingWorkspace)) return;
 		// The tab names its workspace in each request's header: one that doesn't fit there
 		// can't be the tab's (the switch is not sent)
 		if (!fitsHeader(workspace.uri)) {
@@ -191,7 +194,7 @@
 	 * use, the list or the switch failed): the dialog stays open.
 	 */
 	async function createWorkspace(workspaceName: string): Promise<boolean> {
-		if (get(workspaceSwitching) || deleting) return false;
+		if (get(workspaceSwitching) || get(deletingWorkspace)) return false;
 		// The backend switches to a workspace of that name (also one it stores the same way)
 		// if there is one: checked against the latest list first, so nothing is opened
 		// instead of created (FE-36)
@@ -224,7 +227,7 @@
 			);
 			return false;
 		}
-		if (get(workspaceSwitching) || deleting) return false;
+		if (get(workspaceSwitching) || get(deletingWorkspace)) return false;
 		const previous = get(selectedWorkspace);
 		const login = currentLogin();
 		const token = beginWorkspaceSwitch();
@@ -331,25 +334,27 @@
 
 	// The workspace every account keeps: the backend never deletes it (409, backend B10.1)
 	const DEFAULT_WORKSPACE = 'DefaultWorkspace';
-	// The workspace being deleted ('' when none): one delete at a time
-	let deleting = '';
+	// The workspace being deleted ('' when none), also by this page before it was opened again
+	$: deleting = $deletingWorkspace;
 	let destroyed = false;
 	onDestroy(() => (destroyed = true));
 
 	// A delete answered (here, or in this page before it was opened again): the list is read again
-	let seenDeletes = get(deletesAnswered);
+	// (the workspace leaves the list at once, also when reading it again fails)
+	let seenDeletes = get(deletesAnswered).count;
 	onDestroy(
-		deletesAnswered.subscribe((count) => {
+		deletesAnswered.subscribe(({ count, name, login }) => {
 			if (count === seenDeletes) return;
 			seenDeletes = count;
-			if (listScope !== null && isCurrentLogin(pageLogin)) getWorkspaces();
+			if (!isCurrentLogin(pageLogin) || login !== pageLogin) return;
+			workspaces = workspaces.filter((w) => w.name !== name);
+			if (listScope !== null) getWorkspaces();
 		})
 	);
 
-	/** A delete answered 200: the workspace is gone from the list at once, and it is read again. */
-	function deleted(workspace: Workspace) {
-		workspaces = workspaces.filter((w) => w.name !== workspace.name);
-		deletesAnswered.update((count) => count + 1);
+	/** A delete answered 200 (sent in sign-in `login`): every page of the tab drops it. */
+	function deleted(workspace: Workspace, login: number) {
+		deletesAnswered.update(({ count }) => ({ count: count + 1, name: workspace.name, login }));
 	}
 
 	// Deleting a workspace (F17.4, backend B10.1): asks first, naming the workspace and what goes
@@ -362,7 +367,13 @@
 				'Delete',
 				() => {
 					// Not after a sign-out, a switch or leaving the page, nor while a delete runs
-					if (destroyed || !isCurrentScope(scope) || deleting || get(workspaceSwitching)) return;
+					if (
+						destroyed ||
+						!isCurrentScope(scope) ||
+						get(deletingWorkspace) ||
+						get(workspaceSwitching)
+					)
+						return;
 					const own =
 						workspace.name === get(selectedWorkspace) || workspace.uri === tabWorkspaceUri();
 					if (own) deleteOwnWorkspace(workspace);
@@ -394,11 +405,12 @@
 	/** Deletes a workspace that isn't the tab's: an ordinary write, the tab keeps its workspace. */
 	async function deleteOtherWorkspace(workspace: Workspace) {
 		const scope = currentScope();
-		deleting = workspace.name;
+		const login = currentLogin();
+		deletingWorkspace.set(workspace.name);
 		try {
 			await deleteWorkspace(workspace.name);
 			if (!isCurrentScope(scope)) return;
-			deleted(workspace);
+			deleted(workspace, login);
 			toastState.add(
 				'Workspace Deleted',
 				`Workspace "${workspace.name}" has been deleted.`,
@@ -408,7 +420,7 @@
 			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
 			deleteFailed(workspace, err);
 		} finally {
-			deleting = '';
+			deletingWorkspace.set('');
 		}
 	}
 
@@ -422,7 +434,7 @@
 		const login = currentLogin();
 		const token = beginWorkspaceSwitch();
 		let scope = currentScope();
-		deleting = workspace.name;
+		deletingWorkspace.set(workspace.name);
 		try {
 			await writesSettled();
 			if (!isCurrentScope(scope)) return;
@@ -449,7 +461,7 @@
 				if (!active.name && !isCurrentScope(scope)) return;
 			}
 			// Read again with the tab's new workspace
-			deleted(workspace);
+			deleted(workspace, login);
 			const now = get(selectedWorkspace);
 			toastState.add(
 				'Workspace Deleted',
@@ -482,7 +494,7 @@
 			deleteFailed(workspace, err);
 		} finally {
 			endWorkspaceSwitch(token);
-			deleting = '';
+			deletingWorkspace.set('');
 		}
 	}
 
@@ -534,7 +546,7 @@
 	async function getWorkspaces(): Promise<void> {
 		const run = ++loadRuns;
 		const scope = currentScope();
-		const deletes = get(deletesAnswered);
+		const deletes = get(deletesAnswered).count;
 		listScope = scope;
 		loading = true;
 		try {
@@ -542,7 +554,7 @@
 			// Signed out or switched meanwhile: the list belongs to the earlier session
 			if (!isCurrentScope(scope)) return;
 			// Read before a delete was answered: a later read has the list (F17.4)
-			if (get(deletesAnswered) !== deletes) return;
+			if (get(deletesAnswered).count !== deletes) return;
 
 			// Backend returns array of workspace objects with name, uri, and is_default
 			if (Array.isArray(workspaceList)) {

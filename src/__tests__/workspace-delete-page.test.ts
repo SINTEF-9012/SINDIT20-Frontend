@@ -311,4 +311,34 @@ describe('deleting a workspace (F17.4)', () => {
 		await new Promise((r) => setTimeout(r, 20));
 		expect(container.querySelector('#workspace-ws-b')).toBeNull();
 	});
+
+	// Round 2 of !101
+	it('a page opened again while the delete runs holds switches, and drops the card when it is answered', async () => {
+		await openWorkspaces();
+		const answer = deferred<unknown>();
+		api.deleteWorkspace.mockReturnValue(answer.promise);
+		(await askToDelete('ws-b')).response!(true);
+		await waitFor(() => expect(api.deleteWorkspace).toHaveBeenCalled());
+
+		// Opened again: it lists ws-b, read before the delete was answered
+		cleanup();
+		({ container } = render(SessionHarness, {
+			props: { page: WorkspacesPage, onStates: (s: States) => (states = s) }
+		}));
+		await waitFor(() => expect(deleteButton('ws-b')).not.toBeNull());
+		const switchToB = container.querySelector<HTMLButtonElement>('#workspace-ws-b button')!;
+		expect(switchToB.disabled).toBe(true);
+		await fireEvent.click(switchToB);
+		expect(api.switchWorkspace).not.toHaveBeenCalled();
+
+		// Answered; reading the list again fails
+		api.listWorkspaces.mockRejectedValue(new ApiError('Bad Gateway', 502));
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		answer.resolve({ ...ws('DefaultWorkspace'), is_default: true });
+
+		await waitFor(() => expect(container.querySelector('#workspace-ws-b')).toBeNull());
+		await waitFor(() => expect(messages()).toContain('Failed to load workspaces'));
+		expect(container.querySelector('#workspace-ws-b')).toBeNull();
+		vi.restoreAllMocks();
+	});
 });
