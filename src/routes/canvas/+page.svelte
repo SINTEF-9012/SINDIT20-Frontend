@@ -15,7 +15,7 @@
 	import RightPanel from './RightPanel.svelte';
 	import { rightPanelState } from '$lib/stores';
 	import { get } from 'svelte/store';
-	import { JSONEditor, createValueSelection } from 'svelte-jsoneditor';
+	import { JSONEditor, Mode, createValueSelection } from 'svelte-jsoneditor';
 	import { logger } from '$lib/utils/logger';
 	import { modeCurrent } from '@skeletonlabs/skeleton';
 	import {
@@ -833,6 +833,33 @@
 		}
 	}
 
+	function inspectorShowsTable() {
+		return Boolean(jsonEditorElement?.querySelector('.jse-table-mode'));
+	}
+
+	// The path of the first column svelte-jsoneditor's table mode shows for an item: its
+	// columns flatten nested objects, so the first value in key order that isn't a non-empty
+	// object ([] for an item that isn't an object)
+	function firstTableColumn(item: unknown): string[] {
+		const first = (value: unknown, path: string[]): string[] | undefined => {
+			if (value === null || typeof value !== 'object' || Array.isArray(value)) return path;
+			for (const [key, nested] of Object.entries(value)) {
+				const found = first(nested, [...path, key]);
+				if (found) return found;
+			}
+			return undefined;
+		};
+		return first(item, []) ?? [];
+	}
+
+	// svelte-jsoneditor mounts the mode it switches to anew, with the selection the editor
+	// held: show the graph's selection as that mode shows one
+	function handleInspectorModeChange(mode: Mode) {
+		if (mode !== Mode.text && selectedNodesIds.length > 0) {
+			navigateToNodeInEditor(selectedNodesIds);
+		}
+	}
+
 	// Function to navigate to selected node in JSON editor
 	function navigateToNodeInEditor(selectedNodeIds: string[]) {
 		// Skip if editor is hidden or not initialized
@@ -878,9 +905,14 @@
 				// svelte-jsoneditor's paths hold array indices as strings; its selection matches
 				// them with ===, so a number would select nothing
 				const path = [String(nodeIndex)];
+				// The table mode highlights a selected cell only, not a row: select the row's
+				// first cell
+				if (inspectorShowsTable()) {
+					path.push(...firstTableColumn($backendNodesData[nodeIndex]));
+				}
 
-				// First, collapse all other nodes to clean up the view
-				if (jsonEditor.collapse) {
+				// First, collapse all other nodes to clean up the view (tree mode only)
+				if (jsonEditor.collapse && !inspectorShowsTable()) {
 					try {
 						// Collapse each item in the array except the one we want to expand
 						for (let i = 0; i < $backendNodesData.length; i++) {
@@ -894,7 +926,7 @@
 				}
 
 				// Expand the specific path to make it visible
-				if (jsonEditor.expand) {
+				if (jsonEditor.expand && !inspectorShowsTable()) {
 					jsonEditor.expand(path).catch(() => {});
 				}
 
@@ -2689,7 +2721,11 @@
 							</button>
 						</div>
 						<div class="json-editor {darkMode} flex-1 min-h-0" bind:this={jsonEditorElement}>
-							<JSONEditor bind:this={jsonEditor} bind:content />
+							<JSONEditor
+								bind:this={jsonEditor}
+								bind:content
+								onChangeMode={handleInspectorModeChange}
+							/>
 						</div>
 					</div>
 				</div>
