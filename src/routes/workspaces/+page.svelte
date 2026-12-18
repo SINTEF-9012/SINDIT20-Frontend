@@ -22,18 +22,26 @@
 		failureText,
 		loadFailureText,
 		isStaleResponse,
+		SessionRenewedError,
 		SignInChangedError
 	} from '$lib/errors';
 	import { get } from 'svelte/store';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
-	import { switchWorkspace, listWorkspaces } from '$apis/sindit-backend/workspace';
+	import { deleteWorkspace, switchWorkspace, listWorkspaces } from '$apis/sindit-backend/workspace';
 	import { WorkspaceExistsError } from '$apis/sindit-backend/create-only';
+	import { WorkspaceDeleteUnsupportedError } from '$apis/sindit-backend/workspace-delete';
+	import { confirmDialog } from '$lib/utils/confirm';
 	import { getCurrentWorkspace } from '$lib/utils';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
 	import { existingWorkspace, storedWorkspaceName } from '$lib/utils/workspace-name';
 	import LoadError from '$lib/components/load-error.svelte';
-	import { clearTabWorkspace, fitsHeader, setTabWorkspace } from '$lib/tab-workspace';
+	import {
+		clearTabWorkspace,
+		fitsHeader,
+		setTabWorkspace,
+		tabWorkspaceUri
+	} from '$lib/tab-workspace';
 
 	const toastState = getToastState();
 
@@ -310,6 +318,147 @@
 		}
 	}
 
+	// The workspace every account keeps: the backend never deletes it (409, backend B10.1)
+	const DEFAULT_WORKSPACE = 'DefaultWorkspace';
+	// The workspace being deleted ('' when none): one delete at a time
+	let deleting = '';
+	let destroyed = false;
+	onDestroy(() => (destroyed = true));
+
+	// Deleting a workspace (F17.4, backend B10.1): asks first, naming the workspace and what goes
+	function confirmDelete(workspace: Workspace) {
+		const scope = currentScope();
+		modalStore.trigger(
+			confirmDialog(
+				'Delete workspace?',
+				`Delete the workspace "${workspace.name}"? Its connections, AI models and dataspaces stop, its dataspace offers are withdrawn (contract agreements are kept) and its data is removed. Vault secrets are kept. This can't be undone.`,
+				'Delete',
+				() => {
+					// Not after a sign-out, a switch or leaving the page, nor while a delete runs
+					if (destroyed || !isCurrentScope(scope) || deleting || get(workspaceSwitching)) return;
+					const own =
+						workspace.name === get(selectedWorkspace) || workspace.uri === tabWorkspaceUri();
+					if (own) deleteOwnWorkspace(workspace);
+					else deleteOtherWorkspace(workspace);
+				}
+			)
+		);
+	}
+
+	/** Says why a delete failed; the list stays as it is. */
+	function deleteFailed(workspace: Workspace, err: unknown) {
+		if (err instanceof WorkspaceDeleteUnsupportedError) {
+			toastState.add('Not Supported', err.message, 'warning');
+			return;
+		}
+		if (err) console.error('Error deleting workspace:', err);
+		// The graph could not be reached: the workspace stays listed with its connections stopped
+		const again =
+			err instanceof ApiError && (err.statusCode === 503 || err.statusCode === 504)
+				? ' Its connections are stopped; delete it again to finish.'
+				: '';
+		toastState.add(
+			'Error',
+			`Failed to delete workspace "${workspace.name}": ${failureText(err)}${again}`,
+			'error'
+		);
+	}
+
+	/** Deletes a workspace that isn't the tab's: an ordinary write, the tab keeps its workspace. */
+	async function deleteOtherWorkspace(workspace: Workspace) {
+		const scope = currentScope();
+		deleting = workspace.name;
+		try {
+			await deleteWorkspace(workspace.name);
+			if (!isCurrentScope(scope)) return;
+			toastState.add(
+				'Workspace Deleted',
+				`Workspace "${workspace.name}" has been deleted.`,
+				'info'
+			);
+			if (!destroyed) await getWorkspaces();
+		} catch (err) {
+			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			deleteFailed(workspace, err);
+		} finally {
+			deleting = '';
+		}
+	}
+
+	/**
+	 * Deletes the tab's own workspace the way a switch runs (no write is sent meanwhile, it waits
+	 * for those sent before), and then moves the tab to the workspace the backend answers as the
+	 * account's current one, clearing the deleted one's data.
+	 */
+	async function deleteOwnWorkspace(workspace: Workspace) {
+		const previous = get(selectedWorkspace);
+		const login = currentLogin();
+		const token = beginWorkspaceSwitch();
+		let scope = currentScope();
+		deleting = workspace.name;
+		try {
+			await writesSettled();
+			if (!isCurrentScope(scope)) return;
+			const current = await deleteWorkspace(workspace.name, { duringSwitch: true });
+			if (!isCurrentScope(scope)) return;
+			session.reset('workspace');
+			const name = typeof current?.name === 'string' ? current.name : '';
+			const uri = typeof current?.uri === 'string' ? current.uri : '';
+			if (name && fitsHeader(uri)) {
+				setTabWorkspace(uri);
+				selectedWorkspace.set(name);
+				isWorkspaceSelected.set(true);
+				setWorkspaceUnconfirmed(false);
+			} else {
+				// No workspace in the answer: none is selected, and writes wait, until a lookup names
+				// the account's current one
+				clearTabWorkspace();
+				selectedWorkspace.set('');
+				isWorkspaceSelected.set(false);
+				setWorkspaceUnconfirmed(true);
+				scope = currentScope();
+				const active = await getCurrentWorkspace();
+				if (!active.name && !isCurrentScope(scope)) return;
+			}
+			scope = currentScope();
+			if (!destroyed) await getWorkspaces();
+			if (!isCurrentScope(scope)) return;
+			const now = get(selectedWorkspace);
+			toastState.add(
+				'Workspace Deleted',
+				`Workspace "${workspace.name}" has been deleted.${now ? ` This tab now uses "${now}".` : ''}`,
+				'info'
+			);
+		} catch (err) {
+			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
+			// The backend answered that nothing changed, or the request was not sent: the tab keeps
+			// its workspace and its data; the list is read again once the switch has ended
+			const unchanged =
+				err instanceof SignInChangedError ||
+				err instanceof SessionRenewedError ||
+				err instanceof WorkspaceDeleteUnsupportedError ||
+				(err instanceof ApiError &&
+					(err.statusCode === 403 || err.statusCode === 404 || err.statusCode === 409));
+			if (unchanged) {
+				refusedInScope = currentScope();
+				deleteFailed(workspace, err);
+				return;
+			}
+			// Maybe deleted, or partly (503/504): asks which workspace the tab has now (a deleted
+			// one is refused, and the tab falls back to the default)
+			const active = await settleFailedSwitch(previous, scope);
+			if (!isCurrentLogin(login)) return;
+			// Partly deleted: what was shown of it may be gone
+			if (active === previous && err instanceof ApiError && (err.statusCode ?? 0) >= 500) {
+				session.reset('workspace');
+			}
+			deleteFailed(workspace, err);
+		} finally {
+			endWorkspaceSwitch(token);
+			deleting = '';
+		}
+	}
+
 	// The session scope the list shown was loaded in (null: not loaded yet), and the sign-in
 	// the page opened in
 	let listScope: number | null = null;
@@ -459,20 +608,6 @@
 							</svg>
 							Create Workspace
 						</button>
-						<button
-							class="flex items-center gap-2 px-6 py-3 bg-slate-100 dark:bg-slate-700 text-slate-400 dark:text-slate-500 font-medium rounded-xl transition-all duration-200 cursor-not-allowed flex-1 sm:flex-none justify-center"
-							disabled
-						>
-							<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-								<path
-									stroke-linecap="round"
-									stroke-linejoin="round"
-									stroke-width="2"
-									d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-								></path>
-							</svg>
-							Delete
-						</button>
 					</div>
 				</div>
 			</div>
@@ -586,6 +721,27 @@
 									</button>
 								{/if}
 							</div>
+							<!-- Delete (F17.4): outside the card, so the card's first button stays its switch -->
+							{#if workspace.name !== DEFAULT_WORKSPACE}
+								<button
+									type="button"
+									class="absolute top-3 right-3 p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
+									aria-label={`Delete workspace ${workspace.name}`}
+									title="Delete workspace"
+									data-delete-workspace={workspace.name}
+									disabled={$workspaceSwitching || deleting !== ''}
+									on:click={() => confirmDelete(workspace)}
+								>
+									<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+										<path
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											stroke-width="2"
+											d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+										></path>
+									</svg>
+								</button>
+							{/if}
 						</div>
 					{/each}
 				</div>

@@ -225,6 +225,9 @@ describe('proxy allowlist (FE-08)', () => {
 		['DELETE', 'vault/path'],
 		['DELETE', 'vault'],
 		['DELETE', 'vault/secret/other'],
+		['DELETE', 'ws'],
+		['DELETE', 'ws/workspace/other'],
+		['DELETE', 'ws/list'],
 		['PUT', 'vault/secret'],
 		['POST', 'metamodel/search_unit'],
 		['POST', 'health/live'],
@@ -252,6 +255,20 @@ describe('proxy allowlist (FE-08)', () => {
 		expect(JSON.parse(sent.body as string)).toEqual({ secret_path: 'made-up/path' });
 		expect(log.mock.calls.flat().join('\n')).not.toContain('made-up');
 		log.mockRestore();
+	});
+
+	// F17.4: the workspace to delete is in the body, which reaches the backend; no query is added
+	it('forwards DELETE ws/workspace with its body and no query', async () => {
+		const { res, backendFetch } = await throughProxy('DELETE', '/api/proxy?endpoint=ws/workspace', {
+			body: JSON.stringify({ workspace: 'line-9' }),
+			headers: { 'x-sindit-sign-in': OWN_SIGN_IN }
+		});
+
+		expect(res.status).toBe(200);
+		expect(backendUrl(backendFetch)).toBe(`${BACKEND}/ws/workspace`);
+		const sent = backendFetch.mock.calls[0][1] as RequestInit;
+		expect(sent.method).toBe('DELETE');
+		expect(JSON.parse(sent.body as string)).toEqual({ workspace: 'line-9' });
 	});
 
 	it('still asks for a session before forwarding an allowed path', async () => {
@@ -319,7 +336,8 @@ describe('proxy forwards every call the frontend makes (FE-08)', () => {
 		['vault.deleteSecret', () => vault.deleteSecret('a/b', OWN_SIGN_IN)],
 		['workspace.getWorkspace', () => workspace.getWorkspace()],
 		['workspace.listWorkspaces', () => workspace.listWorkspaces()],
-		['workspace.switchWorkspace', () => workspace.switchWorkspace(NODE_URI)]
+		['workspace.switchWorkspace', () => workspace.switchWorkspace(NODE_URI)],
+		['workspace.deleteWorkspace', () => workspace.deleteWorkspace('line-9')]
 	];
 
 	it('covers every exported API client function', () => {

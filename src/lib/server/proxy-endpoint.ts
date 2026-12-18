@@ -18,8 +18,9 @@ const ALLOWED: Record<string, readonly string[]> = {
 
 /** Reached with a session, these exact paths only (no paths below them). */
 const EXACT: Record<string, ReadonlySet<string>> = {
-	// Deletes a secret of the caller's own vault; the path goes in the body (F9.4, backend B6.13)
-	DELETE: new Set(['vault/secret'])
+	// Deletes a secret of the caller's own vault; the path goes in the body (F9.4, backend B6.13).
+	// Deletes one of the caller's workspaces, named in the body (F17.4, backend B10.1)
+	DELETE: new Set(['vault/secret', 'ws/workspace'])
 };
 
 // Plain path segments only: no '.', '..', empty segments, '%', ':', '\', '?', '#' or spaces.
