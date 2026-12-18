@@ -15,7 +15,7 @@
 	import RightPanel from './RightPanel.svelte';
 	import { rightPanelState } from '$lib/stores';
 	import { get } from 'svelte/store';
-	import { JSONEditor, createValueSelection } from 'svelte-jsoneditor';
+	import { JSONEditor, Mode, createValueSelection } from 'svelte-jsoneditor';
 	import { logger } from '$lib/utils/logger';
 	import { modeCurrent } from '@skeletonlabs/skeleton';
 	import {
@@ -165,6 +165,8 @@
 	let jsonEditor: JSONEditor | null = null;
 	// The element around it, to reach the mode it shows
 	let jsonEditorElement: HTMLElement | null = null;
+	// The scroll to a selection, which waits a moment for the editor to render it
+	let inspectorScroll: ReturnType<typeof setTimeout> | undefined;
 
 	// JSON Editor state (must be declared before subscriptions)
 	let showJSONEditor = true;
@@ -833,8 +835,48 @@
 		}
 	}
 
+	function inspectorShowsTable() {
+		return Boolean(jsonEditorElement?.querySelector('.jse-table-mode'));
+	}
+
+	// The items the inspector shows: the editor's document, which its sort (a table header, the
+	// tree's sort) or an edit may have reordered; the loaded nodes if it holds none
+	function inspectorItems(): unknown[] {
+		try {
+			const shown = typeof jsonEditor?.get === 'function' ? jsonEditor.get() : undefined;
+			const json = shown && 'json' in shown ? shown.json : shown && JSON.parse(shown.text);
+			if (Array.isArray(json)) return json;
+		} catch {
+			// text that isn't JSON (being edited in text mode)
+		}
+		return $backendNodesData;
+	}
+
+	// svelte-jsoneditor mounts the mode it switches to anew, with the selection the editor
+	// held: show the graph's selection as that mode shows one. A tree mounted with the whole
+	// document expands all of it (under 10 KB): collapse it to the root first, as on first load.
+	async function handleInspectorModeChange(mode: Mode) {
+		// a scroll waiting for the mode shown before would open its path in this one
+		clearTimeout(inspectorScroll);
+		if (mode === Mode.text) return;
+		if (mode === Mode.tree && jsonEditor) {
+			try {
+				await jsonEditor.collapse([], true);
+				await jsonEditor.expand([]);
+			} catch (error) {
+				logger.error('Could not collapse the Data Inspector', error);
+			}
+		}
+		if (selectedNodesIds.length > 0) {
+			// the tree has just been collapsed: no need to collapse each item again
+			navigateToNodeInEditor(selectedNodesIds, false);
+		}
+	}
+
 	// Function to navigate to selected node in JSON editor
-	function navigateToNodeInEditor(selectedNodeIds: string[]) {
+	function navigateToNodeInEditor(selectedNodeIds: string[], collapseOthers = true) {
+		// A scroll to the selection before would undo this one (or open a deselected node)
+		clearTimeout(inspectorScroll);
 		// Skip if editor is hidden or not initialized
 		if (!showJSONEditor) {
 			return;
@@ -866,24 +908,30 @@
 			// Get the first selected node ID
 			const selectedId = selectedNodeIds[0];
 
-			// Find the node in backendNodesData array
-			const nodeIndex = $backendNodesData.findIndex((entry) => {
-				const node = entry as { uri?: string };
+			// Find the node in the document the inspector shows
+			const items = inspectorItems();
+			const nodeIndex = items.findIndex((entry) => {
+				// an edit in the inspector can leave entries that aren't nodes
+				const uri = (entry as { uri?: unknown } | null)?.uri;
+				if (typeof uri !== 'string') return false;
 				// Match by URI without the backend base URL
-				const nodeId = node.uri ? getNodeIdFromBackendUri(node.uri) : null;
-				return nodeId === selectedId || node.uri === selectedId;
+				return getNodeIdFromBackendUri(uri) === selectedId || uri === selectedId;
 			});
 
 			if (nodeIndex !== -1) {
 				// svelte-jsoneditor's paths hold array indices as strings; its selection matches
 				// them with ===, so a number would select nothing
 				const path = [String(nodeIndex)];
+				// The table mode highlights a selected cell only, not a row: select the row's
+				// uri, a column every node has (the table finds its columns in a sample of rows)
+				const table = inspectorShowsTable();
+				if (table) path.push('uri');
 
-				// First, collapse all other nodes to clean up the view
-				if (jsonEditor.collapse) {
+				// First, collapse all other nodes to clean up the view (tree mode only)
+				if (jsonEditor.collapse && !table && collapseOthers) {
 					try {
 						// Collapse each item in the array except the one we want to expand
-						for (let i = 0; i < $backendNodesData.length; i++) {
+						for (let i = 0; i < items.length; i++) {
 							if (i !== nodeIndex) {
 								jsonEditor.collapse([String(i)]).catch(() => {});
 							}
@@ -894,7 +942,7 @@
 				}
 
 				// Expand the specific path to make it visible
-				if (jsonEditor.expand) {
+				if (jsonEditor.expand && !table) {
 					jsonEditor.expand(path).catch(() => {});
 				}
 
@@ -906,7 +954,7 @@
 				}
 
 				// Finally scroll to it with a small delay to ensure DOM is updated
-				setTimeout(() => {
+				inspectorScroll = setTimeout(() => {
 					// The editor is gone if the page (or the inspector) closed meanwhile
 					if (jsonEditor?.scrollTo) {
 						jsonEditor.scrollTo(path).catch(() => {});
@@ -2417,6 +2465,7 @@
 		unsubscribeSelection();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
+		clearTimeout(inspectorScroll);
 		if (layoutFallback) clearTimeout(layoutFallback);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
 		const canvas = canvasRef;
@@ -2689,7 +2738,11 @@
 							</button>
 						</div>
 						<div class="json-editor {darkMode} flex-1 min-h-0" bind:this={jsonEditorElement}>
-							<JSONEditor bind:this={jsonEditor} bind:content />
+							<JSONEditor
+								bind:this={jsonEditor}
+								bind:content
+								onChangeMode={handleInspectorModeChange}
+							/>
 						</div>
 					</div>
 				</div>
@@ -3136,6 +3189,14 @@
 		flex: 1;
 		min-height: 0;
 		background: transparent;
+	}
+
+	/* The table view highlights the selected cell only: show its row as selected too */
+	.json-editor
+		:global(
+			.jse-table-mode .jse-contents .jse-table-row:has(.jse-selected-value) > .jse-table-cell
+		) {
+		background: var(--jse-selection-background-inactive-color, #e8e8e8);
 	}
 
 	.canvas-container {
