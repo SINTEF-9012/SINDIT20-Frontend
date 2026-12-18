@@ -10,7 +10,8 @@ import {
 	selectedWorkspace
 } from '$lib/stores';
 
-// F17.1: the canvas's Data Inspector in table mode. The inspector is svelte-jsoneditor's real JSONEditor (a stand-in that records calls
+// F17.1 and F17.2: the canvas's Data Inspector in table mode, and after a switch between its
+// modes. The inspector is svelte-jsoneditor's real JSONEditor (a stand-in that records calls
 // can't tell whether the editor honours them).
 
 vi.mock('../routes/canvas/RightPanel.svelte', async () => import('./harness/Empty.svelte'));
@@ -43,6 +44,11 @@ const highlightedRows = () =>
 		.filter((row) => row.querySelector('.jse-selected-value'))
 		.map((row) => row.querySelector('.jse-table-cell-gutter')!.textContent!.trim());
 const highlighted = () => inspector().querySelectorAll('[class*="jse-selected"]').length;
+// the JSON pointers of the tree's expanded objects and arrays
+const expanded = () =>
+	[...inspector().querySelectorAll('.jse-json-node.jse-expanded')].map((node) =>
+		decodeURIComponent(node.getAttribute('data-path')!)
+	);
 const showMode = async (mode: 'tree' | 'table') => {
 	const button = [...container.querySelectorAll<HTMLButtonElement>('.json-editor button')].find(
 		(b) => b.textContent!.trim() === mode
@@ -118,5 +124,37 @@ describe('canvas Data Inspector in table mode, real editor (F17.1)', () => {
 		await waitFor(() => expect(highlighted()).toBeGreaterThan(0));
 		await showMode('table');
 		await waitFor(() => expect(highlightedRows()).toEqual(['2']));
+	});
+});
+
+describe('canvas Data Inspector after a switch from table to tree, real editor (F17.2)', () => {
+	it("expands only the selected node's path", async () => {
+		await openCanvas();
+		selectedNodes.set([`${BASE}ws/b`]);
+		await waitFor(() => expect(expanded()).toEqual(['', '/1']));
+		await showMode('table');
+		await showMode('tree');
+		await waitFor(() => expect(expanded()).toEqual(['', '/1']));
+		// and still highlights it
+		expect(highlighted()).toBeGreaterThan(0);
+	});
+
+	it('shows a selected node past the first 100', async () => {
+		await openCanvas(Array.from({ length: 101 }, (_, i) => `ws/n${i}`));
+		selectedNodes.set([`${BASE}ws/n100`]);
+		await waitFor(() => expect(expanded()).toEqual(['', '/100']));
+		await showMode('table');
+		await showMode('tree');
+		await waitFor(() => expect(expanded()).toEqual(['', '/100']));
+		expect(inspector().textContent).toContain('Asset ws/n100');
+		expect(highlighted()).toBeGreaterThan(0);
+	});
+
+	it('expands no item when nothing is selected', async () => {
+		await openCanvas();
+		expect(expanded()).toEqual(['']);
+		await showMode('table');
+		await showMode('tree');
+		await waitFor(() => expect(expanded()).toEqual(['']));
 	});
 });

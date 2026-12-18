@@ -853,9 +853,19 @@
 	}
 
 	// svelte-jsoneditor mounts the mode it switches to anew, with the selection the editor
-	// held: show the graph's selection as that mode shows one
-	function handleInspectorModeChange(mode: Mode) {
-		if (mode !== Mode.text && selectedNodesIds.length > 0) {
+	// held: show the graph's selection as that mode shows one. A tree mounted with the whole
+	// document expands all of it (under 10 KB): collapse it to the root first, as on first load.
+	async function handleInspectorModeChange(mode: Mode) {
+		if (mode === Mode.text) return;
+		if (mode === Mode.tree && jsonEditor) {
+			try {
+				await jsonEditor.collapse([], true);
+				await jsonEditor.expand([]);
+			} catch (error) {
+				logger.error('Could not collapse the Data Inspector', error);
+			}
+		}
+		if (selectedNodesIds.length > 0) {
 			navigateToNodeInEditor(selectedNodesIds);
 		}
 	}
