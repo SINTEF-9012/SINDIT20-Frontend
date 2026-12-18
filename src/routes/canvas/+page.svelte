@@ -3174,6 +3174,14 @@
 		background: transparent;
 	}
 
+	/* The table view highlights the selected cell only: show its row as selected too */
+	.json-editor
+		:global(
+			.jse-table-mode .jse-contents .jse-table-row:has(.jse-selected-value) > .jse-table-cell
+		) {
+		background: var(--jse-selection-background-inactive-color, #e8e8e8);
+	}
+
 	.canvas-container {
 		position: relative;
 		overflow: hidden;
