@@ -165,6 +165,8 @@
 	let jsonEditor: JSONEditor | null = null;
 	// The element around it, to reach the mode it shows
 	let jsonEditorElement: HTMLElement | null = null;
+	// The scroll to a selection, which waits a moment for the editor to render it
+	let inspectorScroll: ReturnType<typeof setTimeout> | undefined;
 
 	// JSON Editor state (must be declared before subscriptions)
 	let showJSONEditor = true;
@@ -837,25 +839,25 @@
 		return Boolean(jsonEditorElement?.querySelector('.jse-table-mode'));
 	}
 
-	// The path of the first column svelte-jsoneditor's table mode shows for an item: its
-	// columns flatten nested objects, so the first value in key order that isn't a non-empty
-	// object ([] for an item that isn't an object)
-	function firstTableColumn(item: unknown): string[] {
-		const first = (value: unknown, path: string[]): string[] | undefined => {
-			if (value === null || typeof value !== 'object' || Array.isArray(value)) return path;
-			for (const [key, nested] of Object.entries(value)) {
-				const found = first(nested, [...path, key]);
-				if (found) return found;
-			}
-			return undefined;
-		};
-		return first(item, []) ?? [];
+	// The items the inspector shows: the editor's document, which its sort (a table header, the
+	// tree's sort) or an edit may have reordered; the loaded nodes if it holds none
+	function inspectorItems(): unknown[] {
+		try {
+			const shown = typeof jsonEditor?.get === 'function' ? jsonEditor.get() : undefined;
+			const json = shown && 'json' in shown ? shown.json : shown && JSON.parse(shown.text);
+			if (Array.isArray(json)) return json;
+		} catch {
+			// text that isn't JSON (being edited in text mode)
+		}
+		return $backendNodesData;
 	}
 
 	// svelte-jsoneditor mounts the mode it switches to anew, with the selection the editor
 	// held: show the graph's selection as that mode shows one. A tree mounted with the whole
 	// document expands all of it (under 10 KB): collapse it to the root first, as on first load.
 	async function handleInspectorModeChange(mode: Mode) {
+		// a scroll waiting for the mode shown before would open its path in this one
+		clearTimeout(inspectorScroll);
 		if (mode === Mode.text) return;
 		if (mode === Mode.tree && jsonEditor) {
 			try {
@@ -866,12 +868,15 @@
 			}
 		}
 		if (selectedNodesIds.length > 0) {
-			navigateToNodeInEditor(selectedNodesIds);
+			// the tree has just been collapsed: no need to collapse each item again
+			navigateToNodeInEditor(selectedNodesIds, false);
 		}
 	}
 
 	// Function to navigate to selected node in JSON editor
-	function navigateToNodeInEditor(selectedNodeIds: string[]) {
+	function navigateToNodeInEditor(selectedNodeIds: string[], collapseOthers = true) {
+		// A scroll to the selection before would undo this one (or open a deselected node)
+		clearTimeout(inspectorScroll);
 		// Skip if editor is hidden or not initialized
 		if (!showJSONEditor) {
 			return;
@@ -903,8 +908,9 @@
 			// Get the first selected node ID
 			const selectedId = selectedNodeIds[0];
 
-			// Find the node in backendNodesData array
-			const nodeIndex = $backendNodesData.findIndex((entry) => {
+			// Find the node in the document the inspector shows
+			const items = inspectorItems();
+			const nodeIndex = items.findIndex((entry) => {
 				const node = entry as { uri?: string };
 				// Match by URI without the backend base URL
 				const nodeId = node.uri ? getNodeIdFromBackendUri(node.uri) : null;
@@ -916,16 +922,15 @@
 				// them with ===, so a number would select nothing
 				const path = [String(nodeIndex)];
 				// The table mode highlights a selected cell only, not a row: select the row's
-				// first cell
-				if (inspectorShowsTable()) {
-					path.push(...firstTableColumn($backendNodesData[nodeIndex]));
-				}
+				// uri, a column every node has (the table finds its columns in a sample of rows)
+				const table = inspectorShowsTable();
+				if (table) path.push('uri');
 
 				// First, collapse all other nodes to clean up the view (tree mode only)
-				if (jsonEditor.collapse && !inspectorShowsTable()) {
+				if (jsonEditor.collapse && !table && collapseOthers) {
 					try {
 						// Collapse each item in the array except the one we want to expand
-						for (let i = 0; i < $backendNodesData.length; i++) {
+						for (let i = 0; i < items.length; i++) {
 							if (i !== nodeIndex) {
 								jsonEditor.collapse([String(i)]).catch(() => {});
 							}
@@ -936,7 +941,7 @@
 				}
 
 				// Expand the specific path to make it visible
-				if (jsonEditor.expand && !inspectorShowsTable()) {
+				if (jsonEditor.expand && !table) {
 					jsonEditor.expand(path).catch(() => {});
 				}
 
@@ -948,7 +953,7 @@
 				}
 
 				// Finally scroll to it with a small delay to ensure DOM is updated
-				setTimeout(() => {
+				inspectorScroll = setTimeout(() => {
 					// The editor is gone if the page (or the inspector) closed meanwhile
 					if (jsonEditor?.scrollTo) {
 						jsonEditor.scrollTo(path).catch(() => {});
@@ -2459,6 +2464,7 @@
 		unsubscribeSelection();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
+		clearTimeout(inspectorScroll);
 		if (layoutFallback) clearTimeout(layoutFallback);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
 		const canvas = canvasRef;

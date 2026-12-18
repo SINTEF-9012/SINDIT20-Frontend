@@ -43,6 +43,17 @@ const highlightedRows = () =>
 	[...inspector().querySelectorAll('.jse-table-row')]
 		.filter((row) => row.querySelector('.jse-selected-value'))
 		.map((row) => row.querySelector('.jse-table-cell-gutter')!.textContent!.trim());
+// the uri shown in each table row with a highlighted cell
+const highlightedUris = () =>
+	[...inspector().querySelectorAll('.jse-table-row')]
+		.filter((row) => row.querySelector('.jse-selected-value'))
+		.map((row) => row.querySelector('td.jse-table-cell')!.textContent!.trim());
+const sortBy = async (column: string) => {
+	const header = [...inspector().querySelectorAll<HTMLElement>('.jse-column-header')].find((h) =>
+		h.textContent!.trim().startsWith(column)
+	)!;
+	await fireEvent.click(header);
+};
 const highlighted = () => inspector().querySelectorAll('[class*="jse-selected"]').length;
 // the JSON pointers of the tree's expanded objects and arrays
 const expanded = () =>
@@ -118,6 +129,20 @@ describe('canvas Data Inspector in table mode, real editor (F17.1)', () => {
 		await waitFor(() => expect(highlighted()).toBe(0));
 	});
 
+	it('highlights the node selected, not the row at its index, once the table is sorted', async () => {
+		// jsdom has none; the table scrolls to the top after sorting
+		Element.prototype.scrollTo ??= () => {};
+		await openCanvas(['ws/c', 'ws/a', 'ws/b']);
+		await showMode('table');
+		await sortBy('label');
+		await waitFor(() => expect(inspector().textContent).toMatch(/ws\/a.*ws\/b.*ws\/c/s));
+		selectedNodes.set([`${BASE}ws/b`]);
+		await waitFor(() => expect(highlightedUris()).toEqual([`${BASE}ws/b`]));
+		// and the tree shown next opens that node, now at index 1
+		await showMode('tree');
+		await waitFor(() => expect(expanded()).toEqual(['', '/1']));
+	});
+
 	it('highlights the row of a node selected before the table is shown', async () => {
 		await openCanvas();
 		selectedNodes.set([`${BASE}ws/c`]);
@@ -148,6 +173,17 @@ describe('canvas Data Inspector after a switch from table to tree, real editor (
 		await waitFor(() => expect(expanded()).toEqual(['', '/100']));
 		expect(inspector().textContent).toContain('Asset ws/n100');
 		expect(highlighted()).toBeGreaterThan(0);
+	});
+
+	it('keeps the tree collapsed when a node was deselected in the table just before', async () => {
+		await openCanvas();
+		await showMode('table');
+		selectedNodes.set([`${BASE}ws/b`]);
+		selectedNodes.set([]);
+		await showMode('tree');
+		// past the page's delayed scroll to a selection (100 ms)
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(expanded()).toEqual(['']);
 	});
 
 	it('expands no item when nothing is selected', async () => {
