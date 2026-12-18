@@ -16,3 +16,22 @@ export class WorkspaceDeleteUnsupportedError extends ApiError {
 		super(DELETE_UNSUPPORTED_MESSAGE, status, endpoint);
 	}
 }
+
+/**
+ * The backend's texts for a delete that stopped because the knowledge graph could not be reached
+ * (503, 504; backend errors.py): the workspace stays listed with its connections stopped, and
+ * deleting it again finishes it.
+ */
+const GRAPH_UNREACHABLE: ReadonlySet<string> = new Set([
+	'The knowledge graph is not available',
+	'The knowledge graph did not answer in time'
+]);
+
+/** Whether a failed delete stopped part way, as the backend says (see GRAPH_UNREACHABLE). */
+export function isPartialDelete(err: unknown): boolean {
+	return (
+		err instanceof ApiError &&
+		(err.statusCode === 503 || err.statusCode === 504) &&
+		GRAPH_UNREACHABLE.has(err.message)
+	);
+}

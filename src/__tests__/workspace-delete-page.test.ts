@@ -45,6 +45,22 @@ const toasts = () => get(states.toastState.toasts);
 const deleteButton = (name: string) =>
 	container.querySelector<HTMLButtonElement>(`[data-delete-workspace="${name}"]`);
 
+/** A promise the test settles. */
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+const messages = () =>
+	toasts()
+		.map((t) => t.message)
+		.join('\n');
+
 /** Opens the page with ws-a as the tab's workspace and a node of it loaded. */
 async function openWorkspaces() {
 	({ container } = render(SessionHarness, {
@@ -133,7 +149,7 @@ describe('deleting a workspace (F17.4)', () => {
 
 	it("deleting the tab's own workspace moves the tab to the one answered, as a switch", async () => {
 		await openWorkspaces();
-		const answer = Promise.withResolvers<unknown>();
+		const answer = deferred<unknown>();
 		api.deleteWorkspace.mockReturnValue(answer.promise);
 		api.listWorkspaces.mockResolvedValue([ws('DefaultWorkspace'), ws('ws-b')]);
 
@@ -197,8 +213,9 @@ describe('deleting a workspace (F17.4)', () => {
 		vi.restoreAllMocks();
 	});
 
-	it("a 409 to the tab's own workspace keeps the tab and its data", async () => {
+	it("a 409 to the tab's own workspace keeps the tab, its data and the list", async () => {
 		await openWorkspaces();
+		const lists = api.listWorkspaces.mock.calls.length;
 		api.deleteWorkspace.mockRejectedValue(new ApiError('DefaultWorkspace cannot be deleted', 409));
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -212,9 +229,86 @@ describe('deleting a workspace (F17.4)', () => {
 			).toContain('DefaultWorkspace cannot be deleted')
 		);
 		await waitFor(() => expect(get(workspaceSwitching)).toBe(false));
+		await new Promise((r) => setTimeout(r, 20));
+		expect(api.listWorkspaces.mock.calls.length).toBe(lists);
 		expect(get(selectedWorkspace)).toBe('ws-a');
 		expect(tabWorkspaceUri()).toBe('http://sindit#ws-a');
 		expect(get(states.nodesState.visualizableNodes)).toHaveLength(1);
 		vi.restoreAllMocks();
+	});
+
+	// Round 1 of !101
+	it("a 503 of the proxy (not the backend's graph text) says its reason only", async () => {
+		await openWorkspaces();
+		api.deleteWorkspace.mockRejectedValue(
+			new ApiError('The sign-in service is unavailable. Please try again later.', 503)
+		);
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		(await askToDelete('ws-b')).response!(true);
+
+		await waitFor(() => expect(messages()).toContain('The sign-in service is unavailable'));
+		expect(messages()).not.toContain('connections are stopped');
+		vi.restoreAllMocks();
+	});
+
+	it('switching and creating wait while a delete runs', async () => {
+		await openWorkspaces();
+		const answer = deferred<unknown>();
+		api.deleteWorkspace.mockReturnValue(answer.promise);
+
+		(await askToDelete('ws-b')).response!(true);
+		await waitFor(() => expect(api.deleteWorkspace).toHaveBeenCalled());
+
+		const switchToB = container.querySelector<HTMLButtonElement>('#workspace-ws-b button')!;
+		expect(switchToB.disabled).toBe(true);
+		await fireEvent.click(switchToB);
+		expect(api.switchWorkspace).not.toHaveBeenCalled();
+		const create = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Create Workspace')
+		)!;
+		expect(create.disabled).toBe(true);
+
+		answer.resolve({ ...ws('DefaultWorkspace'), is_default: true });
+		await waitFor(() => expect(switchToB.isConnected && switchToB.disabled).toBe(false));
+	});
+
+	it('drops the deleted workspace from the list even if reading the list again fails', async () => {
+		await openWorkspaces();
+		api.listWorkspaces.mockRejectedValue(new ApiError('Bad Gateway', 502));
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		(await askToDelete('ws-b')).response!(true);
+
+		await waitFor(() => expect(container.querySelector('#workspace-ws-b')).toBeNull());
+		await waitFor(() => expect(messages()).toContain('Failed to load workspaces'));
+		expect(container.querySelector('#workspace-ws-b')).toBeNull();
+		vi.restoreAllMocks();
+	});
+
+	it('a page opened again while the delete ran reads the list again and drops an older read', async () => {
+		await openWorkspaces();
+		const answer = deferred<unknown>();
+		api.deleteWorkspace.mockReturnValue(answer.promise);
+		(await askToDelete('ws-b')).response!(true);
+		await waitFor(() => expect(api.deleteWorkspace).toHaveBeenCalled());
+
+		// The user leaves and opens Workspaces again; its first read is still under way
+		cleanup();
+		const firstRead = deferred<unknown>();
+		api.listWorkspaces.mockReturnValueOnce(firstRead.promise);
+		api.listWorkspaces.mockResolvedValue([ws('DefaultWorkspace'), ws('ws-a')]);
+		({ container } = render(SessionHarness, {
+			props: { page: WorkspacesPage, onStates: (s: States) => (states = s) }
+		}));
+		const reads = api.listWorkspaces.mock.calls.length;
+
+		answer.resolve({ ...ws('DefaultWorkspace'), is_default: true });
+		await waitFor(() => expect(api.listWorkspaces.mock.calls.length).toBe(reads + 1));
+		await waitFor(() => expect(deleteButton('ws-a')).not.toBeNull());
+		// The read sent before the delete was answered still lists it
+		firstRead.resolve(listed);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(container.querySelector('#workspace-ws-b')).toBeNull();
 	});
 });

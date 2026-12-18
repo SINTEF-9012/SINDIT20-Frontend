@@ -1,3 +1,10 @@
+<script context="module" lang="ts">
+	import { writable } from 'svelte/store';
+	// Workspace deletes answered in this tab (F17.4): a list read before one is out of date, also
+	// in a page opened again while the delete ran
+	const deletesAnswered = writable(0);
+</script>
+
 <script lang="ts">
 	import type { Workspace } from '$lib/types';
 	import type { ModalSettings } from '@skeletonlabs/skeleton';
@@ -30,7 +37,10 @@
 	import { isWorkspaceSelected, selectedWorkspace } from '$lib/stores';
 	import { deleteWorkspace, switchWorkspace, listWorkspaces } from '$apis/sindit-backend/workspace';
 	import { WorkspaceExistsError } from '$apis/sindit-backend/create-only';
-	import { WorkspaceDeleteUnsupportedError } from '$apis/sindit-backend/workspace-delete';
+	import {
+		WorkspaceDeleteUnsupportedError,
+		isPartialDelete
+	} from '$apis/sindit-backend/workspace-delete';
 	import { confirmDialog } from '$lib/utils/confirm';
 	import { getCurrentWorkspace } from '$lib/utils';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
@@ -87,7 +97,8 @@
 	// this tab's workspace and the default that new tabs start in (`POST /ws/switch`); other
 	// open tabs keep theirs (X-06).
 	async function selectWorkspace(workspace: Workspace) {
-		if (get(workspaceSwitching)) return;
+		// Not while a delete runs: a switch to the workspace being deleted would create it again
+		if (get(workspaceSwitching) || deleting) return;
 		// The tab names its workspace in each request's header: one that doesn't fit there
 		// can't be the tab's (the switch is not sent)
 		if (!fitsHeader(workspace.uri)) {
@@ -180,7 +191,7 @@
 	 * use, the list or the switch failed): the dialog stays open.
 	 */
 	async function createWorkspace(workspaceName: string): Promise<boolean> {
-		if (get(workspaceSwitching)) return false;
+		if (get(workspaceSwitching) || deleting) return false;
 		// The backend switches to a workspace of that name (also one it stores the same way)
 		// if there is one: checked against the latest list first, so nothing is opened
 		// instead of created (FE-36)
@@ -213,7 +224,7 @@
 			);
 			return false;
 		}
-		if (get(workspaceSwitching)) return false;
+		if (get(workspaceSwitching) || deleting) return false;
 		const previous = get(selectedWorkspace);
 		const login = currentLogin();
 		const token = beginWorkspaceSwitch();
@@ -325,6 +336,22 @@
 	let destroyed = false;
 	onDestroy(() => (destroyed = true));
 
+	// A delete answered (here, or in this page before it was opened again): the list is read again
+	let seenDeletes = get(deletesAnswered);
+	onDestroy(
+		deletesAnswered.subscribe((count) => {
+			if (count === seenDeletes) return;
+			seenDeletes = count;
+			if (listScope !== null && isCurrentLogin(pageLogin)) getWorkspaces();
+		})
+	);
+
+	/** A delete answered 200: the workspace is gone from the list at once, and it is read again. */
+	function deleted(workspace: Workspace) {
+		workspaces = workspaces.filter((w) => w.name !== workspace.name);
+		deletesAnswered.update((count) => count + 1);
+	}
+
 	// Deleting a workspace (F17.4, backend B10.1): asks first, naming the workspace and what goes
 	function confirmDelete(workspace: Workspace) {
 		const scope = currentScope();
@@ -352,11 +379,11 @@
 			return;
 		}
 		if (err) console.error('Error deleting workspace:', err);
-		// The graph could not be reached: the workspace stays listed with its connections stopped
-		const again =
-			err instanceof ApiError && (err.statusCode === 503 || err.statusCode === 504)
-				? ' Its connections are stopped; delete it again to finish.'
-				: '';
+		// The backend could not reach the graph: the workspace stays listed with its connections
+		// stopped. Not for other 503/504s (the proxy's own: not sent, or the outcome unknown)
+		const again = isPartialDelete(err)
+			? ' Its connections are stopped; delete it again to finish.'
+			: '';
 		toastState.add(
 			'Error',
 			`Failed to delete workspace "${workspace.name}": ${failureText(err)}${again}`,
@@ -371,12 +398,12 @@
 		try {
 			await deleteWorkspace(workspace.name);
 			if (!isCurrentScope(scope)) return;
+			deleted(workspace);
 			toastState.add(
 				'Workspace Deleted',
 				`Workspace "${workspace.name}" has been deleted.`,
 				'info'
 			);
-			if (!destroyed) await getWorkspaces();
 		} catch (err) {
 			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
 			deleteFailed(workspace, err);
@@ -401,6 +428,7 @@
 			if (!isCurrentScope(scope)) return;
 			const current = await deleteWorkspace(workspace.name, { duringSwitch: true });
 			if (!isCurrentScope(scope)) return;
+			workspaces = workspaces.filter((w) => w.name !== workspace.name);
 			session.reset('workspace');
 			const name = typeof current?.name === 'string' ? current.name : '';
 			const uri = typeof current?.uri === 'string' ? current.uri : '';
@@ -420,9 +448,8 @@
 				const active = await getCurrentWorkspace();
 				if (!active.name && !isCurrentScope(scope)) return;
 			}
-			scope = currentScope();
-			if (!destroyed) await getWorkspaces();
-			if (!isCurrentScope(scope)) return;
+			// Read again with the tab's new workspace
+			deleted(workspace);
 			const now = get(selectedWorkspace);
 			toastState.add(
 				'Workspace Deleted',
@@ -432,7 +459,7 @@
 		} catch (err) {
 			if (isStaleResponse(err) || err instanceof AuthError || !isCurrentScope(scope)) return;
 			// The backend answered that nothing changed, or the request was not sent: the tab keeps
-			// its workspace and its data; the list is read again once the switch has ended
+			// its workspace, its data and the list shown
 			const unchanged =
 				err instanceof SignInChangedError ||
 				err instanceof SessionRenewedError ||
@@ -440,7 +467,7 @@
 				(err instanceof ApiError &&
 					(err.statusCode === 403 || err.statusCode === 404 || err.statusCode === 409));
 			if (unchanged) {
-				refusedInScope = currentScope();
+				keepListInScope = currentScope();
 				deleteFailed(workspace, err);
 				return;
 			}
@@ -449,7 +476,7 @@
 			const active = await settleFailedSwitch(previous, scope);
 			if (!isCurrentLogin(login)) return;
 			// Partly deleted: what was shown of it may be gone
-			if (active === previous && err instanceof ApiError && (err.statusCode ?? 0) >= 500) {
+			if (active === previous && isPartialDelete(err)) {
 				session.reset('workspace');
 			}
 			deleteFailed(workspace, err);
@@ -473,9 +500,18 @@
 	// The scope of a switch or create the backend refused (a 409 or 403, F13.2): nothing
 	// switched, so which workspace is active is what it was before; only the list is read again
 	let refusedInScope: number | null = null;
+	// The scope of a delete of the tab's own workspace that changed nothing (F17.4): the list
+	// shown stays as it is
+	let keepListInScope: number | null = null;
 
 	async function reloadAfterSwitch() {
 		const scope = currentScope();
+		if (keepListInScope === scope && listLoaded) {
+			keepListInScope = null;
+			listScope = scope;
+			return;
+		}
+		keepListInScope = null;
 		const refused = refusedInScope === scope;
 		refusedInScope = null;
 		await getWorkspaces();
@@ -498,12 +534,15 @@
 	async function getWorkspaces(): Promise<void> {
 		const run = ++loadRuns;
 		const scope = currentScope();
+		const deletes = get(deletesAnswered);
 		listScope = scope;
 		loading = true;
 		try {
 			const workspaceList = await listWorkspaces();
 			// Signed out or switched meanwhile: the list belongs to the earlier session
 			if (!isCurrentScope(scope)) return;
+			// Read before a delete was answered: a later read has the list (F17.4)
+			if (get(deletesAnswered) !== deletes) return;
 
 			// Backend returns array of workspace objects with name, uri, and is_default
 			if (Array.isArray(workspaceList)) {
@@ -595,7 +634,7 @@
 					<div class="flex gap-3 w-full sm:w-auto">
 						<button
 							class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex-1 sm:flex-none justify-center"
-							disabled={$workspaceSwitching}
+							disabled={$workspaceSwitching || deleting !== ''}
 							on:click={onCreateWorkspace}
 						>
 							<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -666,7 +705,7 @@
 						{#if !searchQuery}
 							<button
 								class="px-6 py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5"
-								disabled={$workspaceSwitching}
+								disabled={$workspaceSwitching || deleting !== ''}
 								on:click={onCreateWorkspace}
 							>
 								Create Your First Workspace
@@ -713,7 +752,7 @@
 								<!-- Switch Button (shown on hover) -->
 								{#if workspace.name !== $selectedWorkspace}
 									<button
-										disabled={$workspaceSwitching}
+										disabled={$workspaceSwitching || deleting !== ''}
 										class="absolute inset-x-0 bottom-0 w-full py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-b-2xl transition-all duration-200 opacity-0 group-hover:opacity-100 transform translate-y-full group-hover:translate-y-0"
 										on:click={() => selectWorkspace(workspace)}
 									>

@@ -11,6 +11,7 @@ vi.mock('$lib/api-client', () => api);
 
 import { deleteWorkspace } from '$apis/sindit-backend/workspace';
 import {
+	isPartialDelete,
 	DELETE_UNSUPPORTED_MESSAGE,
 	WORKSPACE_NOT_FOUND,
 	WorkspaceDeleteUnsupportedError
@@ -116,5 +117,26 @@ describe('deleteWorkspace (F17.4)', () => {
 		const err = await failure(deleteWorkspace('line-9'));
 		expect(err).toBeInstanceOf(WorkspaceDeleteUnsupportedError);
 		expect(err.message).toBe(DELETE_UNSUPPORTED_MESSAGE);
+	});
+});
+
+describe('isPartialDelete (F17.4)', () => {
+	it.each<[string, unknown, boolean]>([
+		['the backend: graph not available (503)', new ApiError(KG_UNAVAILABLE, 503), true],
+		['the backend: graph timed out (504)', new ApiError(KG_TIMEOUT, 504), true],
+		[
+			'the proxy: backend timed out (504)',
+			new ApiError(PROXY_FAILURE_MESSAGES.timeout, 504),
+			false
+		],
+		[
+			'another 503',
+			new ApiError('The service is unavailable. Please try again later.', 503),
+			false
+		],
+		['a 409', new ApiError(REFRESH_RUNNING, 409), false],
+		['no ApiError', new Error(KG_UNAVAILABLE), false]
+	])('%s', (_, err, partial) => {
+		expect(isPartialDelete(err)).toBe(partial);
 	});
 });
