@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { fly } from 'svelte/transition';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { rightPanelState, selectedNodes, backendNodesData, kgRefreshTrigger } from '$lib/stores';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
@@ -527,6 +527,28 @@
 		initialForm = formFields();
 		initialLinks = linkSelections();
 	}
+
+	// The edit form differs from the node as prefilled (a field or a list of linked nodes)
+	function hasUnsavedEdits(): boolean {
+		return (
+			JSON.stringify(formFields()) !== JSON.stringify(initialForm) ||
+			JSON.stringify(linkSelections()) !== JSON.stringify(initialLinks)
+		);
+	}
+
+	// The node in Edit Node leaving the selection (Ctrl+click on it in the graph, or the
+	// toolbox's list) closes the panel, as Escape does, unless its form has unsaved edits: then
+	// it stays open to save or close. A node added to the selection changes nothing.
+	let previousSelection: string[] = get(selectedNodes);
+	const unsubscribeSelection = selectedNodes.subscribe((ids) => {
+		const before = previousSelection;
+		previousSelection = ids;
+		const panel = get(rightPanelState);
+		if (panel.type !== 'node' || panel.mode !== 'update' || !panel.data) return;
+		const id = (panel.data as NodeFormData).id;
+		if (before.includes(id) && !ids.includes(id) && !hasUnsavedEdits()) closePanel();
+	});
+	onDestroy(unsubscribeSelection);
 
 	function prefillRelationshipFromData(rel: Relationship) {
 		// Use relationshipType (the semantic string) to find the matching dropdown option
