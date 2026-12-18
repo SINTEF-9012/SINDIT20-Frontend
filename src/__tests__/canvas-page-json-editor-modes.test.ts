@@ -243,7 +243,13 @@ describe('canvas Data Inspector in table mode, horizontal scroll (F17.7)', () =>
 		await waitFor(() => expect(highlightedUris()).toEqual([`${BASE}ws/n25`]));
 		// the page's delayed scroll (100 ms), then the editor's animated one (300 ms)
 		await new Promise((resolve) => setTimeout(resolve, 800));
-		expect(scroll.top).toBeGreaterThan(0);
+		// the row in the 400 px high viewport, below the table's header row
+		const cell = [...inspector().querySelectorAll('td[data-path]')].find(
+			(td) => decodeURIComponent(td.getAttribute('data-path')!) === '/25/uri'
+		)!;
+		const { top, bottom } = cell.getBoundingClientRect();
+		expect(top).toBeGreaterThan(0);
+		expect(bottom).toBeLessThanOrEqual(400);
 		expect(scroll.left).toBe(0);
 	});
 });
