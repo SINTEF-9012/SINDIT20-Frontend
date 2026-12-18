@@ -401,6 +401,37 @@ describe('a workspace the backend refuses (X-06)', () => {
 		expect(titles.filter((t) => t === 'Workspace not available')).toHaveLength(1);
 	});
 
+	// F17.6: one wording whether the refusal comes on the tab's next request or after a reload
+	const fallbackText = () =>
+		get(states.toastState.toasts)
+			.filter((t) => t.title === 'Workspace not available')
+			.map((t) => t.message);
+	const notAvailable = (gone: string) =>
+		`${gone} is no longer available (deleted, or another account signed in). This tab now uses "ws-a".`;
+
+	it('names the refused workspace and the one the tab moved to, on its next request', async () => {
+		setTabWorkspace(uri('ws-b'));
+		await openSignedIn();
+		await waitFor(() => expect(get(selectedWorkspace)).toBe('ws-b'));
+		refused = [uri('ws-b')];
+
+		await authenticatedFetch('/api/proxy?endpoint=kg/nodes').catch(() => {});
+
+		await waitFor(() => expect(fallbackText()).toEqual([notAvailable('The workspace "ws-b"')]));
+	});
+
+	it('says the same after a reload, naming the workspace the tab moved to', async () => {
+		// Reloaded: the tab has its workspace's URI only
+		setTabWorkspace(uri('ws-gone'));
+		refused = [uri('ws-gone')];
+
+		await openSignedIn();
+
+		await waitFor(() =>
+			expect(fallbackText()).toEqual([notAvailable('The workspace of this tab')])
+		);
+	});
+
 	it('loads the page again when another account signed in in the browser', async () => {
 		setTabWorkspace(uri('ws-b'));
 		await openSignedIn();

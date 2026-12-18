@@ -163,12 +163,18 @@
 		selectedWorkspace.set('');
 		isWorkspaceSelected.set(false);
 		setWorkspaceUnconfirmed(true);
-		toastState.add(
-			'Workspace not available',
-			`${name ? `The workspace "${name}"` : 'The workspace of this tab'} is no longer available (deleted, or another account signed in). This tab now uses your default workspace.`,
-			'error'
-		);
-		getCurrentWorkspace();
+		// One message on the tab's next request and after a reload (F17.6): it names the refused
+		// workspace if the tab knows it (not after a reload: the tab keeps only its URI) and the
+		// one the tab moved to, once the lookup has named it; none once the tab signed out or
+		// is being loaded again meanwhile
+		getCurrentWorkspace().then((fallback) => {
+			if (reloading || !get(isAuthenticated)) return;
+			toastState.add(
+				'Workspace not available',
+				`${name ? `The workspace "${name}"` : 'The workspace of this tab'} is no longer available (deleted, or another account signed in). This tab now uses ${fallback.name ? `"${fallback.name}"` : 'your default workspace'}.`,
+				'error'
+			);
+		});
 	}
 
 	// Another tab signed in or out: what this tab shows, also on its own pages, belongs to the
