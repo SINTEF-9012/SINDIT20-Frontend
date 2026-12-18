@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { fly } from 'svelte/transition';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { rightPanelState, selectedNodes, backendNodesData, kgRefreshTrigger } from '$lib/stores';
 	import { getToastState } from '$lib/components/states/toast-state.svelte';
@@ -528,6 +528,44 @@
 		initialLinks = linkSelections();
 	}
 
+	// The timeseries identifiers are changed when what a save sends differs from the stored
+	// ones: another key order is no change, a blank org alone is none, but removing a stored
+	// blank org is one (F8.8)
+	function identifiersChanged(): boolean {
+		const stored = initialForm.tsIdentifiersJson;
+		return (
+			!sameJson(tsIdentifiersJson, stored) &&
+			!sameJson(jsonWithoutBlankKey(tsIdentifiersJson, 'org'), stored)
+		);
+	}
+
+	// The edit form holds a change a save would send (a field, as its save compares it, or a
+	// list of linked nodes)
+	function hasUnsavedEdits(): boolean {
+		const form = formFields();
+		const fields = Object.keys(form) as (keyof typeof form)[];
+		const changed = fields.some((field) =>
+			field === 'tsIdentifiersJson'
+				? identifiersChanged()
+				: form[field].trim() !== initialForm[field].trim()
+		);
+		return changed || JSON.stringify(linkSelections()) !== JSON.stringify(initialLinks);
+	}
+
+	// The node in Edit Node leaving the selection (Ctrl+click on it in the graph, or the
+	// toolbox's list) closes the panel, as Escape does, unless its form has unsaved edits: then
+	// it stays open to save or close. A node added to the selection changes nothing.
+	let previousSelection: string[] = get(selectedNodes);
+	const unsubscribeSelection = selectedNodes.subscribe((ids) => {
+		const before = previousSelection;
+		previousSelection = ids;
+		const panel = get(rightPanelState);
+		if (panel.type !== 'node' || panel.mode !== 'update' || !panel.data) return;
+		const id = (panel.data as NodeFormData).id;
+		if (before.includes(id) && !ids.includes(id) && !hasUnsavedEdits()) closePanel();
+	});
+	onDestroy(unsubscribeSelection);
+
 	function prefillRelationshipFromData(rel: Relationship) {
 		// Use relationshipType (the semantic string) to find the matching dropdown option
 		const match =
@@ -1044,14 +1082,7 @@
 						return;
 					}
 					put('query', 'dbQuery');
-					// Sent when changed (another key order is no change) and when what would be sent
-					// differs from the stored value: a blank org alone is no change, but removing a
-					// stored blank org is one (F8.8)
-					const storedIdentifiers = initialForm.tsIdentifiersJson;
-					if (
-						!sameJson(tsIdentifiersJson, storedIdentifiers) &&
-						!sameJson(jsonWithoutBlankKey(tsIdentifiersJson, 'org'), storedIdentifiers)
-					) {
+					if (identifiersChanged()) {
 						put(
 							'timeseriesIdentifiers',
 							'tsIdentifiersJson',
