@@ -40,12 +40,12 @@ import CanvasPageHarness from './harness/CanvasPageHarness.svelte';
 
 const BASE = process.env.PUBLIC_SINDIT_BACKEND_API_BASE_URI ?? 'http://';
 const uri = (id: string) => `${BASE}${id}`;
-const asset = (id: string) => ({
+const asset = (id: string, propertyIds: string[] = []) => ({
 	uri: uri(id),
 	class_uri: nodeClasses.AbstractAsset,
 	label: `Asset ${id}`,
 	assetDescription: '',
-	assetProperties: []
+	assetProperties: propertyIds.map((p) => ({ uri: uri(p) }))
 });
 const property = (id: string) => ({
 	uri: uri(id),
@@ -55,6 +55,15 @@ const property = (id: string) => ({
 	propertyValue: 1,
 	propertyDataType: { uri: 'urn:example:float' },
 	propertyUnit: { uri: 'urn:example:metre' }
+});
+
+// Its organisation isn't the identifiers' last key
+const timeseries = (id: string) => ({
+	uri: uri(id),
+	class_uri: nodeClasses.TimeseriesProperty,
+	label: `label ${id}`,
+	propertyName: `Timeseries ${id}`,
+	timeseriesIdentifiers: { org: 'factory', bucket: 'plant', field: 'flow' }
 });
 
 type Datum = { id: string };
@@ -97,11 +106,15 @@ afterEach(() => {
 });
 
 async function openCanvas(ids = ['ws/a', 'ws/b'], properties: string[] = []) {
-	backend.getAllNodes.mockResolvedValue([...ids.map(asset), ...properties.map(property)]);
+	await openCanvasWith([...ids.map((id) => asset(id)), ...properties.map(property)]);
+}
+
+async function openCanvasWith(nodes: { uri: string }[]) {
+	backend.getAllNodes.mockResolvedValue(nodes);
 	selectedWorkspace.set('ws');
 	({ container } = render(CanvasPageHarness, { props: { onStates: () => {} } }));
 	await tick();
-	await waitFor(() => expect(drawnNodes()).toHaveLength(ids.length + properties.length));
+	await waitFor(() => expect(drawnNodes()).toHaveLength(nodes.length));
 }
 
 /** Clicks node `id`, which selects it alone and opens it in Edit Node. */
@@ -185,6 +198,40 @@ describe('Edit Node and the selection (F17.3)', () => {
 		);
 
 		await fireEvent.click(drawnNode('ws/p'), { ctrlKey: true });
+
+		expect(get(rightPanelState).type).toBeNull();
+	});
+
+	it('stays open with an unsaved change of the linked properties, which it keeps', async () => {
+		await openCanvasWith([asset('ws/a', ['ws/p']), property('ws/p')]);
+		await editNode('ws/a');
+		const linked = () => container.querySelector<HTMLInputElement>('.prop-list input')!;
+		await waitFor(() => expect(linked().checked).toBe(true));
+		await fireEvent.click(linked());
+		expect(linked().checked).toBe(false);
+
+		await fireEvent.click(drawnNode('ws/a'), { ctrlKey: true });
+
+		expect(get(selectedNodes)).toEqual([]);
+		expect(panelTitle()).toBe('Edit Node');
+		expect(linked().checked).toBe(false);
+	});
+
+	it('closes when an organisation was cleared and typed again (its key moved, no change)', async () => {
+		await openCanvasWith([timeseries('ws/t')]);
+		await fireEvent.click(drawnNode('ws/t'));
+		await waitFor(() => expect(panelTitle()).toBe('Edit Node'));
+		const org = () => container.querySelector<HTMLInputElement>('#rp-ts-org')!;
+		const identifiers = () => container.querySelector<HTMLTextAreaElement>('#rp-ts-identifiers')!;
+		await waitFor(() => expect(org().value).toBe('factory'));
+		const stored = identifiers().value;
+		await fireEvent.input(org(), { target: { value: '' } });
+		await fireEvent.input(org(), { target: { value: 'factory' } });
+		// the same identifiers, in another order
+		expect(identifiers().value).not.toBe(stored);
+		expect(JSON.parse(identifiers().value)).toEqual(JSON.parse(stored));
+
+		await fireEvent.click(drawnNode('ws/t'), { ctrlKey: true });
 
 		expect(get(rightPanelState).type).toBeNull();
 	});

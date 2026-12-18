@@ -528,12 +528,28 @@
 		initialLinks = linkSelections();
 	}
 
-	// The edit form differs from the node as prefilled (a field or a list of linked nodes)
-	function hasUnsavedEdits(): boolean {
+	// The timeseries identifiers are changed when what a save sends differs from the stored
+	// ones: another key order is no change, a blank org alone is none, but removing a stored
+	// blank org is one (F8.8)
+	function identifiersChanged(): boolean {
+		const stored = initialForm.tsIdentifiersJson;
 		return (
-			JSON.stringify(formFields()) !== JSON.stringify(initialForm) ||
-			JSON.stringify(linkSelections()) !== JSON.stringify(initialLinks)
+			!sameJson(tsIdentifiersJson, stored) &&
+			!sameJson(jsonWithoutBlankKey(tsIdentifiersJson, 'org'), stored)
 		);
+	}
+
+	// The edit form holds a change a save would send (a field, as its save compares it, or a
+	// list of linked nodes)
+	function hasUnsavedEdits(): boolean {
+		const form = formFields();
+		const fields = Object.keys(form) as (keyof typeof form)[];
+		const changed = fields.some((field) =>
+			field === 'tsIdentifiersJson'
+				? identifiersChanged()
+				: form[field].trim() !== initialForm[field].trim()
+		);
+		return changed || JSON.stringify(linkSelections()) !== JSON.stringify(initialLinks);
 	}
 
 	// The node in Edit Node leaving the selection (Ctrl+click on it in the graph, or the
@@ -1066,14 +1082,7 @@
 						return;
 					}
 					put('query', 'dbQuery');
-					// Sent when changed (another key order is no change) and when what would be sent
-					// differs from the stored value: a blank org alone is no change, but removing a
-					// stored blank org is one (F8.8)
-					const storedIdentifiers = initialForm.tsIdentifiersJson;
-					if (
-						!sameJson(tsIdentifiersJson, storedIdentifiers) &&
-						!sameJson(jsonWithoutBlankKey(tsIdentifiersJson, 'org'), storedIdentifiers)
-					) {
+					if (identifiersChanged()) {
 						put(
 							'timeseriesIdentifiers',
 							'tsIdentifiersJson',
