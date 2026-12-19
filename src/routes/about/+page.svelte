@@ -118,7 +118,7 @@
 			<img
 				src="/logo/sindit_logo_with_slogan-removebg.png"
 				alt="SINDIT Logo"
-				class="mx-auto mb-8 max-h-32 md:max-h-40 w-auto drop-shadow-xl"
+				class="mx-auto mb-8 max-h-32 md:max-h-40 w-auto drop-shadow-xl dark:invert dark:hue-rotate-180"
 			/>
 		</div>
 

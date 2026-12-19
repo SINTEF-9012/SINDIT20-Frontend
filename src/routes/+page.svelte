@@ -8,10 +8,10 @@
 				<img
 					src="/logo/sindit_logo_with_slogan-removebg.png"
 					alt="Sindit Logo with Slogan"
-					class="mx-auto mb-8 max-h-32 md:max-h-40 w-auto drop-shadow-xl"
+					class="mx-auto mb-8 max-h-32 md:max-h-40 w-auto drop-shadow-xl dark:invert dark:hue-rotate-180"
 				/>
 				<h1
-					class="text-3xl md:text-6xl font-bold bg-gradient-to-r from-blue-700 via-indigo-600 to-blue-500 bg-clip-text text-transparent mb-6 tracking-tight"
+					class="text-3xl md:text-6xl font-bold bg-gradient-to-r from-blue-700 via-indigo-600 to-blue-500 dark:from-blue-400 dark:via-indigo-300 dark:to-blue-300 bg-clip-text text-transparent mb-6 tracking-tight"
 				>
 					Visual Knowledge Graphs for Industry 4.0
 					<!-- <span class="block text-3xl md:text-5xl mt-2">for Modern Industry</span> -->
