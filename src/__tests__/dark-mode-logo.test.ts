@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
+import { inflateSync } from 'zlib';
 import colors from 'tailwindcss/colors';
 
 // The SINDIT logo and the home heading stay visible in dark mode (F18.2). The logo is dark navy
@@ -46,8 +47,62 @@ function darkLogo([r, g, b]: RGB): RGB {
 const SLATE_50 = rgbOf(colors.slate[50]); // light page background
 const SLATE_900 = rgbOf(colors.slate[900]); // dark page and header background
 const WHITE: RGB = [255, 255, 255]; // light header background
-// The logo's two colours, the most frequent opaque pixels of static/logo/*.png
-const LOGO = { navy: rgbOf('#0c3a64'), teal: rgbOf('#126a84') };
+
+// The opaque colours of a logo file (8-bit RGBA PNG, not interlaced, as both are), grouped in
+// steps of 8, with their share of the opaque pixels
+function logoColours(file: string): { colour: RGB; share: number }[] {
+	const d = readFileSync(join(SRC, '..', 'static', 'logo', file));
+	let i = 8;
+	let w = 0;
+	let h = 0;
+	const idat: Uint8Array[] = [];
+	while (i < d.length) {
+		const n = d.readUInt32BE(i);
+		const type = d.toString('latin1', i + 4, i + 8);
+		const body = d.subarray(i + 8, i + 8 + n);
+		if (type === 'IHDR') {
+			[w, h] = [body.readUInt32BE(0), body.readUInt32BE(4)];
+			expect([body[8], body[9], body[12]]).toEqual([8, 6, 0]);
+		}
+		if (type === 'IDAT') idat.push(Uint8Array.from(body));
+		i += 12 + n;
+	}
+	const raw = inflateSync(Uint8Array.from(Buffer.concat(idat)));
+	const stride = w * 4;
+	let prev = new Uint8Array(stride);
+	const counts = new Map<string, number>();
+	let opaque = 0;
+	for (let y = 0; y < h; y++) {
+		const filter = raw[y * (stride + 1)];
+		const line = Uint8Array.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+		for (let x = 0; x < stride; x++) {
+			const a = x >= 4 ? line[x - 4] : 0;
+			const b = prev[x];
+			const c = x >= 4 ? prev[x - 4] : 0;
+			let p = 0;
+			if (filter === 1) p = a;
+			else if (filter === 2) p = b;
+			else if (filter === 3) p = (a + b) >> 1;
+			else if (filter === 4) {
+				const e = a + b - c;
+				const [pa, pb, pc] = [Math.abs(e - a), Math.abs(e - b), Math.abs(e - c)];
+				p = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+			}
+			line[x] = (line[x] + p) & 255;
+		}
+		for (let x = 0; x < stride; x += 4) {
+			if (line[x + 3] < 250) continue;
+			opaque++;
+			const k = [0, 1, 2].map((j) => line[x + j] & ~7).join(',');
+			counts.set(k, (counts.get(k) ?? 0) + 1);
+		}
+		prev = line;
+	}
+	return [...counts].map(([k, n]) => ({
+		colour: k.split(',').map(Number) as RGB,
+		share: n / opaque
+	}));
+}
 
 const logoImgs = files.flatMap((f) =>
 	[...readFileSync(f, 'utf8').matchAll(/<img\b[^>]*src="\/logo\/[^"]*"[^>]*>/g)].map((m) => ({
@@ -69,11 +124,19 @@ describe('the logo in dark mode (F18.2)', () => {
 		}
 	});
 
-	it('its colours (and the tagline) reach 4.5:1 in both modes', () => {
-		for (const [name, c] of Object.entries(LOGO)) {
-			for (const bg of [WHITE, SLATE_50])
-				expect(contrast(c, bg), `${name} light`).toBeGreaterThanOrEqual(4.5);
-			expect(contrast(darkLogo(c), SLATE_900), `${name} dark`).toBeGreaterThanOrEqual(4.5);
+	it("the logo files' colours (also the tagline's) reach 4.5:1 in both modes", () => {
+		const files = readdirSync(join(SRC, '..', 'static', 'logo')).filter((f) => f.endsWith('.png'));
+		expect(files.length).toBeGreaterThan(0);
+		for (const file of files) {
+			// Every colour of at least 0.5 % of the opaque pixels: the shapes, the name, the tagline
+			const main = logoColours(file).filter((c) => c.share >= 0.005);
+			expect(main.length, file).toBeGreaterThan(1);
+			for (const { colour } of main) {
+				const at = `${file} rgb(${colour})`;
+				for (const bg of [WHITE, SLATE_50])
+					expect(contrast(colour, bg), `${at} light`).toBeGreaterThanOrEqual(4.5);
+				expect(contrast(darkLogo(colour), SLATE_900), `${at} dark`).toBeGreaterThanOrEqual(4.5);
+			}
 		}
 	});
 });
