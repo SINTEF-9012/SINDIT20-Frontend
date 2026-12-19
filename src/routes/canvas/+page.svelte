@@ -56,6 +56,7 @@
 		workspaceSwitching
 	} from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
+	import { panelsThatFit } from '$lib/utils/canvas-panels';
 	import CanvasHelp from './CanvasHelp.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import {
@@ -185,8 +186,13 @@
 	// The scroll to a selection, which waits a moment for the editor to render it
 	let inspectorScroll: ReturnType<typeof setTimeout> | undefined;
 
+	// The panels that leave the canvas room in this window: in a narrow one the inspector starts
+	// hidden and the tools collapsed (F18.12)
+	let windowWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+	let panelsFit = panelsThatFit(windowWidth);
+
 	// JSON Editor state (must be declared before subscriptions)
-	let showJSONEditor = true;
+	let showJSONEditor = panelsFit.inspector;
 
 	// Subscriptions, released when the page is destroyed (FE-25)
 	// When createLinkMode is set, open the right panel immediately
@@ -1037,7 +1043,17 @@
 	}
 
 	let showToolbox = true;
-	let isToolboxCollapsed = false;
+	let isToolboxCollapsed = !panelsFit.toolbox;
+
+	// A panel closes when the window narrows past the width it needs; one opened again in the
+	// narrow window stays open (F18.12)
+	function fitPanelsToWindow(width: number) {
+		const fit = panelsThatFit(width);
+		if (panelsFit.inspector && !fit.inspector && showJSONEditor) toggleJSONEditor();
+		if (panelsFit.toolbox && !fit.toolbox) isToolboxCollapsed = true;
+		panelsFit = fit;
+	}
+	$: fitPanelsToWindow(windowWidth);
 
 	function toggleToolbox() {
 		showToolbox = !showToolbox;
@@ -1240,12 +1256,16 @@
 		// Create container group with zoom behavior
 		const g = svg.append('g').attr('class', 'graph-container');
 
+		// Whether the user has zoomed or panned since the last fit-to-view (F18.12)
+		let viewMovedByUser = false;
+
 		// Add zoom behavior
 		const zoom = d3
 			.zoom<SVGSVGElement, unknown>()
 			.scaleExtent([0.1, 4]) // Allow zooming between 10% and 400%
 			.on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
 				g.attr('transform', event.transform.toString());
+				if (event.sourceEvent) viewMovedByUser = true;
 
 				// Update zoom level for display
 				zoomLevel = event.transform.k;
@@ -2394,6 +2414,7 @@
 		// Function to fit all nodes in view - assign to the outer variable
 		fitGraphToView = () => {
 			if (canvasDestroyed || !svg.node() || !g.node()) return;
+			viewMovedByUser = false;
 
 			const containerWidth = svg.node()?.clientWidth || 1000;
 			const containerHeight = svg.node()?.clientHeight || 800;
@@ -2497,6 +2518,32 @@
 			}, 50); // Short delay is enough since we already stopped the simulation
 		};
 
+		// Fit the view again when the drawing area changes size (the window, a panel) unless the
+		// user has zoomed or panned since the last fit; while the force layout runs, the fit once
+		// it settles does (F18.12)
+		let drawnSize = { width: svg.node()?.clientWidth || 0, height: svg.node()?.clientHeight || 0 };
+		function fitAfterResize() {
+			if (canvasDestroyed) return;
+			const width = svg.node()?.clientWidth || 0;
+			const height = svg.node()?.clientHeight || 0;
+			if (!width || !height || (width === drawnSize.width && height === drawnSize.height)) return;
+			drawnSize = { width, height };
+			if (viewMovedByUser || nodes.length === 0) return;
+			const forceRunning =
+				(drawnLayout ?? layoutType) === 'force' &&
+				simulationWasRunning(simulation.alpha(), simulation.alphaMin(), isStable);
+			if (forceRunning) fitWhenSettled = true;
+			else fitGraphToView();
+		}
+		resizeObserver?.disconnect();
+		if (typeof ResizeObserver !== 'undefined') {
+			resizeObserver = new ResizeObserver(() => {
+				clearTimeout(resizeFit);
+				resizeFit = setTimeout(fitAfterResize, 150);
+			});
+			resizeObserver.observe(svgContainer);
+		}
+
 		// Assign updateGraph to the module-level variable so it can be called from applyLayout
 		updateGraphFunction = updateGraph;
 
@@ -2546,6 +2593,8 @@
 
 	// Store for cleanup variables
 	let pendingFit: ReturnType<typeof setTimeout> | null = null;
+	let resizeObserver: ResizeObserver | undefined;
+	let resizeFit: ReturnType<typeof setTimeout> | undefined;
 	let simulation: d3.Simulation<D3Node, undefined>;
 
 	onDestroy(() => {
@@ -2557,6 +2606,8 @@
 		unsubscribeSelection();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
+		resizeObserver?.disconnect();
+		clearTimeout(resizeFit);
 		clearTimeout(inspectorScroll);
 		if (layoutFallback) clearTimeout(layoutFallback);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
@@ -2575,7 +2626,7 @@
 
 <svelte:head><title>Knowledge Graph – SINDIT</title></svelte:head>
 
-<svelte:window on:keydown={handleKeyDown} />
+<svelte:window on:keydown={handleKeyDown} bind:innerWidth={windowWidth} />
 
 <div class="canvas-page">
 	<div class="canvas-layout h-full w-full flex flex-row min-h-0 max-h-full">
@@ -3108,6 +3159,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		/* in a narrow canvas the buttons wrap instead of leaving it (F18.12) */
+		flex-wrap: wrap;
+		gap: 8px;
 		padding: 16px;
 		background: #ffffff;
 		border-bottom: 1px solid #e5e7eb;
@@ -3124,6 +3178,7 @@
 	.controls-center,
 	.controls-right {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
 	}
@@ -3199,8 +3254,9 @@
 
 	.json-editor-scroll {
 		width: 380px;
-		min-width: 300px;
-		max-width: 480px;
+		/* opened in a narrow window it leaves the canvas 200 px for its toolbar (F18.12) */
+		min-width: min(300px, calc(100% - 200px));
+		max-width: min(480px, calc(100% - 200px));
 		height: 100%;
 		min-height: 0;
 		max-height: 100vh;

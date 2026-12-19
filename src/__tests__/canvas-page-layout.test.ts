@@ -16,6 +16,7 @@ import {
 	LAYOUT_FILL
 } from '$lib/utils/canvas-layout-bounds';
 import { pinsKey, startPinsSignIn } from '$lib/utils/canvas-pins';
+import { panelsThatFit } from '$lib/utils/canvas-panels';
 import type { AuthState } from '$lib/components/states/auth.svelte';
 import { storedProfile } from './harness/stored-profile';
 
@@ -494,6 +495,119 @@ describe('fit-to-view keeps every label in view (F18.10)', () => {
 			AREA.width = 740;
 		}
 	}, 30000);
+});
+
+describe('the canvas page in narrow windows (F18.12)', () => {
+	// The window's width (jsdom: 1024), and the drawing area's size observers (jsdom has none)
+	const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+	let observed: (() => void)[] = [];
+	beforeEach(() => {
+		observed = [];
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				constructor(callback: () => void) {
+					observed.push(callback);
+				}
+				observe() {}
+				disconnect() {}
+			}
+		);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		if (width) Object.defineProperty(window, 'innerWidth', width);
+		AREA.width = 740;
+	});
+	function windowWidth(px: number, resize = true) {
+		Object.defineProperty(window, 'innerWidth', { value: px, configurable: true, writable: true });
+		if (resize) window.dispatchEvent(new Event('resize'));
+	}
+	/** The drawing area changes size: the observers see it. */
+	function drawingArea(px: number) {
+		AREA.width = px;
+		for (const callback of observed) callback();
+	}
+	const button = (title: string) => container.querySelector(`button[title="${title}"]`);
+	const inspector = () => container.querySelector('.json-editor-scroll');
+
+	it('opens both panels where the canvas keeps room beside them', async () => {
+		windowWidth(1400, false);
+		await openCanvas(IDS);
+
+		expect(inspector()).not.toBeNull();
+		expect(button('Collapse Sidebar')).not.toBeNull();
+	});
+
+	it('starts with the inspector hidden and the tools collapsed in a narrow window', async () => {
+		windowWidth(500, false);
+		await openCanvas(IDS);
+
+		expect(inspector()).toBeNull();
+		expect(button('Show Inspector')).not.toBeNull();
+		expect(button('Expand Sidebar')).not.toBeNull();
+	});
+
+	it('closes a panel when the window narrows past its width, not one opened again', async () => {
+		windowWidth(1400, false);
+		await openCanvas(IDS);
+
+		windowWidth(768);
+		await waitFor(() => expect(inspector()).toBeNull());
+		expect(button('Collapse Sidebar')).not.toBeNull();
+
+		(button('Show Inspector') as HTMLButtonElement).click();
+		await waitFor(() => expect(inspector()).not.toBeNull());
+		windowWidth(760);
+		windowWidth(500);
+		await waitFor(() => expect(button('Expand Sidebar')).not.toBeNull());
+		expect(inspector()).not.toBeNull();
+	});
+
+	it('fits the view again when the drawing area narrows after the layout settled', async () => {
+		const wide = Object.fromEntries(IDS.map((id) => [id, `WWWWWWWWWWWW WWWWWWWWWWW${id}`]));
+		await openCanvas(IDS, undefined, {}, wide);
+		await settled();
+		await sleep(1500); // a fit-to-view zoom once it settled
+		expect(outsideView()).toBe(0);
+
+		drawingArea(300);
+		expect(outsideView()).toBeGreaterThan(0);
+		await sleep(1800); // 150 ms, the fit's 50 ms, then its 1.2 s zoom
+
+		expect(outsideView()).toBe(0);
+	}, 30000);
+
+	it('keeps the view the user zoomed to', async () => {
+		await openCanvas(IDS);
+		await settled();
+		await sleep(1500);
+		const svg = container.querySelector('svg.d3-force-graph')!;
+		const fitted = container.querySelector('g.graph-container')!.getAttribute('transform');
+		svg.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, clientX: 100, clientY: 100 }));
+		await sleep(200);
+		const zoomed = container.querySelector('g.graph-container')!.getAttribute('transform');
+		expect(zoomed).not.toBe(fitted);
+
+		drawingArea(300);
+		await sleep(1800);
+
+		expect(container.querySelector('g.graph-container')!.getAttribute('transform')).toBe(zoomed);
+	}, 30000);
+});
+
+describe('panelsThatFit', () => {
+	it('keeps a panel open only where the canvas keeps MIN_CANVAS_WIDTH beside it', () => {
+		expect(panelsThatFit(1400)).toEqual({ toolbox: true, inspector: true });
+		expect(panelsThatFit(1000)).toEqual({ toolbox: true, inspector: true });
+		expect(panelsThatFit(768)).toEqual({ toolbox: true, inspector: false });
+		expect(panelsThatFit(500)).toEqual({ toolbox: false, inspector: false });
+		expect(panelsThatFit(360)).toEqual({ toolbox: false, inspector: false });
+	});
+
+	it('opens both while the window is not measured', () => {
+		expect(panelsThatFit(0)).toEqual({ toolbox: true, inspector: true });
+	});
 });
 
 describe('centringStrengths', () => {
