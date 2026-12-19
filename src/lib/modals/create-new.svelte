@@ -80,7 +80,7 @@
 						for="ws-name"
 						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
-						{nameLabel} <span class="text-red-500">*</span>
+						{nameLabel} <span class="text-red-600 dark:text-red-400">*</span>
 					</label>
 					<input
 						id="ws-name"

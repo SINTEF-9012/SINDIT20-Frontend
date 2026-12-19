@@ -149,7 +149,7 @@
 					for="ds-label"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Label <span class="text-red-500">*</span>
+					Label <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="ds-label"
@@ -168,7 +168,7 @@
 					for="ds-uri"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Node URI <span class="text-red-500">*</span>
+					Node URI <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="ds-uri"
@@ -187,7 +187,7 @@
 					for="ds-endpoint"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Endpoint <span class="text-red-500">*</span>
+					Endpoint <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="ds-endpoint"
@@ -290,7 +290,7 @@
 					for="ds-sindit-url"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					SINDIT API Base URL <span class="text-red-500">*</span>
+					SINDIT API Base URL <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="ds-sindit-url"
@@ -326,7 +326,7 @@
 					for="ds-callback-key"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					SINDIT Callback Key Path <span class="text-red-500">*</span>
+					SINDIT Callback Key Path <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				{#if vaultPaths.length > 0}
 					<select
@@ -371,7 +371,7 @@
 				{parent.buttonTextCancel}
 			</button>
 			<button
-				class="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+				class="px-6 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
 				disabled={!isFormValid || saving}
 				on:click={handleCreate}
 			>

@@ -645,7 +645,7 @@
 					<!-- Action Buttons -->
 					<div class="flex gap-3 w-full sm:w-auto">
 						<button
-							class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex-1 sm:flex-none justify-center"
+							class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex-1 sm:flex-none justify-center"
 							disabled={$workspaceSwitching || deleting !== ''}
 							on:click={onCreateWorkspace}
 						>
@@ -716,7 +716,7 @@
 						</p>
 						{#if !searchQuery}
 							<button
-								class="px-6 py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5"
+								class="px-6 py-3 bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5"
 								disabled={$workspaceSwitching || deleting !== ''}
 								on:click={onCreateWorkspace}
 							>
@@ -754,7 +754,7 @@
 									</div>
 								{:else}
 									<div
-										class="inline-flex items-center gap-1 px-3 py-1 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400 text-sm font-medium rounded-full"
+										class="inline-flex items-center gap-1 px-3 py-1 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-sm font-medium rounded-full"
 									>
 										<div class="w-2 h-2 bg-slate-400 rounded-full"></div>
 										Available
@@ -765,7 +765,7 @@
 								{#if workspace.name !== $selectedWorkspace}
 									<button
 										disabled={$workspaceSwitching || deleting !== ''}
-										class="absolute inset-x-0 bottom-0 w-full py-3 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-medium rounded-b-2xl transition-all duration-200 opacity-0 group-hover:opacity-100 transform translate-y-full group-hover:translate-y-0"
+										class="absolute inset-x-0 bottom-0 w-full py-3 bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 text-white font-medium rounded-b-2xl transition-all duration-200 opacity-0 group-hover:opacity-100 transform translate-y-full group-hover:translate-y-0"
 										on:click={() => selectWorkspace(workspace)}
 									>
 										Switch to this workspace

@@ -2129,7 +2129,11 @@
 	}
 
 	.required {
-		color: #ef4444;
+		color: #dc2626;
+	}
+
+	:global(.dark) .required {
+		color: #f87171;
 	}
 
 	.prop-list {

@@ -388,7 +388,7 @@
 			{parent.buttonTextCancel}
 		</button>
 		<button
-			class="flex items-center gap-2 px-5 py-2 text-sm font-medium bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white rounded-lg transition-all shadow disabled:opacity-50 disabled:cursor-not-allowed"
+			class="flex items-center gap-2 px-5 py-2 text-sm font-medium bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-lg transition-all shadow disabled:opacity-50 disabled:cursor-not-allowed"
 			disabled={selected.size === 0 || publishing}
 			on:click={handlePublish}
 		>

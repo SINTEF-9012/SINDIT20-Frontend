@@ -139,7 +139,7 @@
 					for="upd-ds-label"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Label <span class="text-red-500">*</span>
+					Label <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="upd-ds-label"
@@ -157,7 +157,7 @@
 					for="upd-ds-endpoint"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Endpoint <span class="text-red-500">*</span>
+					Endpoint <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="upd-ds-endpoint"
@@ -214,7 +214,7 @@
 						<code>web.http.management.auth.key</code> on the EDC connector.
 					</p>
 				{:else if legacyAuthType && form.authenticationType === legacyAuthType}
-					<p class="mt-1 text-xs text-amber-600 dark:text-amber-400">
+					<p class="mt-1 text-xs text-amber-700 dark:text-amber-400">
 						"{legacyAuthType}" isn't recognised by the backend, so no API key is sent. Choose "API
 						key (X-Api-Key header)" if the EDC requires one.
 					</p>
@@ -268,7 +268,7 @@
 					for="upd-ds-sindit-url"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					SINDIT API Base URL <span class="text-red-500">*</span>
+					SINDIT API Base URL <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="upd-ds-sindit-url"
@@ -304,7 +304,7 @@
 					for="upd-ds-callback-key"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Callback Key Path <span class="text-red-500">*</span>
+					Callback Key Path <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				{#if vaultPaths.length > 0}
 					<select
@@ -351,7 +351,7 @@
 			</button>
 			<button
 				type="button"
-				class="flex-1 px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
+				class="flex-1 px-6 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
 				disabled={!isFormValid || saving}
 				on:click={handleUpdate}
 			>

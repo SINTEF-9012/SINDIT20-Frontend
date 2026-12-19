@@ -203,7 +203,7 @@
 					for="upd-conn-label"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Label <span class="text-red-500">*</span>
+					Label <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="upd-conn-label"
@@ -229,7 +229,7 @@
 					type="text"
 					value={form.connectionType}
 					disabled
-					class="w-full px-4 py-2 bg-slate-100 dark:bg-slate-600 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-500 dark:text-slate-400 cursor-not-allowed"
+					class="w-full px-4 py-2 bg-slate-100 dark:bg-slate-600 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-600 dark:text-slate-300 cursor-not-allowed"
 				/>
 			</div>
 
@@ -239,7 +239,7 @@
 					for="upd-conn-host"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Host <span class="text-red-500">*</span>
+					Host <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="upd-conn-host"
@@ -257,7 +257,7 @@
 					for="upd-conn-port"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Port <span class="text-red-500">*</span>
+					Port <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="upd-conn-port"
@@ -273,7 +273,9 @@
 						: 'border-slate-200 dark:border-slate-600'}"
 				/>
 				{#if form.port && !isValidPort(form.port)}
-					<p class="mt-1 text-xs text-red-500">Port must be between 1 and 65535.</p>
+					<p class="mt-1 text-xs text-red-600 dark:text-red-400">
+						Port must be between 1 and 65535.
+					</p>
 				{/if}
 			</div>
 
@@ -320,7 +322,9 @@
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
 					Password Path
-					<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
+					<span class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400"
+						>(vault secret key)</span
+					>
 				</label>
 				{#if vaultPaths.length > 0}
 					<select
@@ -363,7 +367,9 @@
 						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
 						Token Path
-						<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
+						<span class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400"
+							>(vault secret key)</span
+						>
 					</label>
 					{#if vaultPaths.length > 0}
 						<select
@@ -407,7 +413,9 @@
 						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
 						Organisation
-						<span class="ml-1 text-xs font-normal text-slate-400">(optional)</span>
+						<span class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400"
+							>(optional)</span
+						>
 					</label>
 					<input
 						id="upd-conn-org"
@@ -420,7 +428,7 @@
 						placeholder="e.g. my-org"
 						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
 					/>
-					<p id="upd-conn-org-help" class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+					<p id="upd-conn-org-help" class="mt-1 text-xs text-slate-500 dark:text-slate-400">
 						{orgEditable
 							? configMeta.hint
 							: "The stored configuration isn't a JSON object with a text organisation, so it can't be edited here."}
@@ -436,8 +444,9 @@
 						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
 						Configuration
-						{#if configMeta.required}<span class="text-red-500">*</span>{:else}<span
-								class="ml-1 text-xs font-normal text-slate-400">(optional JSON)</span
+						{#if configMeta.required}<span class="text-red-600 dark:text-red-400">*</span
+							>{:else}<span class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400"
+								>(optional JSON)</span
 							>{/if}
 					</label>
 					<textarea
@@ -451,10 +460,10 @@
 							: 'border-slate-200 dark:border-slate-600'}"
 					></textarea>
 					{#if configMeta.hint}
-						<p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{configMeta.hint}</p>
+						<p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{configMeta.hint}</p>
 					{/if}
 					{#if configJsonError}
-						<p class="mt-1 text-xs text-red-500">{configJsonError}</p>
+						<p class="mt-1 text-xs text-red-600 dark:text-red-400">{configJsonError}</p>
 					{/if}
 				</div>
 			{/if}
@@ -469,7 +478,7 @@
 				{parent.buttonTextCancel}
 			</button>
 			<button
-				class="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+				class="px-6 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
 				disabled={!isFormValid}
 				on:click={handleUpdate}
 			>

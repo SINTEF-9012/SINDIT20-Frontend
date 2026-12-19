@@ -552,7 +552,7 @@
 					<div class="text-red-600 dark:text-red-400 text-sm font-medium">{signInError}</div>
 				{/if}
 				<button
-					class="btn variant-filled-primary w-full mt-2"
+					class="btn bg-primary-600 text-white w-full mt-2"
 					type="submit"
 					disabled={signInLoading}
 				>
@@ -684,7 +684,7 @@
 					Manage Account
 				</a>
 			{/if}
-			<button class="btn variant-filled-primary w-full" on:click={handleLogout}>Log Out</button>
+			<button class="btn bg-primary-600 text-white w-full" on:click={handleLogout}>Log Out</button>
 		</div>
 		<style>
 			.animate-fade-in {

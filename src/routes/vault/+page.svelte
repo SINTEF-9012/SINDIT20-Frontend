@@ -338,7 +338,7 @@
 		<!-- Header -->
 		<div class="text-center mb-12">
 			<h1
-				class="text-3xl font-bold bg-gradient-to-r from-amber-500 via-orange-500 to-red-500 bg-clip-text text-transparent mb-4"
+				class="text-3xl font-bold bg-gradient-to-r from-amber-600 via-orange-600 to-red-600 bg-clip-text text-transparent mb-4"
 			>
 				Vault
 			</h1>
@@ -383,7 +383,7 @@
 					<!-- Actions -->
 					<div class="flex gap-3 w-full sm:w-auto">
 						<button
-							class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex-1 sm:flex-none justify-center"
+							class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-800 hover:to-orange-800 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex-1 sm:flex-none justify-center"
 							on:click={openAddForm}
 						>
 							<PlusIcon size="20" />
@@ -414,7 +414,7 @@
 								for="secret-path"
 								class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 							>
-								Secret Path <span class="text-red-500">*</span>
+								Secret Path <span class="text-red-600 dark:text-red-400">*</span>
 							</label>
 							<input
 								id="secret-path"
@@ -435,7 +435,7 @@
 								for="secret-value"
 								class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 							>
-								Secret Value <span class="text-red-500">*</span>
+								Secret Value <span class="text-red-600 dark:text-red-400">*</span>
 							</label>
 							<div class="relative">
 								{#if showValue}
@@ -480,7 +480,7 @@
 							Cancel
 						</button>
 						<button
-							class="px-6 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+							class="px-6 py-2 bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-800 hover:to-orange-800 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
 							disabled={!newPath.trim() || !newValue || submitting || writing}
 							on:click={handleStore}
 						>
@@ -529,7 +529,7 @@
 						</p>
 						{#if !searchQuery}
 							<button
-								class="px-6 py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-medium rounded-xl transition-all duration-200 shadow-lg"
+								class="px-6 py-3 bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-800 hover:to-orange-800 text-white font-medium rounded-xl transition-all duration-200 shadow-lg"
 								on:click={openAddForm}
 							>
 								Add First Secret
