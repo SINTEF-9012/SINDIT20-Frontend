@@ -2,8 +2,8 @@
 // the window crosses the breakpoint, the copy that had keyboard focus is hidden; the link with
 // the same address in the copy now shown takes the focus over. Focus outside them stays put.
 
-/** Tailwind's `sm`: the wide header from here on. */
-export const WIDE_HEADER_QUERY = '(min-width: 640px)';
+/** Tailwind's `xl`: the wide header from here on, where its one row fits (F18.13). */
+export const WIDE_HEADER_QUERY = '(min-width: 1280px)';
 
 /** Moves the focus from a link of one header nav to the same link in the other. */
 export function keepHeaderNavFocus(doc: Document) {

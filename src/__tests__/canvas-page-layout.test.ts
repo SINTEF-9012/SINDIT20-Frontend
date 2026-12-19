@@ -648,9 +648,22 @@ describe('rightPanelsOverlay', () => {
 		// 768 px, tools expanded: 288 px, one panel fits beside, two do not
 		expect(rightPanelsOverlay(768, 280, 1)).toBe(false);
 		expect(rightPanelsOverlay(768, 280, 2)).toBe(true);
-		expect(rightPanelsOverlay(768, 60, 2)).toBe(false); // tools collapsed: 254 px each
+		expect(rightPanelsOverlay(780, 60, 2)).toBe(false); // tools collapsed: 245 and 274 px
 		expect(rightPanelsOverlay(1000, 280, 2)).toBe(false);
 		expect(rightPanelsOverlay(1400, 280, 2)).toBe(false);
+	});
+
+	// Beside each other they shrink in proportion to their widths, 340 and 380 px (F18.13)
+	it('counts the narrower Edit Node, not an even split, when both are open', () => {
+		// 495 px of room: Edit Node 233.8 px, the inspector 261.2 px (measured in Chromium)
+		expect(rightPanelsOverlay(975, 280, 2)).toBe(true);
+		// 508 px: Edit Node 239.9 px
+		expect(rightPanelsOverlay(768, 60, 2)).toBe(true);
+		// 510 px: Edit Node 240.8 px
+		expect(rightPanelsOverlay(990, 280, 2)).toBe(false);
+		// One panel alone gets all the room up to its width
+		expect(rightPanelsOverlay(720, 280, 1)).toBe(false); // 240 px
+		expect(rightPanelsOverlay(719, 280, 1)).toBe(true);
 	});
 
 	it('has nothing to lay over without an open panel or a measured window', () => {
