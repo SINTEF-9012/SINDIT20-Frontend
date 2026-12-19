@@ -81,7 +81,7 @@
 		withStoredPins,
 		writeStoredPins
 	} from '$lib/utils/canvas-pins';
-	import { canvasLayoutBounds } from '$lib/utils/canvas-layout-bounds';
+	import { canvasLayoutBounds, centringStrengths } from '$lib/utils/canvas-layout-bounds';
 	import {
 		collisionRadius,
 		LABEL_LINE_HEIGHT,
@@ -1112,6 +1112,11 @@
 		}
 	}
 
+	// The centring forces' weakest pull; a larger graph gets a stronger one (F18.8)
+	const BASE_CENTRING = { x: 0.03, y: 0.04 };
+	// An asset's radius in the layout's bounds (the most common node)
+	const ASSET_BOUNDS_RADIUS = 34;
+
 	// The box around the node's shape and label (F18.4)
 	function nodeCollisionRadius(d: D3Node) {
 		return collisionRadius(d.type, nodeLabelLines(d.name || 'Unnamed'), d.labelWidth);
@@ -1326,8 +1331,8 @@
 						if (d.type === 'AbstractAsset') return containerWidth / 2 + 10;
 						return containerWidth / 2 - 10;
 					})
-					.strength(0.03)
-			) // Weaker x-positioning force
+					.strength(BASE_CENTRING.x)
+			) // Weaker x-positioning force; updateGraph sizes it to the graph (F18.8)
 			.force(
 				'y',
 				d3
@@ -1337,8 +1342,8 @@
 						if (d.type === 'AbstractAsset') return containerHeight / 2 - 30;
 						return containerHeight / 2 - 20;
 					})
-					.strength(0.04)
-			) // Slightly stronger y-positioning
+					.strength(BASE_CENTRING.y)
+			) // Slightly stronger y-positioning; updateGraph sizes it to the graph (F18.8)
 			// Critical parameters for stability and performance
 			.alphaDecay(0.02) // Faster decay for quicker stabilization
 			.velocityDecay(0.45) // More damping for less jitter and faster stabilization
@@ -1827,6 +1832,21 @@
 			// Update simulation with new nodes and links
 			simulation.nodes(nodes);
 			layoutMinArea = layoutArea(nodes.map(nodeCollisionRadius));
+			// Pull the nodes towards the middle just enough that they fill the layout's bounds
+			// evenly instead of crowding on their frame (F18.8)
+			const charge = simulation.force<d3.ForceManyBody<D3Node>>('charge')?.strength();
+			const centring = centringStrengths(
+				canvasLayoutBounds(
+					svg.node()?.clientWidth || 1000,
+					svg.node()?.clientHeight || 800,
+					ASSET_BOUNDS_RADIUS,
+					layoutMinArea
+				),
+				charge ? -d3.sum(nodes, (d, i) => charge(d, i, nodes)) : 0,
+				BASE_CENTRING
+			);
+			simulation.force<d3.ForceX<D3Node>>('x')?.strength(centring.x);
+			simulation.force<d3.ForceY<D3Node>>('y')?.strength(centring.y);
 
 			// Configure the link force with the current links
 			simulation.force<d3.ForceLink<D3Node, D3Link>>('link')?.links(links);

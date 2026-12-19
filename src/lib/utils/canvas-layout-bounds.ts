@@ -30,3 +30,27 @@ export function canvasLayoutBounds(width: number, height: number, radius: number
 		maxY: height / 2 + sy / 2
 	};
 }
+
+// d3's many-body force pushes two nodes apart by strength / distance, and the x and y forces
+// pull each node back by strength × distance. Nodes with a total charge Q (the sum of their
+// many-body strengths, as a positive number) settle in such pulls as an evenly filled ellipse
+// with half-axes a and b where x = 2Q / (a(a + b)) and y = 2Q / (b(a + b)). With fixed weak
+// pulls that ellipse outgrew the bounds of a larger graph, which held many nodes on their frame
+// and left the middle sparser (F18.8). centringStrengths sizes it to the bounds instead.
+
+/** The ellipse's half-axes as a share of the bounds' half-spans: a little over 1 fills the corners too. */
+export const LAYOUT_FILL = 1.1;
+
+/** The x and y centring strengths that spread nodes of `totalCharge` over `bounds`, at least `base`. */
+export function centringStrengths(
+	bounds: ReturnType<typeof canvasLayoutBounds>,
+	totalCharge: number,
+	base: { x: number; y: number }
+) {
+	const a = (LAYOUT_FILL * (bounds.maxX - bounds.minX)) / 2;
+	const b = (LAYOUT_FILL * (bounds.maxY - bounds.minY)) / 2;
+	return {
+		x: Math.max(base.x, (2 * totalCharge) / (a * (a + b))),
+		y: Math.max(base.y, (2 * totalCharge) / (b * (a + b)))
+	};
+}
