@@ -530,6 +530,71 @@ describe('sign-in failures (X-03)', () => {
 		expect(doc.activeElement).toBe(doc.querySelector('#sign-in-username'));
 	});
 
+	// The error as a screen reader gets it: the live regions that hold it, and the fields' links
+	const fields = () =>
+		['#sign-in-username', '#sign-in-password'].map(
+			(id) => container.ownerDocument.querySelector<HTMLInputElement>(id)!
+		);
+	const announcing = (text: string) =>
+		Array.from(
+			container.ownerDocument.querySelectorAll('[role="alert"], [role="status"], [aria-live]')
+		).filter((region) => region.textContent?.includes(text));
+	function describedBy(field: HTMLElement) {
+		const ids = field.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+		return ids.map((id) => container.ownerDocument.getElementById(id)?.textContent ?? '').join(' ');
+	}
+
+	it('announces a refused password once and marks both fields with it (F18.9)', async () => {
+		await signInAnswered(401, 'Invalid username or password');
+		await waitFor(() => expect(shown()).toContain('Invalid username or password'));
+
+		const regions = announcing('Invalid username or password');
+		expect(regions).toHaveLength(1);
+		expect(regions[0].getAttribute('role')).toBe('alert');
+		for (const field of fields()) {
+			expect(field.getAttribute('aria-invalid')).toBe('true');
+			expect(describedBy(field)).toContain('Invalid username or password');
+		}
+	});
+
+	it('announces the error again for each failed sign-in (F18.9)', async () => {
+		await signInAnswered(401, 'Invalid username or password');
+		await waitFor(() => expect(announcing('Invalid username or password')).toHaveLength(1));
+		const first = announcing('Invalid username or password')[0];
+
+		// A new attempt clears the error while it runs; its failure inserts a new alert, which a
+		// screen reader announces (an unchanged one would stay silent)
+		await fireEvent.submit(fields()[1].form!);
+		await waitFor(() => {
+			const regions = announcing('Invalid username or password');
+			expect(regions).toHaveLength(1);
+			expect(regions[0]).not.toBe(first);
+		});
+		expect(first.isConnected).toBe(false);
+	});
+
+	it('announces an unavailable sign-in service without marking the fields invalid (F18.9)', async () => {
+		await signInAnswered(503, 'The sign-in service is not available. Please try again later.');
+		await waitFor(() => expect(shown()).toContain('The sign-in service is not available'));
+
+		expect(announcing('The sign-in service is not available')).toHaveLength(1);
+		for (const field of fields()) {
+			expect(field.getAttribute('aria-invalid')).toBeNull();
+			expect(describedBy(field)).toContain('The sign-in service is not available');
+		}
+	});
+
+	it('leaves the fields unmarked before a sign-in fails (F18.9)', async () => {
+		const { refuse } = await signInPending();
+		for (const field of fields()) {
+			expect(field.getAttribute('aria-invalid')).toBeNull();
+			expect(field.getAttribute('aria-describedby')).toBeNull();
+		}
+		expect(dialog()!.querySelector('[role="alert"]')).toBeNull();
+		refuse();
+		await waitFor(() => expect(announcing('Invalid username or password')).toHaveLength(1));
+	});
+
 	it('still shows the Keycloak hint for a refused password', async () => {
 		publicEnv.PUBLIC_USE_KEYCLOAK = 'true';
 		await signInAnswered(401, 'Invalid username or password');

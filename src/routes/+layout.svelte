@@ -217,6 +217,7 @@
 		signInEmail = '';
 		signInPassword = '';
 		signInError = '';
+		signInRefused = false;
 		signInNotice = '';
 		signInLoading = false;
 		showSignInModal = false;
@@ -288,6 +289,9 @@
 	let signInEmail = '';
 	let signInPassword = '';
 	let signInError = '';
+	// The shown error says the username or password was refused: both fields are marked
+	// invalid (F18.9); other failures (the sign-in service down) are no fault of the fields
+	let signInRefused = false;
 	let signInLoading = false;
 	// The dialog's password field: a failed sign-in puts the focus back there (F18.7)
 	let signInPasswordField: HTMLInputElement | null = null;
@@ -314,6 +318,7 @@
 		// The page is going away for another tab's sign-in: no sign-in of its own (F16.1)
 		if (reloading) return;
 		signInError = '';
+		signInRefused = false;
 		signInLoading = true;
 
 		authState.signIn(signInEmail, signInPassword).then(() => {
@@ -337,6 +342,7 @@
 				}
 
 				signInError = errorMessage;
+				signInRefused = $credentialsRefused;
 				// The disabled submit button lost the focus to the page: back into the dialog, so
 				// Escape and Tab work and the password can be typed again. A field that kept the
 				// focus keeps it; a dialog closed meanwhile takes none (F18.7)
@@ -546,6 +552,8 @@
 					bind:value={signInEmail}
 					required
 					autocomplete="username"
+					aria-invalid={signInRefused || undefined}
+					aria-describedby={signInError ? 'sign-in-error' : undefined}
 					data-focusindex="0"
 				/>
 				<label for="sign-in-password" class="text-sm font-medium text-blue-900 dark:text-blue-100"
@@ -561,9 +569,18 @@
 					bind:this={signInPasswordField}
 					required
 					autocomplete="current-password"
+					aria-invalid={signInRefused || undefined}
+					aria-describedby={signInError ? 'sign-in-error' : undefined}
 				/>
+				<!-- Inserted with its text for each failure, so a screen reader announces it once (F18.9) -->
 				{#if signInError}
-					<div class="text-red-600 dark:text-red-400 text-sm font-medium">{signInError}</div>
+					<div
+						id="sign-in-error"
+						class="text-red-600 dark:text-red-400 text-sm font-medium"
+						role="alert"
+					>
+						{signInError}
+					</div>
 				{/if}
 				<button
 					class="btn bg-primary-700 text-white w-full mt-2"
