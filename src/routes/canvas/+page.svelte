@@ -2398,6 +2398,8 @@
 		function fitIfOutOfView() {
 			if (!fitWhenSettled || canvasDestroyed) return;
 			fitWhenSettled = false;
+			// The view the user zoomed or panned to since the last fit stays (F18.12)
+			if (viewMovedByUser) return;
 			if ((drawnLayout ?? layoutType) !== 'force') return;
 			const width = svg.node()?.clientWidth || 1000;
 			const height = svg.node()?.clientHeight || 800;

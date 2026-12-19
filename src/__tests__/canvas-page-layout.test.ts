@@ -578,6 +578,25 @@ describe('the canvas page in narrow windows (F18.12)', () => {
 		expect(outsideView()).toBe(0);
 	}, 30000);
 
+	it('keeps a view the user zoomed to after a resize while the layout ran', async () => {
+		const wide = Object.fromEntries(IDS.map((id) => [id, `WWWWWWWWWWWW WWWWWWWWWWW${id}`]));
+		const starts = Object.fromEntries(IDS.map((id, i) => [id, { x: 200 + i * 70, y: 300 }]));
+		await openCanvas(IDS, undefined, starts, wide);
+		await sleep(1700); // the first fit has zoomed (300 ms, then a 1.2 s zoom); the layout runs
+		drawingArea(300);
+		await sleep(200); // the resize asks for a fit once the layout settles
+		const svg = container.querySelector('svg.d3-force-graph')!;
+		svg.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, clientX: 100, clientY: 100 }));
+		await sleep(200);
+		const zoomed = container.querySelector('g.graph-container')!.getAttribute('transform');
+
+		await settled();
+		await sleep(1500);
+
+		expect(outsideView()).toBeGreaterThan(0);
+		expect(container.querySelector('g.graph-container')!.getAttribute('transform')).toBe(zoomed);
+	}, 30000);
+
 	it('keeps the view the user zoomed to', async () => {
 		await openCanvas(IDS);
 		await settled();
