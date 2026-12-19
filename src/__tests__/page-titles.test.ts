@@ -3,6 +3,7 @@ import { render, cleanup } from '@testing-library/svelte';
 import { page } from '$app/stores';
 import ErrorPage from '../routes/+error.svelte';
 import HomePage from '../routes/+page.svelte';
+import DashboardPage from '../routes/dashboards/[dashboard]/+page.svelte';
 
 // F18.5: the error page set the tab's title and no other page set one, so leaving the error
 // page in the app kept "404: Page not found" on / and /about. Every page names itself now.
@@ -48,11 +49,24 @@ describe('page titles (F18.5)', () => {
 		expect(document.title).toBe('About – SINDIT');
 	});
 
+	it("a dashboard's title names it", () => {
+		vi.mocked(page.subscribe).mockImplementation((run) => {
+			(run as (v: unknown) => void)({ params: { dashboard: 'line-3' } });
+			return () => {};
+		});
+		render(DashboardPage);
+		expect(document.title).toBe('line-3 – Dashboards – SINDIT');
+		vi.mocked(page.subscribe).mockImplementation(() => () => {});
+	});
+
 	it('every page sets a title naming SINDIT', () => {
 		const files = Object.keys(pageSources);
 		expect(files.length).toBeGreaterThanOrEqual(9);
 		const without = files.filter(
-			(file) => !/<svelte:head><title>[^<]*SINDIT<\/title><\/svelte:head>/.test(pageSources[file])
+			(file) =>
+				!/<svelte:head>(?:(?!<\/svelte:head>)[\s\S])*<title>[^<]*SINDIT<\/title>/.test(
+					pageSources[file]
+				)
 		);
 		expect(without).toEqual([]);
 	});

@@ -904,8 +904,11 @@
 	// On a full load the inspector mounts empty, so it opens with the top level only. Mounted on
 	// a graph the stores already hold (the canvas opened again in the app, the inspector shown
 	// again), it would expand all of it: show it as a switch to the tree does (F18.6).
+	// Once per editor; the reference goes with the editor, so a closed inspector's is released.
 	let preparedInspector: JSONEditor | null = null;
-	$: if (jsonEditor && jsonEditor !== preparedInspector) {
+	$: if (!jsonEditor) {
+		preparedInspector = null;
+	} else if (jsonEditor !== preparedInspector) {
 		preparedInspector = jsonEditor;
 		void showTreeAsOnFirstLoad();
 	}
