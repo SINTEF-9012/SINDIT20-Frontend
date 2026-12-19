@@ -333,6 +333,8 @@
 	}
 </script>
 
+<svelte:head><title>Vault – SINDIT</title></svelte:head>
+
 <div class="min-h-screen bg-slate-50 dark:bg-slate-900">
 	<div class="container mx-auto px-6 py-12">
 		<!-- Header -->

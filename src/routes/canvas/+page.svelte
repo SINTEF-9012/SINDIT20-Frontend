@@ -876,7 +876,18 @@
 		// a scroll waiting for the mode shown before would open its path in this one
 		clearTimeout(inspectorScroll);
 		if (mode === Mode.text) return;
-		if (mode === Mode.tree && jsonEditor) {
+		if (mode === Mode.tree) {
+			await showTreeAsOnFirstLoad();
+		} else if (selectedNodesIds.length > 0) {
+			navigateToNodeInEditor(selectedNodesIds, false);
+		}
+	}
+
+	// The tree with the top level only, and the path to the graph's selection open
+	async function showTreeAsOnFirstLoad() {
+		clearTimeout(inspectorScroll);
+		// (the tests' stand-ins for the editor have no collapse)
+		if (typeof jsonEditor?.collapse === 'function') {
 			try {
 				await jsonEditor.collapse([], true);
 				await jsonEditor.expand([]);
@@ -888,6 +899,18 @@
 			// the tree has just been collapsed: no need to collapse each item again
 			navigateToNodeInEditor(selectedNodesIds, false);
 		}
+	}
+
+	// On a full load the inspector mounts empty, so it opens with the top level only. Mounted on
+	// a graph the stores already hold (the canvas opened again in the app, the inspector shown
+	// again), it would expand all of it: show it as a switch to the tree does (F18.6).
+	// Once per editor; the reference goes with the editor, so a closed inspector's is released.
+	let preparedInspector: JSONEditor | null = null;
+	$: if (!jsonEditor) {
+		preparedInspector = null;
+	} else if (jsonEditor !== preparedInspector) {
+		preparedInspector = jsonEditor;
+		void showTreeAsOnFirstLoad();
 	}
 
 	// Function to navigate to selected node in JSON editor
@@ -2529,6 +2552,8 @@
 		if (simulation) simulation.stop();
 	});
 </script>
+
+<svelte:head><title>Knowledge Graph – SINDIT</title></svelte:head>
 
 <svelte:window on:keydown={handleKeyDown} />
 

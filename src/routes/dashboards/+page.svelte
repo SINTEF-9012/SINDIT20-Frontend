@@ -54,6 +54,8 @@
 	}
 </script>
 
+<svelte:head><title>Dashboards – SINDIT</title></svelte:head>
+
 <header class="fixed-header w-full">
 	<h1 class="text-4xl">Dashboards</h1>
 	<div class="flex grid-flow-row columns-3 gap-2 pt-2">

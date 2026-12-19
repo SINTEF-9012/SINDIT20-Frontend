@@ -1,5 +1,7 @@
 <!-- src/routes/index.svelte -->
 <!-- Modern Home Page Layout -->
+<svelte:head><title>SINDIT</title></svelte:head>
+
 <div class="flex-1 overflow-y-auto">
 	<div class="min-h-full bg-slate-50 dark:bg-slate-900">
 		<!-- Hero Section -->
