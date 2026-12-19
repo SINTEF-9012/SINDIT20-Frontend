@@ -552,7 +552,7 @@
 					<div class="text-red-600 dark:text-red-400 text-sm font-medium">{signInError}</div>
 				{/if}
 				<button
-					class="btn variant-filled-primary w-full mt-2"
+					class="btn bg-primary-700 text-white w-full mt-2"
 					type="submit"
 					disabled={signInLoading}
 				>
@@ -614,8 +614,9 @@
 				background: #1e293b;
 				border: 1px solid #334155;
 			}
+			/* #475569: Skeleton brightens a focused input by 5 % */
 			.input::placeholder {
-				color: #64748b;
+				color: #475569;
 				opacity: 1;
 			}
 			.dark .input::placeholder {
@@ -684,7 +685,7 @@
 					Manage Account
 				</a>
 			{/if}
-			<button class="btn variant-filled-primary w-full" on:click={handleLogout}>Log Out</button>
+			<button class="btn bg-primary-700 text-white w-full" on:click={handleLogout}>Log Out</button>
 		</div>
 		<style>
 			.animate-fade-in {

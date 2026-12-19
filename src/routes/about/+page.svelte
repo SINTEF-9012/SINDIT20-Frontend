@@ -136,7 +136,7 @@
 					{#if $isBackendRunning}
 						<div class="flex items-center gap-2 mb-1">
 							<span class="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse"></span>
-							<span class="font-semibold text-green-600 dark:text-green-400">Online</span>
+							<span class="font-semibold text-green-700 dark:text-green-400">Online</span>
 						</div>
 					{:else if $backendHealth === 'not-ready'}
 						<div class="flex items-center gap-2 mb-1">
@@ -166,7 +166,7 @@
 					{/if}
 				</div>
 				<span
-					class="flex-shrink-0 px-2.5 py-1 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 text-xs font-mono rounded-full"
+					class="flex-shrink-0 px-2.5 py-1 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-mono rounded-full"
 				>
 					{#if version}v{version}{:else}—{/if}
 				</span>
@@ -278,7 +278,7 @@
 								for="contact-name"
 								class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 							>
-								Name <span class="text-red-500">*</span>
+								Name <span class="text-red-600 dark:text-red-400">*</span>
 							</label>
 							<input
 								id="contact-name"
@@ -287,7 +287,7 @@
 								maxlength={CONTACT_FIELD_LIMITS.name}
 								required
 								placeholder="Your name"
-								class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 transition-colors"
+								class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 transition-colors"
 							/>
 						</div>
 						<div>
@@ -302,7 +302,7 @@
 								bind:value={contactEmail}
 								maxlength={CONTACT_FIELD_LIMITS.email}
 								placeholder="your@email.com"
-								class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 transition-colors"
+								class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 transition-colors"
 							/>
 						</div>
 					</div>
@@ -311,7 +311,7 @@
 							for="contact-type"
 							class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 						>
-							Type <span class="text-red-500">*</span>
+							Type <span class="text-red-600 dark:text-red-400">*</span>
 						</label>
 						<select
 							id="contact-type"
@@ -328,7 +328,7 @@
 							for="contact-message"
 							class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 						>
-							Message <span class="text-red-500">*</span>
+							Message <span class="text-red-600 dark:text-red-400">*</span>
 						</label>
 						<textarea
 							id="contact-message"
@@ -337,7 +337,7 @@
 							required
 							rows="5"
 							placeholder="Describe your issue or question..."
-							class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 transition-colors resize-none"
+							class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 transition-colors resize-none"
 						></textarea>
 					</div>
 
@@ -435,7 +435,7 @@
 					SINTEF Page
 				</a>
 				<span
-					class="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-xl text-sm font-medium"
+					class="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-sm font-medium"
 				>
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path

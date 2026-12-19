@@ -2909,7 +2909,7 @@
 	}
 
 	:global(.dark) .layout-label {
-		color: #94a3b8;
+		color: #cbd5e1;
 	}
 
 	.layout-select {
@@ -3070,7 +3070,7 @@
 	.zoom-display {
 		font-size: 12px;
 		font-weight: 500;
-		color: #6b7280;
+		color: #4b5563;
 		padding: 4px 8px;
 		background: #f3f4f6;
 		border-radius: 4px;
@@ -3079,7 +3079,7 @@
 	}
 
 	:global(.dark) .zoom-display {
-		color: #94a3b8;
+		color: #cbd5e1;
 		background: #374151;
 	}
 
@@ -3129,11 +3129,36 @@
 		display: flex;
 		flex-direction: column;
 		background: white;
+		/* svelte-jsoneditor's menu, brackets, tags, gutter and table headers reach 4.5:1 (F18.1) */
+		--jse-theme-color: #2563eb;
+		--jse-theme-color-highlight: #1d4ed8;
+		--jse-delimiter-color: #666666;
+		--jse-tag-background: #e5e5e5;
+		--jse-tag-color: #000000;
+		--jse-panel-color-readonly: #616161;
+		--jse-text-readonly: #616161;
+		/* values also on the selected node's highlight (#e8e8e8) */
+		--jse-value-color-string: #006b00;
+		--jse-value-color-url: #006b00;
+		--jse-value-color-number: #c0311f;
+		--jse-value-color-boolean: #9a4c00;
 	}
 
 	.json-editor-container.jse-theme-dark {
 		background: #1e293b;
 		color: white;
+	}
+
+	/* The dark theme's class on the editor sets its own values; these are lighter (F18.1) */
+	.json-editor.jse-theme-dark {
+		--jse-theme-color-highlight: #1d4ed8;
+		--jse-tag-color: #ffffff;
+		--jse-panel-color-readonly: #b0b0b0;
+		--jse-text-readonly: #b0b0b0;
+		/* on the selected node's highlight (#333333) */
+		--jse-delimiter-color: #a3a3a3;
+		--jse-value-color-boolean: #75b5ea;
+		--jse-value-color-null: #75b5ea;
 	}
 
 	.json-editor-header {

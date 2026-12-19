@@ -2129,7 +2129,11 @@
 	}
 
 	.required {
-		color: #ef4444;
+		color: #dc2626;
+	}
+
+	:global(.dark) .required {
+		color: #f87171;
 	}
 
 	.prop-list {
@@ -2169,6 +2173,10 @@
 
 	.prop-list-type {
 		font-size: 11px;
+		color: #64748b;
+	}
+
+	:global(.dark) .prop-list-type {
 		color: #94a3b8;
 	}
 
@@ -2196,6 +2204,10 @@
 		background: #334155;
 		border-color: #475569;
 		color: #f1f5f9;
+	}
+
+	:global(.dark) .field-input::placeholder {
+		color: #cbd5e1;
 	}
 
 	:global(.dark) .field-input:focus {
@@ -2265,7 +2277,7 @@
 
 	:global(.dark) .btn-secondary {
 		background: #334155;
-		color: #94a3b8;
+		color: #cbd5e1;
 	}
 
 	:global(.dark) .btn-secondary:hover {
@@ -2277,7 +2289,7 @@
 		border-radius: 8px;
 		font-size: 13px;
 		font-weight: 500;
-		background: #3b82f6;
+		background: #2563eb;
 		color: #ffffff;
 		border: none;
 		cursor: pointer;
@@ -2285,7 +2297,7 @@
 	}
 
 	.btn-primary:hover:not(:disabled) {
-		background: #2563eb;
+		background: #1d4ed8;
 	}
 
 	.btn-primary:disabled {
@@ -2299,7 +2311,7 @@
 		font-size: 13px;
 		font-weight: 500;
 		background: #fee2e2;
-		color: #dc2626;
+		color: #b91c1c;
 		border: none;
 		cursor: pointer;
 		transition: background 0.15s;
@@ -2307,6 +2319,7 @@
 
 	.btn-danger:hover:not(:disabled) {
 		background: #fecaca;
+		color: #991b1b;
 	}
 
 	.btn-danger:disabled {
@@ -2321,6 +2334,7 @@
 
 	:global(.dark) .btn-danger:hover:not(:disabled) {
 		background: #7f1d1d;
+		color: #fecaca;
 	}
 
 	.empty-hint {
@@ -2336,13 +2350,17 @@
 
 	.error-hint {
 		font-size: 12px;
-		color: #ef4444;
+		color: #dc2626;
 		margin-top: 4px;
+	}
+
+	:global(.dark) .error-hint {
+		color: #f87171;
 	}
 
 	.hint-text {
 		font-size: 12px;
-		color: #f59e0b;
+		color: #b45309;
 		margin-top: 4px;
 	}
 

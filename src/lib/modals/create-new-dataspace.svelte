@@ -149,7 +149,7 @@
 					for="ds-label"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Label <span class="text-red-500">*</span>
+					Label <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="ds-label"
@@ -158,7 +158,7 @@
 					bind:value={form.label}
 					on:input={deriveUri}
 					placeholder="My Dataspace"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -168,7 +168,7 @@
 					for="ds-uri"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Node URI <span class="text-red-500">*</span>
+					Node URI <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="ds-uri"
@@ -177,7 +177,7 @@
 					bind:value={form.uri}
 					on:input={onUriInput}
 					placeholder="http://sindit.sintef.no/2.0#MyDataspace"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -187,7 +187,7 @@
 					for="ds-endpoint"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Endpoint <span class="text-red-500">*</span>
+					Endpoint <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="ds-endpoint"
@@ -195,7 +195,7 @@
 					type="text"
 					bind:value={form.endpoint}
 					placeholder="https://dataspace.example.com"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -213,7 +213,7 @@
 					type="text"
 					bind:value={form.dataspaceDescription}
 					placeholder="Optional description"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -270,7 +270,7 @@
 						type="text"
 						bind:value={form.authenticationKeyPath}
 						placeholder="path/to/key"
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						aria-describedby={vaultPathsFailure ? 'ds-auth-key-lookup' : undefined}
 					/>
 					{#if vaultPathsFailure}
@@ -290,7 +290,7 @@
 					for="ds-sindit-url"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					SINDIT API Base URL <span class="text-red-500">*</span>
+					SINDIT API Base URL <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="ds-sindit-url"
@@ -298,7 +298,7 @@
 					type="text"
 					bind:value={form.sinditApiBaseUrl}
 					placeholder="https://sindit.example.com"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -316,7 +316,7 @@
 					type="text"
 					bind:value={form.sinditWorkspaceUri}
 					placeholder="urn:sindit:workspace:..."
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -326,7 +326,7 @@
 					for="ds-callback-key"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					SINDIT Callback Key Path <span class="text-red-500">*</span>
+					SINDIT Callback Key Path <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				{#if vaultPaths.length > 0}
 					<select
@@ -347,7 +347,7 @@
 						type="text"
 						bind:value={form.sinditCallbackKeyPath}
 						placeholder="path/to/callback-key"
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						aria-describedby={vaultPathsFailure ? 'ds-callback-key-lookup' : undefined}
 					/>
 					{#if vaultPathsFailure}
@@ -365,13 +365,13 @@
 		<!-- Actions -->
 		<div class="flex gap-3 mt-8 justify-end">
 			<button
-				class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-all duration-200 font-medium"
+				class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 dark:hover:text-slate-200 rounded-xl transition-all duration-200 font-medium"
 				on:click={handleCancel}
 			>
 				{parent.buttonTextCancel}
 			</button>
 			<button
-				class="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+				class="px-6 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
 				disabled={!isFormValid || saving}
 				on:click={handleCreate}
 			>

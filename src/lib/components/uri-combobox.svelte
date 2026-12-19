@@ -297,6 +297,10 @@
 		color: #f1f5f9;
 	}
 
+	:global(.dark) .field-input::placeholder {
+		color: #cbd5e1;
+	}
+
 	:global(.dark) .field-input:focus {
 		border-color: #60a5fa;
 		box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.12);

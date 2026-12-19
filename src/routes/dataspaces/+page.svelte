@@ -331,13 +331,13 @@
 							name="dataspace-search"
 							bind:value={searchQuery}
 							placeholder="Search dataspaces..."
-							class="w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all duration-200"
+							class="w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all duration-200"
 						/>
 					</div>
 
 					<!-- Create Button -->
 					<button
-						class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-teal-600 hover:from-cyan-600 hover:to-teal-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 w-full sm:w-auto justify-center"
+						class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-700 to-teal-700 hover:from-cyan-800 hover:to-teal-800 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 w-full sm:w-auto justify-center"
 						on:click={onCreateDataspace}
 					>
 						<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -400,7 +400,7 @@
 						</p>
 						{#if !searchQuery}
 							<button
-								class="px-6 py-3 bg-gradient-to-r from-cyan-500 to-teal-600 hover:from-cyan-600 hover:to-teal-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5"
+								class="px-6 py-3 bg-gradient-to-r from-cyan-700 to-teal-700 hover:from-cyan-800 hover:to-teal-800 text-white font-medium rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5"
 								on:click={onCreateDataspace}
 							>
 								Add Your First Dataspace
@@ -452,7 +452,7 @@
 										</div>
 									{:else}
 										<div
-											class="flex items-center gap-1 px-2 py-1 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 text-xs font-medium rounded-full"
+											class="flex items-center gap-1 px-2 py-1 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-medium rounded-full"
 										>
 											<XCircleIcon size="12" />
 											Inactive
@@ -558,7 +558,7 @@
 							<!-- Actions -->
 							<div class="flex gap-2 flex-wrap">
 								<button
-									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 hover:bg-green-200 dark:hover:bg-green-900/50 font-medium rounded-lg transition-all duration-200 text-sm"
+									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 hover:bg-green-200 hover:text-green-800 dark:hover:text-green-300 dark:hover:bg-green-900/50 font-medium rounded-lg transition-all duration-200 text-sm"
 									on:click={() => onPublish(dataspace)}
 									title="Select data assets to publish to this dataspace"
 								>
@@ -618,7 +618,7 @@
 								</button>
 
 								<button
-									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm"
+									class="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 hover:text-red-800 dark:hover:text-red-300 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm"
 									on:click={() => onDelete(dataspace)}
 									title="Remove this dataspace node"
 								>

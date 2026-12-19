@@ -221,7 +221,7 @@
 					for="conn-label"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Label <span class="text-red-500">*</span>
+					Label <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="conn-label"
@@ -230,7 +230,7 @@
 					bind:value={form.label}
 					on:input={deriveUri}
 					placeholder="My Connection"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -240,7 +240,7 @@
 					for="conn-uri"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Node URI <span class="text-red-500">*</span>
+					Node URI <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="conn-uri"
@@ -249,7 +249,7 @@
 					bind:value={form.uri}
 					on:input={onUriInput}
 					placeholder="http://sindit.sintef.no/2.0#my-connection"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -259,7 +259,7 @@
 					for="conn-type"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Connection Type <span class="text-red-500">*</span>
+					Connection Type <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<select
 					id="conn-type"
@@ -280,7 +280,7 @@
 					for="conn-host"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Host <span class="text-red-500">*</span>
+					Host <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="conn-host"
@@ -288,7 +288,7 @@
 					type="text"
 					bind:value={form.host}
 					placeholder="localhost"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -298,7 +298,7 @@
 					for="conn-port"
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
-					Port <span class="text-red-500">*</span>
+					Port <span class="text-red-600 dark:text-red-400">*</span>
 				</label>
 				<input
 					id="conn-port"
@@ -308,13 +308,15 @@
 					placeholder="1883"
 					min="1"
 					max="65535"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 {form.port &&
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 {form.port &&
 					!isValidPort(form.port)
 						? 'border-red-400 dark:border-red-500'
 						: 'border-slate-200 dark:border-slate-600'}"
 				/>
 				{#if form.port && !isValidPort(form.port)}
-					<p class="mt-1 text-xs text-red-500">Port must be between 1 and 65535.</p>
+					<p class="mt-1 text-xs text-red-600 dark:text-red-400">
+						Port must be between 1 and 65535.
+					</p>
 				{/if}
 			</div>
 
@@ -332,7 +334,7 @@
 					type="text"
 					bind:value={form.description}
 					placeholder="Optional description"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -350,7 +352,7 @@
 					type="text"
 					bind:value={form.username}
 					placeholder="Optional"
-					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+					class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 				/>
 			</div>
 
@@ -361,7 +363,9 @@
 					class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 				>
 					Password Path
-					<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
+					<span class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400"
+						>(vault secret key)</span
+					>
 				</label>
 				{#if vaultPaths.length > 0}
 					<select
@@ -382,7 +386,7 @@
 						type="text"
 						bind:value={form.passwordPath}
 						placeholder="e.g. my_mqtt_password"
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						aria-describedby={vaultPathsFailure ? 'conn-password-path-lookup' : undefined}
 					/>
 					{#if vaultPathsFailure}
@@ -404,7 +408,9 @@
 						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
 						Token Path
-						<span class="ml-1 text-xs font-normal text-slate-400">(vault secret key)</span>
+						<span class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400"
+							>(vault secret key)</span
+						>
 					</label>
 					{#if vaultPaths.length > 0}
 						<select
@@ -425,7 +431,7 @@
 							type="text"
 							bind:value={form.tokenPath}
 							placeholder="e.g. my_influx_token"
-							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+							class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 							aria-describedby={vaultPathsFailure ? 'conn-token-path-lookup' : undefined}
 						/>
 						{#if vaultPathsFailure}
@@ -448,7 +454,9 @@
 						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
 						Organisation
-						<span class="ml-1 text-xs font-normal text-slate-400">(optional)</span>
+						<span class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400"
+							>(optional)</span
+						>
 					</label>
 					<input
 						id="conn-org"
@@ -457,9 +465,9 @@
 						bind:value={form.org}
 						aria-describedby="conn-org-help"
 						placeholder="e.g. my-org"
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 					/>
-					<p id="conn-org-help" class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+					<p id="conn-org-help" class="mt-1 text-xs text-slate-500 dark:text-slate-400">
 						{configMeta.hint}
 					</p>
 				</div>
@@ -473,8 +481,9 @@
 						class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
 					>
 						Configuration
-						{#if configMeta.required}<span class="text-red-500">*</span>{:else}<span
-								class="ml-1 text-xs font-normal text-slate-400">(optional JSON)</span
+						{#if configMeta.required}<span class="text-red-600 dark:text-red-400">*</span
+							>{:else}<span class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400"
+								>(optional JSON)</span
 							>{/if}
 					</label>
 					<textarea
@@ -483,15 +492,15 @@
 						bind:value={form.configuration}
 						placeholder={configMeta.placeholder || '{"key": "value"}'}
 						rows="4"
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm resize-none {configJsonError
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm resize-none {configJsonError
 							? 'border-red-400 dark:border-red-500'
 							: 'border-slate-200 dark:border-slate-600'}"
 					></textarea>
 					{#if configMeta.hint}
-						<p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{configMeta.hint}</p>
+						<p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{configMeta.hint}</p>
 					{/if}
 					{#if configJsonError}
-						<p class="mt-1 text-xs text-red-500">{configJsonError}</p>
+						<p class="mt-1 text-xs text-red-600 dark:text-red-400">{configJsonError}</p>
 					{/if}
 				</div>
 			{/if}
@@ -500,13 +509,13 @@
 		<!-- Actions -->
 		<div class="flex gap-3 mt-8 justify-end">
 			<button
-				class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-all duration-200 font-medium"
+				class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 dark:hover:text-slate-200 rounded-xl transition-all duration-200 font-medium"
 				on:click={handleCancel}
 			>
 				{parent.buttonTextCancel}
 			</button>
 			<button
-				class="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+				class="px-6 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
 				disabled={!isFormValid}
 				on:click={handleCreate}
 			>
