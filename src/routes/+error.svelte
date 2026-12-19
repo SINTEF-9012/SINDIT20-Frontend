@@ -11,6 +11,9 @@
 		: $page.error?.message || 'The page could not be shown.';
 </script>
 
+<!-- Named in the title too, so screen readers announce it after a client-side navigation -->
+<svelte:head><title>{status}: {title}</title></svelte:head>
+
 <div class="flex-1 flex items-center justify-center px-8 py-16 bg-slate-50 dark:bg-slate-900">
 	<div class="max-w-xl text-center">
 		<p class="text-6xl md:text-7xl font-bold text-blue-700 dark:text-blue-300">{status}</p>

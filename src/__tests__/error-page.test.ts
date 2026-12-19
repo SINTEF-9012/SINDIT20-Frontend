@@ -31,6 +31,7 @@ describe('the error page (F18.3)', () => {
 		expect(getByText(/doesn't exist or isn't available/)).toBeTruthy();
 		expect(getByRole('link', { name: 'Go to the start page' }).getAttribute('href')).toBe('/');
 		expect(fetchSpy).not.toHaveBeenCalled();
+		expect(document.title).toBe('404: Page not found');
 	});
 
 	it("shows another status with SvelteKit's message", () => {
@@ -41,6 +42,7 @@ describe('the error page (F18.3)', () => {
 		expect(getByText('500')).toBeTruthy();
 		expect(getByRole('heading', { name: 'Something went wrong' })).toBeTruthy();
 		expect(getByText('Internal Error')).toBeTruthy();
+		expect(document.title).toBe('500: Something went wrong');
 		expect(getByRole('link', { name: 'Go to the start page' })).toBeTruthy();
 	});
 
