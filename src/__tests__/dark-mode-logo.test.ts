@@ -48,9 +48,8 @@ const SLATE_50 = rgbOf(colors.slate[50]); // light page background
 const SLATE_900 = rgbOf(colors.slate[900]); // dark page and header background
 const WHITE: RGB = [255, 255, 255]; // light header background
 
-// The opaque colours of a logo file (8-bit RGBA PNG, not interlaced, as both are), grouped in
-// steps of 8, with their share of the opaque pixels
-function logoColours(file: string): { colour: RGB; share: number }[] {
+// A logo file's pixels as RGBA (8-bit RGBA PNG, not interlaced, as both are)
+function logoPixels(file: string): Uint8Array {
 	const d = readFileSync(join(SRC, '..', 'static', 'logo', file));
 	let i = 8;
 	let w = 0;
@@ -69,9 +68,8 @@ function logoColours(file: string): { colour: RGB; share: number }[] {
 	}
 	const raw = inflateSync(Uint8Array.from(Buffer.concat(idat)));
 	const stride = w * 4;
+	const pixels = new Uint8Array(stride * h);
 	let prev = new Uint8Array(stride);
-	const counts = new Map<string, number>();
-	let opaque = 0;
 	for (let y = 0; y < h; y++) {
 		const filter = raw[y * (stride + 1)];
 		const line = Uint8Array.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
@@ -90,18 +88,34 @@ function logoColours(file: string): { colour: RGB; share: number }[] {
 			}
 			line[x] = (line[x] + p) & 255;
 		}
-		for (let x = 0; x < stride; x += 4) {
-			if (line[x + 3] < 250) continue;
-			opaque++;
-			const k = [0, 1, 2].map((j) => line[x + j] & ~7).join(',');
-			counts.set(k, (counts.get(k) ?? 0) + 1);
-		}
+		pixels.set(line, y * stride);
 		prev = line;
 	}
-	return [...counts].map(([k, n]) => ({
-		colour: k.split(',').map(Number) as RGB,
-		share: n / opaque
-	}));
+	return pixels;
+}
+
+// The frequent colours of opaque RGBA pixels: they are grouped in steps of 8 (anti-aliasing
+// spreads one colour over close values), and each group with at least `minShare` of the opaque
+// pixels gives the real colours of its pixels, which are measured, not the group's (F18.10)
+function frequentColours(
+	pixels: Uint8Array,
+	minShare: number
+): { group: string; colours: RGB[] }[] {
+	const groups = new Map<string, { n: number; colours: Map<string, RGB> }>();
+	let opaque = 0;
+	for (let x = 0; x < pixels.length; x += 4) {
+		if (pixels[x + 3] < 250) continue;
+		opaque++;
+		const colour = [pixels[x], pixels[x + 1], pixels[x + 2]] as RGB;
+		const key = colour.map((v) => v & ~7).join(',');
+		const group = groups.get(key) ?? { n: 0, colours: new Map<string, RGB>() };
+		group.n++;
+		group.colours.set(colour.join(','), colour);
+		groups.set(key, group);
+	}
+	return [...groups]
+		.filter(([, g]) => g.n / opaque >= minShare)
+		.map(([group, g]) => ({ group, colours: [...g.colours.values()] }));
 }
 
 const logoImgs = files.flatMap((f) =>
@@ -129,15 +143,34 @@ describe('the logo in dark mode (F18.2)', () => {
 		expect(files.length).toBeGreaterThan(0);
 		for (const file of files) {
 			// Every colour of at least 0.5 % of the opaque pixels: the shapes, the name, the tagline
-			const main = logoColours(file).filter((c) => c.share >= 0.005);
+			const main = frequentColours(logoPixels(file), 0.005);
 			expect(main.length, file).toBeGreaterThan(1);
-			for (const { colour } of main) {
+			for (const colour of main.flatMap((g) => g.colours)) {
 				const at = `${file} rgb(${colour})`;
 				for (const bg of [WHITE, SLATE_50])
 					expect(contrast(colour, bg), `${at} light`).toBeGreaterThanOrEqual(4.5);
 				expect(contrast(darkLogo(colour), SLATE_900), `${at} dark`).toBeGreaterThanOrEqual(4.5);
 			}
 		}
+	});
+});
+
+describe('the measured logo colours (F18.10)', () => {
+	// A grey just below 4.5:1 on white; its group (rgb(112,112,112)) would reach it
+	const grey: RGB = [119, 119, 119];
+	const image = (colours: RGB[]) => Uint8Array.from(colours.flatMap((c) => [...c, 255]));
+
+	it("are the pixels' real values, not their group's", () => {
+		expect(contrast(grey, WHITE)).toBeLessThan(4.5);
+		expect(contrast([112, 112, 112], WHITE)).toBeGreaterThanOrEqual(4.5);
+		const colours = frequentColours(image(Array(1000).fill(grey)), 0.005).flatMap((g) => g.colours);
+		expect(colours).toEqual([grey]);
+	});
+
+	it('include every real value of a frequent group, also one too rare on its own', () => {
+		const pixels = image([...Array(999).fill([112, 112, 112]), grey]);
+		const colours = frequentColours(pixels, 0.005).flatMap((g) => g.colours);
+		expect(colours).toContainEqual(grey);
 	});
 });
 

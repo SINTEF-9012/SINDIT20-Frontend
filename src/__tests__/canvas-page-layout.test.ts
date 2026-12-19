@@ -11,6 +11,8 @@ import {
 import {
 	canvasLayoutBounds,
 	centringStrengths,
+	fitBounds,
+	FIT_MARGIN,
 	LAYOUT_FILL
 } from '$lib/utils/canvas-layout-bounds';
 import { pinsKey, startPinsSignIn } from '$lib/utils/canvas-pins';
@@ -281,9 +283,8 @@ function view() {
 	return (x: number, y: number) => ({ x: tx + k * x, y: ty + k * y });
 }
 
-/** Nodes whose box is not wholly in the drawing area at the view's zoom. */
-function outsideView() {
-	const at = view();
+/** Nodes whose box is not wholly in the drawing area at the view's zoom (or at `at`). */
+function outsideView(at = view()) {
 	return boxes().filter((b) => {
 		const a = at(b.x - b.w / 2, b.y - b.h / 2);
 		const z = at(b.x + b.w / 2, b.y + b.h / 2);
@@ -440,6 +441,61 @@ describe('canvas force layout fills the middle as well as the edges (F18.8)', ()
 	}, 30000);
 });
 
+// F18.10: fit-to-view padded the nodes' centres by 15 % of the drawing area's smaller side; on a
+// narrow canvas that is less than half a wide label, so labels at the edge were cut off.
+describe('fit-to-view keeps every label in view (F18.10)', () => {
+	const SIX = ['a', 'b', 'c', 'd', 'e', 'f'];
+	// Twelve W's on each line: a label about 144 px wide, wider than twice the padding
+	const wide = Object.fromEntries(SIX.map((id) => [id, `WWWWWWWWWWWW WWWWWWWWWWW${id}`]));
+
+	it('fits wide labels into a narrow canvas', async () => {
+		AREA.width = 240;
+		try {
+			await openCanvas(SIX, undefined, {}, wide);
+			await settled();
+			await sleep(1500); // a fit-to-view zoom once it settled
+
+			expect(textWidth(container.querySelector('.node-label')!)).toBeGreaterThan(130);
+			expect(outsideView()).toBe(0);
+		} finally {
+			AREA.width = 740;
+		}
+	}, 30000);
+
+	it('fits the view again once the layout settles if a box is outside the first fit', async () => {
+		const starts = Object.fromEntries(SIX.map((id, i) => [id, { x: 200 + i * 70, y: 300 }]));
+		await openCanvas(SIX, undefined, starts, wide);
+		await sleep(1700); // the first fit has zoomed (300 ms, then a 1.2 s zoom)
+		const firstFit = view();
+		AREA.width = 400; // e.g. a panel opens beside the canvas: the first fit's view is too wide
+		try {
+			await settled();
+			await sleep(1500); // a fit-to-view zoom once it settled
+
+			// The settled boxes: outside the first fit's view, all inside the view now
+			expect(outsideView(firstFit)).toBeGreaterThan(0);
+			expect(outsideView()).toBe(0);
+		} finally {
+			AREA.width = 740;
+		}
+	}, 30000);
+
+	it('zooms out below 30 % when the nodes need it', async () => {
+		// Pinned in a row 1500 wide: a 240 px canvas shows them at about 15 %
+		const pins = Object.fromEntries(SIX.map((id, i) => [id, { fx: i * 300, fy: 300 }]));
+		localStorage.setItem(pinsKey('alice', 'ws'), JSON.stringify({ version: 1, pins }));
+		AREA.width = 240;
+		try {
+			await openCanvas(SIX, 'alice');
+			await sleep(1700); // the fit (300 ms, then a 1.2 s zoom)
+
+			expect(outsideView()).toBe(0);
+		} finally {
+			AREA.width = 740;
+		}
+	}, 30000);
+});
+
 describe('centringStrengths', () => {
 	const base = { x: 0.03, y: 0.04 };
 
@@ -486,5 +542,36 @@ describe('canvasLayoutBounds', () => {
 		expect((b.minX + b.maxX) / 2).toBe(500);
 		expect((b.minY + b.maxY) / 2).toBe(400);
 		expect(canvasLayoutBounds(1000, 800, 30, 860 * 660 - 1)).toEqual(plain);
+	});
+});
+
+describe('fitBounds', () => {
+	const node = (x: number, y: number, halfWidth = 27, halfHeight = 27) => ({
+		x,
+		y,
+		halfWidth,
+		halfHeight
+	});
+
+	it('pads the centres where the boxes are smaller than the padding', () => {
+		expect(fitBounds([node(0, 0), node(300, 200)], 100)).toEqual({
+			minX: -100,
+			maxX: 400,
+			minY: -100,
+			maxY: 300
+		});
+	});
+
+	it('takes a box wider or taller than the padding, with a margin', () => {
+		expect(fitBounds([node(0, 0, 72, 27), node(300, 200, 27, 50)], 36)).toEqual({
+			minX: -72 - FIT_MARGIN,
+			maxX: 336,
+			minY: -36,
+			maxY: 250 + FIT_MARGIN
+		});
+	});
+
+	it('has nothing to fit without nodes', () => {
+		expect(fitBounds([], 100)).toBeNull();
 	});
 });
