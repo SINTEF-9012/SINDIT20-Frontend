@@ -562,16 +562,16 @@ describe('nodes store after an edit (FE-48)', () => {
 	});
 });
 
-describe('relationship edit value (FE-18)', () => {
-	const rel = (relationshipValue: unknown) => ({
-		id: 'rel-1',
-		nodeType: 'ConsistOfRelationship',
-		relationshipType: 'consistsOf',
-		relationshipValue,
-		relationshipSource: { uri: uri('ws/pump') },
-		relationshipTarget: { uri: uri('ws/speed') }
-	});
+const rel = (relationshipValue: unknown) => ({
+	id: 'rel-1',
+	nodeType: 'ConsistOfRelationship',
+	relationshipType: 'consistsOf',
+	relationshipValue,
+	relationshipSource: { uri: uri('ws/pump') },
+	relationshipTarget: { uri: uri('ws/speed') }
+});
 
+describe('relationship edit value (FE-18)', () => {
 	async function editRelationship(value: unknown, edits: Record<string, string>) {
 		rightPanelState.set({ type: 'relationship', mode: 'update', data: rel(value) });
 		await waitFor(() => expect(field('rp-rel-desc')).not.toBeNull());
@@ -693,18 +693,7 @@ describe("Edit Node's actions (F19.1)", () => {
 	});
 
 	it('lie in the footer for a relationship too', async () => {
-		rightPanelState.set({
-			type: 'relationship',
-			mode: 'update',
-			data: {
-				id: 'rel-1',
-				nodeType: 'ConsistOfRelationship',
-				relationshipType: 'consistsOf',
-				relationshipValue: 7,
-				relationshipSource: { uri: uri('ws/pump') },
-				relationshipTarget: { uri: uri('ws/speed') }
-			}
-		} as never);
+		rightPanelState.set({ type: 'relationship', mode: 'update', data: rel(7) });
 		await waitFor(() => expect(field('rp-rel-desc')).not.toBeNull());
 
 		expect(actions()).toHaveLength(3);

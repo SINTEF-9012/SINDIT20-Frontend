@@ -1386,6 +1386,24 @@
 		}
 	}
 
+	// The actions' height, for the tools lying under them (F19.1); 0 without actions
+	export let actionsHeight = 0;
+	$: showActions =
+		$rightPanelState.type === 'node' ||
+		($rightPanelState.type === 'relationship' && allNodes.length > 0);
+	function measureActions(footer: HTMLElement) {
+		const measure = () => (actionsHeight = footer.offsetHeight);
+		measure();
+		const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+		observer?.observe(footer);
+		return {
+			destroy() {
+				observer?.disconnect();
+				actionsHeight = 0;
+			}
+		};
+	}
+
 	// Lying over the canvas, the panel must not make a stacking layer of its own (a transform or
 	// an opacity below 1 would: it would slide in under the inspector), so it slides in by its
 	// right edge there (F19.1)
@@ -1977,8 +1995,8 @@
 		</div>
 
 		<!-- Actions: a footer that does not scroll away with the form (F19.1) -->
-		{#if $rightPanelState.type === 'node' || ($rightPanelState.type === 'relationship' && allNodes.length > 0)}
-			<div class="panel-footer">
+		{#if showActions}
+			<div class="panel-footer" use:measureActions>
 				{#if $rightPanelState.type === 'node'}
 					<div class="panel-actions">
 						<button type="button" on:click={closePanel} class="btn-secondary">Cancel</button>

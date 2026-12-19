@@ -13,7 +13,10 @@ import {
 // collapsed tools could be expanded from; the collapsed tools strip beside it gets its own
 // expand button. The tools are the real component.
 
-vi.mock('../routes/canvas/RightPanel.svelte', async () => import('./harness/Empty.svelte'));
+vi.mock(
+	'../routes/canvas/RightPanel.svelte',
+	async () => import('./harness/RightPanelActionsStub.svelte')
+);
 vi.mock('svelte-jsoneditor', async () => ({
 	JSONEditor: (await import('./harness/Empty.svelte')).default
 }));
@@ -118,6 +121,20 @@ describe('the canvas tools in a phone-width window (F19.2)', () => {
 		await waitFor(() => expect(button('Expand Tools')).not.toBeNull());
 		await fireEvent.click(button('Expand Tools')!);
 		await waitFor(() => expect(button('Collapse Tools')).not.toBeNull());
+	});
+
+	it("leave room at the end of their scroll area for Edit Node's actions lying over them", async () => {
+		await openCanvas(360);
+		await fireEvent.click(strip().querySelector('button[title="Expand Tools"]')!);
+		await waitFor(() => expect(button('Collapse Tools')).not.toBeNull());
+		const room = () => (strip() as HTMLElement).style.getPropertyValue('--edit-actions-height');
+		expect(room()).toBe('');
+
+		rightPanelState.set({ type: 'node', mode: 'create' });
+		await waitFor(() => expect(room()).toBe('64px'));
+
+		rightPanelState.set({ type: null, mode: 'create' });
+		await waitFor(() => expect(room()).toBe(''));
 	});
 
 	it('has no expand button on the strip in a wide window', async () => {
