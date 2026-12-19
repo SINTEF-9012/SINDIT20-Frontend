@@ -56,6 +56,12 @@
 		workspaceSwitching
 	} from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
+	import {
+		panelsThatFit,
+		rightPanelsOverlay,
+		TOOLBOX_COLLAPSED_WIDTH,
+		TOOLBOX_WIDTH
+	} from '$lib/utils/canvas-panels';
 	import CanvasHelp from './CanvasHelp.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import {
@@ -185,8 +191,13 @@
 	// The scroll to a selection, which waits a moment for the editor to render it
 	let inspectorScroll: ReturnType<typeof setTimeout> | undefined;
 
+	// The panels that leave the canvas room in this window: in a narrow one the inspector starts
+	// hidden and the tools collapsed (F18.12)
+	let windowWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+	let panelsFit = panelsThatFit(windowWidth);
+
 	// JSON Editor state (must be declared before subscriptions)
-	let showJSONEditor = true;
+	let showJSONEditor = panelsFit.inspector;
 
 	// Subscriptions, released when the page is destroyed (FE-25)
 	// When createLinkMode is set, open the right panel immediately
@@ -1037,7 +1048,26 @@
 	}
 
 	let showToolbox = true;
-	let isToolboxCollapsed = false;
+	let isToolboxCollapsed = !panelsFit.toolbox;
+
+	// A panel closes when the window narrows past the width it needs; one opened again in the
+	// narrow window stays open (F18.12)
+	function fitPanelsToWindow(width: number) {
+		const fit = panelsThatFit(width);
+		if (panelsFit.inspector && !fit.inspector && showJSONEditor) toggleJSONEditor();
+		if (panelsFit.toolbox && !fit.toolbox) isToolboxCollapsed = true;
+		panelsFit = fit;
+	}
+	$: fitPanelsToWindow(windowWidth);
+	// Below the width the expanded tools need, the panels lie over the canvas, which keeps its
+	// size; each closes with its own button (F18.12, owner decision on !118)
+	$: narrow = !panelsFit.toolbox;
+	// The inspector and Edit Node also lie over it where, beside it, they would get too little room
+	$: overlayRight = rightPanelsOverlay(
+		windowWidth,
+		!showToolbox ? 0 : isToolboxCollapsed ? TOOLBOX_COLLAPSED_WIDTH : TOOLBOX_WIDTH,
+		Number(showJSONEditor) + Number($rightPanelState.type !== null)
+	);
 
 	function toggleToolbox() {
 		showToolbox = !showToolbox;
@@ -1240,12 +1270,16 @@
 		// Create container group with zoom behavior
 		const g = svg.append('g').attr('class', 'graph-container');
 
+		// Whether the user has zoomed or panned since the last fit-to-view (F18.12)
+		let viewMovedByUser = false;
+
 		// Add zoom behavior
 		const zoom = d3
 			.zoom<SVGSVGElement, unknown>()
 			.scaleExtent([0.1, 4]) // Allow zooming between 10% and 400%
 			.on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
 				g.attr('transform', event.transform.toString());
+				if (event.sourceEvent) viewMovedByUser = true;
 
 				// Update zoom level for display
 				zoomLevel = event.transform.k;
@@ -2378,6 +2412,8 @@
 		function fitIfOutOfView() {
 			if (!fitWhenSettled || canvasDestroyed) return;
 			fitWhenSettled = false;
+			// The view the user zoomed or panned to since the last fit stays (F18.12)
+			if (viewMovedByUser) return;
 			if ((drawnLayout ?? layoutType) !== 'force') return;
 			const width = svg.node()?.clientWidth || 1000;
 			const height = svg.node()?.clientHeight || 800;
@@ -2394,6 +2430,7 @@
 		// Function to fit all nodes in view - assign to the outer variable
 		fitGraphToView = () => {
 			if (canvasDestroyed || !svg.node() || !g.node()) return;
+			viewMovedByUser = false;
 
 			const containerWidth = svg.node()?.clientWidth || 1000;
 			const containerHeight = svg.node()?.clientHeight || 800;
@@ -2497,6 +2534,32 @@
 			}, 50); // Short delay is enough since we already stopped the simulation
 		};
 
+		// Fit the view again when the drawing area changes size (the window, a panel) unless the
+		// user has zoomed or panned since the last fit; while the force layout runs, the fit once
+		// it settles does (F18.12)
+		let drawnSize = { width: svg.node()?.clientWidth || 0, height: svg.node()?.clientHeight || 0 };
+		function fitAfterResize() {
+			if (canvasDestroyed) return;
+			const width = svg.node()?.clientWidth || 0;
+			const height = svg.node()?.clientHeight || 0;
+			if (!width || !height || (width === drawnSize.width && height === drawnSize.height)) return;
+			drawnSize = { width, height };
+			if (viewMovedByUser || nodes.length === 0) return;
+			const forceRunning =
+				(drawnLayout ?? layoutType) === 'force' &&
+				simulationWasRunning(simulation.alpha(), simulation.alphaMin(), isStable);
+			if (forceRunning) fitWhenSettled = true;
+			else fitGraphToView();
+		}
+		resizeObserver?.disconnect();
+		if (typeof ResizeObserver !== 'undefined') {
+			resizeObserver = new ResizeObserver(() => {
+				clearTimeout(resizeFit);
+				resizeFit = setTimeout(fitAfterResize, 150);
+			});
+			resizeObserver.observe(svgContainer);
+		}
+
 		// Assign updateGraph to the module-level variable so it can be called from applyLayout
 		updateGraphFunction = updateGraph;
 
@@ -2546,6 +2609,8 @@
 
 	// Store for cleanup variables
 	let pendingFit: ReturnType<typeof setTimeout> | null = null;
+	let resizeObserver: ResizeObserver | undefined;
+	let resizeFit: ReturnType<typeof setTimeout> | undefined;
 	let simulation: d3.Simulation<D3Node, undefined>;
 
 	onDestroy(() => {
@@ -2557,6 +2622,8 @@
 		unsubscribeSelection();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
+		resizeObserver?.disconnect();
+		clearTimeout(resizeFit);
 		clearTimeout(inspectorScroll);
 		if (layoutFallback) clearTimeout(layoutFallback);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
@@ -2575,19 +2642,28 @@
 
 <svelte:head><title>Knowledge Graph – SINDIT</title></svelte:head>
 
-<svelte:window on:keydown={handleKeyDown} />
+<svelte:window on:keydown={handleKeyDown} bind:innerWidth={windowWidth} />
 
 <div class="canvas-page">
 	<div class="canvas-layout h-full w-full flex flex-row min-h-0 max-h-full">
 		<!-- Toolbox Sidebar -->
 		{#if showToolbox}
-			<div class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col">
-				<ToolboxSidebar collapsed={isToolboxCollapsed} />
+			<div
+				class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col"
+				class:overlay={narrow && !isToolboxCollapsed}
+			>
+				<ToolboxSidebar
+					collapsed={isToolboxCollapsed}
+					onCollapse={narrow && !isToolboxCollapsed ? toggleToolboxCollapsed : undefined}
+				/>
 			</div>
 		{/if}
 
 		<!-- Main Content Area -->
-		<div class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full">
+		<div
+			class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full"
+			class:overlay-right={overlayRight}
+		>
 			<!-- Canvas Area -->
 			<div class="canvas-scroll flex-1 h-full min-h-0 overflow-hidden max-h-full flex flex-col">
 				<!-- Canvas Controls -->
@@ -2813,6 +2889,7 @@
 			{#if showJSONEditor}
 				<div
 					class="json-editor-scroll flex-shrink-0 h-full min-h-0 overflow-y-auto max-h-full flex flex-col"
+					class:overlay={overlayRight}
 				>
 					<div class="json-editor-container {darkMode} h-full min-h-0 flex flex-col">
 						<div class="json-editor-header">
@@ -3081,7 +3158,28 @@
 			opacity 0.3s ease;
 	}
 
+	/* Below 600 px the expanded tools lie over the canvas; their collapsed strip keeps its
+	   place, so the canvas keeps its size (F18.12) */
+	.toolbox-sidebar-container.overlay {
+		position: relative;
+		width: 60px;
+		overflow: visible;
+		z-index: 40;
+	}
+
+	.toolbox-sidebar-container.overlay :global(.toolbox-sidebar) {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 280px;
+		min-width: 0;
+		max-width: calc(100vw - 60px);
+		box-shadow: 4px 0 12px rgba(0, 0, 0, 0.15);
+	}
+
 	.main-columns {
+		position: relative;
 		display: flex;
 		flex-direction: row;
 		flex: 1 1 0%;
@@ -3093,7 +3191,36 @@
 		background: transparent;
 	}
 
+	/* The node editor beside the canvas shrinks where the canvas would get less than 200 px;
+	   below 600 px, or where beside it they would get less than 240 px each, it and the
+	   inspector lie over the canvas, at most its width (F18.12, rightPanelsOverlay) */
+	.main-columns :global(.right-panel) {
+		flex-shrink: 1;
+		min-width: 0;
+	}
+
+	.main-columns.overlay-right :global(.right-panel),
+	.json-editor-scroll.overlay {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		max-width: 100%;
+		box-shadow: -4px 0 12px rgba(0, 0, 0, 0.15);
+	}
+
+	.main-columns.overlay-right :global(.right-panel) {
+		width: min(340px, 100%);
+		z-index: 35;
+	}
+
+	.json-editor-scroll.overlay {
+		width: min(380px, 100%);
+		z-index: 30;
+	}
+
 	.canvas-scroll {
+		min-width: min(200px, 100%);
 		flex: 1 1 0%;
 		height: 100%;
 		min-height: 0;
@@ -3108,6 +3235,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		/* in a narrow canvas the buttons wrap instead of leaving it (F18.12) */
+		flex-wrap: wrap;
+		gap: 8px;
 		padding: 16px;
 		background: #ffffff;
 		border-bottom: 1px solid #e5e7eb;
@@ -3124,6 +3254,7 @@
 	.controls-center,
 	.controls-right {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
 	}
@@ -3199,7 +3330,9 @@
 
 	.json-editor-scroll {
 		width: 380px;
-		min-width: 300px;
+		/* shrinks where the canvas would get less than 200 px (F18.12) */
+		flex-shrink: 1;
+		min-width: 0;
 		max-width: 480px;
 		height: 100%;
 		min-height: 0;

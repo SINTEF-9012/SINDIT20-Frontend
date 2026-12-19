@@ -16,6 +16,7 @@ import {
 	LAYOUT_FILL
 } from '$lib/utils/canvas-layout-bounds';
 import { pinsKey, startPinsSignIn } from '$lib/utils/canvas-pins';
+import { panelsThatFit, rightPanelsOverlay } from '$lib/utils/canvas-panels';
 import type { AuthState } from '$lib/components/states/auth.svelte';
 import { storedProfile } from './harness/stored-profile';
 
@@ -494,6 +495,182 @@ describe('fit-to-view keeps every label in view (F18.10)', () => {
 			AREA.width = 740;
 		}
 	}, 30000);
+});
+
+describe('the canvas page in narrow windows (F18.12)', () => {
+	// The window's width (jsdom: 1024), and the drawing area's size observers (jsdom has none)
+	const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+	let observed: (() => void)[] = [];
+	beforeEach(() => {
+		observed = [];
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				constructor(callback: () => void) {
+					observed.push(callback);
+				}
+				observe() {}
+				disconnect() {}
+			}
+		);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		if (width) Object.defineProperty(window, 'innerWidth', width);
+		AREA.width = 740;
+	});
+	function windowWidth(px: number, resize = true) {
+		Object.defineProperty(window, 'innerWidth', { value: px, configurable: true, writable: true });
+		if (resize) window.dispatchEvent(new Event('resize'));
+	}
+	/** The drawing area changes size: the observers see it. */
+	function drawingArea(px: number) {
+		AREA.width = px;
+		for (const callback of observed) callback();
+	}
+	const button = (title: string) => container.querySelector(`button[title="${title}"]`);
+	const inspector = () => container.querySelector('.json-editor-scroll');
+
+	it('opens both panels where the canvas keeps room beside them', async () => {
+		windowWidth(1400, false);
+		await openCanvas(IDS);
+
+		expect(inspector()).not.toBeNull();
+		expect(button('Collapse Sidebar')).not.toBeNull();
+	});
+
+	it('starts with the inspector hidden and the tools collapsed in a narrow window', async () => {
+		windowWidth(500, false);
+		await openCanvas(IDS);
+
+		expect(inspector()).toBeNull();
+		expect(button('Show Inspector')).not.toBeNull();
+		expect(button('Expand Sidebar')).not.toBeNull();
+	});
+
+	it('lays the panels opened in a narrow window over the canvas, beside it in a wide one', async () => {
+		windowWidth(500, false);
+		await openCanvas(IDS);
+		(button('Show Inspector') as HTMLButtonElement).click();
+		(button('Expand Sidebar') as HTMLButtonElement).click();
+		await waitFor(() => expect(inspector()).not.toBeNull());
+
+		expect(container.querySelector('.main-columns')!.classList).toContain('overlay-right');
+		expect(inspector()!.classList).toContain('overlay');
+		expect(container.querySelector('.toolbox-sidebar-container')!.classList).toContain('overlay');
+
+		windowWidth(1400);
+		await waitFor(() =>
+			expect(container.querySelector('.main-columns')!.classList).not.toContain('overlay-right')
+		);
+		expect(inspector()!.classList).not.toContain('overlay');
+		expect(container.querySelector('.toolbox-sidebar-container')!.classList).not.toContain(
+			'overlay'
+		);
+	});
+
+	it('closes a panel when the window narrows past its width, not one opened again', async () => {
+		windowWidth(1400, false);
+		await openCanvas(IDS);
+
+		windowWidth(768);
+		await waitFor(() => expect(inspector()).toBeNull());
+		expect(button('Collapse Sidebar')).not.toBeNull();
+
+		(button('Show Inspector') as HTMLButtonElement).click();
+		await waitFor(() => expect(inspector()).not.toBeNull());
+		windowWidth(760);
+		windowWidth(500);
+		await waitFor(() => expect(button('Expand Sidebar')).not.toBeNull());
+		expect(inspector()).not.toBeNull();
+	});
+
+	it('fits the view again when the drawing area narrows after the layout settled', async () => {
+		const wide = Object.fromEntries(IDS.map((id) => [id, `WWWWWWWWWWWW WWWWWWWWWWW${id}`]));
+		await openCanvas(IDS, undefined, {}, wide);
+		await settled();
+		await sleep(1500); // a fit-to-view zoom once it settled
+		expect(outsideView()).toBe(0);
+
+		drawingArea(300);
+		expect(outsideView()).toBeGreaterThan(0);
+		await sleep(1800); // 150 ms, the fit's 50 ms, then its 1.2 s zoom
+
+		expect(outsideView()).toBe(0);
+	}, 30000);
+
+	it('keeps a view the user zoomed to after a resize while the layout ran', async () => {
+		const wide = Object.fromEntries(IDS.map((id) => [id, `WWWWWWWWWWWW WWWWWWWWWWW${id}`]));
+		const starts = Object.fromEntries(IDS.map((id, i) => [id, { x: 200 + i * 70, y: 300 }]));
+		await openCanvas(IDS, undefined, starts, wide);
+		await sleep(1700); // the first fit has zoomed (300 ms, then a 1.2 s zoom); the layout runs
+		drawingArea(300);
+		await sleep(200); // the resize asks for a fit once the layout settles
+		const svg = container.querySelector('svg.d3-force-graph')!;
+		svg.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, clientX: 100, clientY: 100 }));
+		await sleep(200);
+		const zoomed = container.querySelector('g.graph-container')!.getAttribute('transform');
+
+		await settled();
+		await sleep(1500);
+
+		expect(outsideView()).toBeGreaterThan(0);
+		expect(container.querySelector('g.graph-container')!.getAttribute('transform')).toBe(zoomed);
+	}, 30000);
+
+	it('keeps the view the user zoomed to', async () => {
+		await openCanvas(IDS);
+		await settled();
+		await sleep(1500);
+		const svg = container.querySelector('svg.d3-force-graph')!;
+		const fitted = container.querySelector('g.graph-container')!.getAttribute('transform');
+		svg.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, clientX: 100, clientY: 100 }));
+		await sleep(200);
+		const zoomed = container.querySelector('g.graph-container')!.getAttribute('transform');
+		expect(zoomed).not.toBe(fitted);
+
+		drawingArea(300);
+		await sleep(1800);
+
+		expect(container.querySelector('g.graph-container')!.getAttribute('transform')).toBe(zoomed);
+	}, 30000);
+});
+
+describe('rightPanelsOverlay', () => {
+	it('lays the inspector and Edit Node over the canvas below 600 px', () => {
+		expect(rightPanelsOverlay(599, 60, 1)).toBe(true);
+		expect(rightPanelsOverlay(360, 60, 2)).toBe(true);
+	});
+
+	it('from 600 px, where beside a 200 px canvas they would get less than 240 px each', () => {
+		// 600 px, tools expanded: 120 px for the panels
+		expect(rightPanelsOverlay(600, 280, 1)).toBe(true);
+		// 768 px, tools expanded: 288 px, one panel fits beside, two do not
+		expect(rightPanelsOverlay(768, 280, 1)).toBe(false);
+		expect(rightPanelsOverlay(768, 280, 2)).toBe(true);
+		expect(rightPanelsOverlay(768, 60, 2)).toBe(false); // tools collapsed: 254 px each
+		expect(rightPanelsOverlay(1000, 280, 2)).toBe(false);
+		expect(rightPanelsOverlay(1400, 280, 2)).toBe(false);
+	});
+
+	it('has nothing to lay over without an open panel or a measured window', () => {
+		expect(rightPanelsOverlay(360, 60, 0)).toBe(false);
+		expect(rightPanelsOverlay(0, 280, 2)).toBe(false);
+	});
+});
+
+describe('panelsThatFit', () => {
+	it('keeps a panel open only where the canvas keeps MIN_CANVAS_WIDTH beside it', () => {
+		expect(panelsThatFit(1400)).toEqual({ toolbox: true, inspector: true });
+		expect(panelsThatFit(1000)).toEqual({ toolbox: true, inspector: true });
+		expect(panelsThatFit(768)).toEqual({ toolbox: true, inspector: false });
+		expect(panelsThatFit(500)).toEqual({ toolbox: false, inspector: false });
+		expect(panelsThatFit(360)).toEqual({ toolbox: false, inspector: false });
+	});
+
+	it('opens both while the window is not measured', () => {
+		expect(panelsThatFit(0)).toEqual({ toolbox: true, inspector: true });
+	});
 });
 
 describe('centringStrengths', () => {
