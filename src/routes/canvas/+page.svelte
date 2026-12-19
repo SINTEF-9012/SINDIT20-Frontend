@@ -1048,6 +1048,8 @@
 	}
 
 	let showToolbox = true;
+	// Edit Node's actions lie over the expanded tools in a narrow window (F19.1)
+	let editActionsHeight = 0;
 	let isToolboxCollapsed = !panelsFit.toolbox;
 
 	// A panel closes when the window narrows past the width it needs; one opened again in the
@@ -2651,10 +2653,18 @@
 			<div
 				class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col"
 				class:overlay={narrow && !isToolboxCollapsed}
+				style:--edit-actions-height={narrow && !isToolboxCollapsed && editActionsHeight > 0
+					? `${editActionsHeight}px`
+					: undefined}
 			>
 				<ToolboxSidebar
 					collapsed={isToolboxCollapsed}
-					onCollapse={narrow && !isToolboxCollapsed ? toggleToolboxCollapsed : undefined}
+					onCollapse={!isToolboxCollapsed && (narrow || overlayRight)
+						? toggleToolboxCollapsed
+						: undefined}
+					onExpand={isToolboxCollapsed && (narrow || overlayRight)
+						? toggleToolboxCollapsed
+						: undefined}
 				/>
 			</div>
 		{/if}
@@ -2883,7 +2893,7 @@
 			</div>
 
 			<!-- Right Panel (Create / Update Node or Relationship) -->
-			<RightPanel />
+			<RightPanel bind:actionsHeight={editActionsHeight} />
 
 			<!-- JSON Editor Panel -->
 			{#if showJSONEditor}
@@ -3178,6 +3188,11 @@
 		box-shadow: 4px 0 12px rgba(0, 0, 0, 0.15);
 	}
 
+	/* Edit Node's actions lie over the tools' bottom: their last rows scroll up above them (F19.1) */
+	.toolbox-sidebar-container.overlay :global(.toolbox-content) {
+		padding-bottom: var(--edit-actions-height, 0px);
+	}
+
 	.main-columns {
 		position: relative;
 		display: flex;
@@ -3211,7 +3226,24 @@
 
 	.main-columns.overlay-right :global(.right-panel) {
 		width: min(340px, 100%);
+	}
+
+	/* Lying over the canvas, Edit Node makes no stacking layer of its own, so its parts can lie
+	   at different heights: its form over the inspector and under the expanded tools (whose
+	   Collapse Tools button stays in reach), its actions over the tools too (F19.1) */
+	.main-columns.overlay-right :global(.right-panel > *) {
+		position: relative;
 		z-index: 35;
+		box-shadow: -8px 0 8px -8px rgba(0, 0, 0, 0.3);
+	}
+
+	.main-columns.overlay-right :global(.right-panel > .panel-body) {
+		flex: 1 1 auto;
+		background: inherit;
+	}
+
+	.main-columns.overlay-right :global(.right-panel > .panel-footer) {
+		z-index: 45;
 	}
 
 	.json-editor-scroll.overlay {

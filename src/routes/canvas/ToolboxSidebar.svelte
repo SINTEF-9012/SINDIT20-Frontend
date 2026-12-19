@@ -14,8 +14,12 @@
 	import { modalMetadata, selectedNodes, rightPanelState } from '$lib/stores';
 
 	export let collapsed = false;
-	// Lying over the canvas in a narrow window: the tools' own button collapses them (F18.12)
+	// Lying over the canvas in a narrow window, or while panels lie over the canvas's toolbar: the
+	// tools' own button collapses them (F18.12, F19.2)
 	export let onCollapse: (() => void) | undefined = undefined;
+	// Collapsed in a narrow window, or while panels lie over the toolbar: the strip's own button
+	// expands them (F19.2)
+	export let onExpand: (() => void) | undefined = undefined;
 
 	const nodesState = getNodesState();
 	const linksState = getLinksState();
@@ -365,6 +369,12 @@
 	{:else}
 		<!-- Collapsed state - only show icons -->
 		<div class="tools-list-collapsed">
+			{#if onExpand}
+				<button class="tool-item-collapsed" on:click={onExpand} title="Expand Tools">
+					<ChevronRightIcon size="18" />
+				</button>
+			{/if}
+
 			<button class="tool-item-collapsed" on:click={enterNodeCreationMode} title="Create Node">
 				<PlusCircleIcon size="18" />
 			</button>

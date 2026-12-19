@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { fly } from 'svelte/transition';
+	import { fly, type FlyParams } from 'svelte/transition';
+	import { cubicOut } from 'svelte/easing';
 	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { rightPanelState, selectedNodes, backendNodesData, kgRefreshTrigger } from '$lib/stores';
@@ -1385,6 +1386,36 @@
 		}
 	}
 
+	// The actions' height, for the tools lying under them (F19.1); 0 without actions
+	export let actionsHeight = 0;
+	$: showActions =
+		$rightPanelState.type === 'node' ||
+		($rightPanelState.type === 'relationship' && allNodes.length > 0);
+	function measureActions(footer: HTMLElement) {
+		const measure = () => (actionsHeight = footer.offsetHeight);
+		measure();
+		const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+		observer?.observe(footer);
+		return {
+			destroy() {
+				observer?.disconnect();
+				actionsHeight = 0;
+			}
+		};
+	}
+
+	// Lying over the canvas, the panel must not make a stacking layer of its own (a transform or
+	// an opacity below 1 would: it would slide in under the inspector), so it slides in by its
+	// right edge there (F19.1)
+	function slide(node: Element, params: FlyParams & { x: number }) {
+		if (!node.parentElement?.classList.contains('overlay-right')) return fly(node, params);
+		return {
+			duration: params.duration,
+			easing: cubicOut,
+			css: (_t: number, u: number) => `right: ${-u * params.x}px`
+		};
+	}
+
 	onMount(() => {
 		// Initial load if panel is already open
 		if ($rightPanelState.type === 'node') {
@@ -1401,7 +1432,7 @@
 </script>
 
 {#if $rightPanelState.type !== null}
-	<aside class="right-panel" transition:fly={{ x: 360, duration: 220 }}>
+	<aside class="right-panel" transition:slide={{ x: 360, duration: 220 }}>
 		<!-- Header -->
 		<div class="panel-header">
 			<h3 class="panel-title">
@@ -1840,34 +1871,6 @@
 					{/if}
 				</div>
 
-				<div class="panel-actions">
-					<button type="button" on:click={closePanel} class="btn-secondary">Cancel</button>
-					{#if $rightPanelState.mode === 'update'}
-						<button
-							type="button"
-							on:click={handleDeleteNode}
-							disabled={formSubmitting}
-							class="btn-danger"
-						>
-							{formSubmitting ? 'Deleting…' : 'Delete'}
-						</button>
-					{/if}
-					<button
-						type="button"
-						on:click={$rightPanelState.mode === 'update' ? handleUpdateNode : handleCreateNode}
-						disabled={!isNodeFormValid || formSubmitting}
-						class="btn-primary"
-					>
-						{formSubmitting
-							? $rightPanelState.mode === 'update'
-								? 'Saving…'
-								: 'Creating…'
-							: $rightPanelState.mode === 'update'
-								? 'Save Changes'
-								: 'Create Node'}
-					</button>
-				</div>
-
 				<!-- ---- Relationship Form ---- -->
 			{:else if $rightPanelState.type === 'relationship'}
 				{#if allNodes.length === 0}
@@ -1987,7 +1990,42 @@
 							{/if}
 						</div>
 					</div>
+				{/if}
+			{/if}
+		</div>
 
+		<!-- Actions: a footer that does not scroll away with the form (F19.1) -->
+		{#if showActions}
+			<div class="panel-footer" use:measureActions>
+				{#if $rightPanelState.type === 'node'}
+					<div class="panel-actions">
+						<button type="button" on:click={closePanel} class="btn-secondary">Cancel</button>
+						{#if $rightPanelState.mode === 'update'}
+							<button
+								type="button"
+								on:click={handleDeleteNode}
+								disabled={formSubmitting}
+								class="btn-danger"
+							>
+								{formSubmitting ? 'Deleting…' : 'Delete'}
+							</button>
+						{/if}
+						<button
+							type="button"
+							on:click={$rightPanelState.mode === 'update' ? handleUpdateNode : handleCreateNode}
+							disabled={!isNodeFormValid || formSubmitting}
+							class="btn-primary"
+						>
+							{formSubmitting
+								? $rightPanelState.mode === 'update'
+									? 'Saving…'
+									: 'Creating…'
+								: $rightPanelState.mode === 'update'
+									? 'Save Changes'
+									: 'Create Node'}
+						</button>
+					</div>
+				{:else}
 					<div class="panel-actions">
 						<button type="button" on:click={closePanel} class="btn-secondary">Cancel</button>
 						{#if $rightPanelState.mode === 'update'}
@@ -2018,8 +2056,8 @@
 						</button>
 					</div>
 				{/if}
-			{/if}
-		</div>
+			</div>
+		{/if}
 	</aside>
 {/if}
 
@@ -2096,8 +2134,9 @@
 		color: #f1f5f9;
 	}
 
+	/* As tall as the form, up to the room above the actions; then it scrolls (F19.1) */
 	.panel-body {
-		flex: 1;
+		flex: 0 1 auto;
 		min-height: 0;
 		overflow-y: auto;
 		padding: 20px 16px;
@@ -2252,11 +2291,23 @@
 		cursor: not-allowed;
 	}
 
+	/* The actions stay in view below the scrolling form (F19.1) */
+	/* Right below the form, spaced as when the actions were its last row (F19.1) */
+	.panel-footer {
+		flex-shrink: 0;
+		padding: 8px 16px 20px;
+		background: #ffffff;
+	}
+
+	:global(.dark) .panel-footer {
+		background: #1e293b;
+	}
+
 	.panel-actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: 10px;
-		margin-top: 28px;
 	}
 
 	.btn-secondary {
