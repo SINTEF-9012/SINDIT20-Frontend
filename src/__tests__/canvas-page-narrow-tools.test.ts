@@ -105,6 +105,21 @@ describe('the canvas tools in a phone-width window (F19.2)', () => {
 		});
 	}
 
+	it('can be collapsed by their own button at 600 px while Edit Node and the inspector overlay', async () => {
+		await openCanvas(600);
+		await fireEvent.click(button('Show Inspector')!);
+		rightPanelState.set({ type: 'node', mode: 'create' });
+		await waitFor(() =>
+			expect(container.querySelector('.main-columns.overlay-right')).not.toBeNull()
+		);
+
+		await fireEvent.click(button('Collapse Tools')!);
+
+		await waitFor(() => expect(button('Expand Tools')).not.toBeNull());
+		await fireEvent.click(button('Expand Tools')!);
+		await waitFor(() => expect(button('Collapse Tools')).not.toBeNull());
+	});
+
 	it('has no expand button on the strip in a wide window', async () => {
 		await openCanvas(1400);
 		await fireEvent.click(button('Collapse Sidebar')!);

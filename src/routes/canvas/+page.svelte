@@ -2654,7 +2654,9 @@
 			>
 				<ToolboxSidebar
 					collapsed={isToolboxCollapsed}
-					onCollapse={narrow && !isToolboxCollapsed ? toggleToolboxCollapsed : undefined}
+					onCollapse={!isToolboxCollapsed && (narrow || overlayRight)
+						? toggleToolboxCollapsed
+						: undefined}
 					onExpand={isToolboxCollapsed && (narrow || overlayRight)
 						? toggleToolboxCollapsed
 						: undefined}
