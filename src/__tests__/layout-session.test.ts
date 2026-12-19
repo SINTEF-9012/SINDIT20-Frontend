@@ -595,6 +595,47 @@ describe('sign-in failures (X-03)', () => {
 		await waitFor(() => expect(announcing('Invalid username or password')).toHaveLength(1));
 	});
 
+	/** Closes the dialog with Escape and opens it again from the header. */
+	async function reopen() {
+		await fireEvent.keyDown(fields()[1], { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		await fireEvent.click(button('Sign in')!);
+		await tick();
+	}
+	const errorShown = () => container.ownerDocument.getElementById('sign-in-error');
+
+	it('does not announce a failure again when the dialog is opened again (F18.9)', async () => {
+		const { refuse } = await signInPending();
+		refuse();
+		await waitFor(() => expect(announcing('Invalid username or password')).toHaveLength(1));
+
+		await reopen();
+		expect(errorShown()?.textContent).toContain('Invalid username or password');
+		expect(errorShown()!.getAttribute('role')).toBeNull();
+		expect(announcing('Invalid username or password')).toHaveLength(0);
+		for (const field of fields()) {
+			expect(field.getAttribute('aria-invalid')).toBe('true');
+			expect(describedBy(field)).toContain('Invalid username or password');
+		}
+	});
+
+	it('announces a failure that came while the dialog was closed once it is opened (F18.9)', async () => {
+		const { refuse } = await signInPending();
+		await fireEvent.keyDown(fields()[1], { key: 'Escape' });
+		refuse();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(dialog()).toBeNull();
+
+		await fireEvent.click(button('Sign in')!);
+		await tick();
+		expect(announcing('Invalid username or password')).toHaveLength(1);
+		expect(errorShown()!.getAttribute('role')).toBe('alert');
+
+		await reopen();
+		expect(errorShown()?.textContent).toContain('Invalid username or password');
+		expect(announcing('Invalid username or password')).toHaveLength(0);
+	});
+
 	it('still shows the Keycloak hint for a refused password', async () => {
 		publicEnv.PUBLIC_USE_KEYCLOAK = 'true';
 		await signInAnswered(401, 'Invalid username or password');

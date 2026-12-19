@@ -292,6 +292,9 @@
 	// The shown error says the username or password was refused: both fields are marked
 	// invalid (F18.9); other failures (the sign-in service down) are no fault of the fields
 	let signInRefused = false;
+	// Whether the shown error has been announced: it is an alert only the first time the dialog
+	// shows it, so closing and opening the dialog again doesn't announce the same failure (F18.9)
+	let signInErrorAnnounced = false;
 	let signInLoading = false;
 	// The dialog's password field: a failed sign-in puts the focus back there (F18.7)
 	let signInPasswordField: HTMLInputElement | null = null;
@@ -313,6 +316,14 @@
 	}
 
 	// Use $authError, $authLoading, $isAuthenticated for reactivity
+
+	// The error's role is set as it is inserted, never changed while it is shown: an alert the
+	// first time a failure is shown, a plain description of the fields after that (F18.9)
+	function announceOnce(node: HTMLElement) {
+		if (signInErrorAnnounced) return;
+		node.setAttribute('role', 'alert');
+		signInErrorAnnounced = true;
+	}
 
 	function handleSignInSubmit() {
 		// The page is going away for another tab's sign-in: no sign-in of its own (F16.1)
@@ -341,6 +352,7 @@
 						'Invalid username or password. If you forgot your password, use the "Manage account" link below.';
 				}
 
+				signInErrorAnnounced = false;
 				signInError = errorMessage;
 				signInRefused = $credentialsRefused;
 				// The disabled submit button lost the focus to the page: back into the dialog, so
@@ -577,7 +589,7 @@
 					<div
 						id="sign-in-error"
 						class="text-red-600 dark:text-red-400 text-sm font-medium"
-						role="alert"
+						use:announceOnce
 					>
 						{signInError}
 					</div>
