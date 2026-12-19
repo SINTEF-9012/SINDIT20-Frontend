@@ -376,7 +376,7 @@
 							name="vault-search"
 							bind:value={searchQuery}
 							placeholder="Search secret paths..."
-							class="w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent transition-all duration-200"
+							class="w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent transition-all duration-200"
 						/>
 					</div>
 
@@ -423,7 +423,7 @@
 								bind:value={newPath}
 								placeholder="path/to/secret"
 								aria-describedby="secret-path-hint"
-								class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+								class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500"
 							/>
 							<p id="secret-path-hint" class="mt-1 text-xs text-slate-500 dark:text-slate-400">
 								Segments separated by /, no leading or trailing slash (for example
@@ -445,7 +445,7 @@
 										type="text"
 										bind:value={newValue}
 										placeholder="Enter secret value"
-										class="w-full px-4 py-2 pr-12 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+										class="w-full px-4 py-2 pr-12 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500"
 									/>
 								{:else}
 									<input
@@ -454,7 +454,7 @@
 										type="password"
 										bind:value={newValue}
 										placeholder="Enter secret value"
-										class="w-full px-4 py-2 pr-12 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+										class="w-full px-4 py-2 pr-12 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500"
 									/>
 								{/if}
 								<button
@@ -474,7 +474,7 @@
 					</div>
 					<div class="flex gap-3 mt-6 justify-end">
 						<button
-							class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-all duration-200 font-medium"
+							class="px-6 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 dark:hover:text-slate-200 rounded-xl transition-all duration-200 font-medium"
 							on:click={cancelAdd}
 						>
 							Cancel
@@ -562,7 +562,7 @@
 									{path}
 								</span>
 								<button
-									class="flex items-center gap-1 px-3 py-1.5 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+									class="flex items-center gap-1 px-3 py-1.5 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 hover:text-red-800 dark:hover:text-red-300 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
 									on:click={() => confirmDelete(path)}
 									disabled={writing}
 									title="Delete this secret"

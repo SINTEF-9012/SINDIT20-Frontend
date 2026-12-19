@@ -89,7 +89,7 @@
 						bind:value={workspaceName}
 						{placeholder}
 						use:focusOnMount
-						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
 						aria-invalid={nameError ? 'true' : undefined}
 						aria-describedby={nameError ? 'ws-name-error' : undefined}
 					/>

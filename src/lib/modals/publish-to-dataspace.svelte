@@ -240,7 +240,7 @@
 				name="publish-node-search"
 				bind:value={searchQuery}
 				placeholder="Search nodes by URI or type..."
-				class="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+				class="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
 			/>
 		</div>
 
@@ -289,7 +289,7 @@
 			</div>
 		{/if}
 		{#if loading}
-			<div class="flex items-center justify-center py-12 text-slate-400">
+			<div class="flex items-center justify-center py-12 text-slate-500 dark:text-slate-400">
 				<svg
 					class="w-5 h-5 animate-spin mr-2"
 					fill="none"
@@ -306,7 +306,7 @@
 				Loading nodes...
 			</div>
 		{:else if filtered.length === 0}
-			<div class="text-center py-12 text-slate-400 text-sm">
+			<div class="text-center py-12 text-slate-500 dark:text-slate-400 text-sm">
 				{searchQuery
 					? 'No nodes match your search.'
 					: 'No assets or properties left to publish to this dataspace.'}

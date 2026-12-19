@@ -3137,6 +3137,11 @@
 		--jse-tag-color: #000000;
 		--jse-panel-color-readonly: #616161;
 		--jse-text-readonly: #616161;
+		/* values also on the selected node's highlight (#e8e8e8) */
+		--jse-value-color-string: #006b00;
+		--jse-value-color-url: #006b00;
+		--jse-value-color-number: #c0311f;
+		--jse-value-color-boolean: #9a4c00;
 	}
 
 	.json-editor-container.jse-theme-dark {
@@ -3146,9 +3151,14 @@
 
 	/* The dark theme's class on the editor sets its own values; these are lighter (F18.1) */
 	.json-editor.jse-theme-dark {
+		--jse-theme-color-highlight: #1d4ed8;
 		--jse-tag-color: #ffffff;
 		--jse-panel-color-readonly: #b0b0b0;
 		--jse-text-readonly: #b0b0b0;
+		/* on the selected node's highlight (#333333) */
+		--jse-delimiter-color: #a3a3a3;
+		--jse-value-color-boolean: #75b5ea;
+		--jse-value-color-null: #75b5ea;
 	}
 
 	.json-editor-header {

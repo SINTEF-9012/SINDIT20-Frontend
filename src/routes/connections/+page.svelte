@@ -305,7 +305,7 @@
 							name="connection-search"
 							bind:value={searchQuery}
 							placeholder="Search connections..."
-							class="w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all duration-200"
+							class="w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all duration-200"
 						/>
 					</div>
 
@@ -523,7 +523,7 @@
 									Update
 								</button>
 								<button
-									class="flex-1 px-4 py-2 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm flex items-center justify-center gap-1"
+									class="flex-1 px-4 py-2 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 hover:text-red-800 dark:hover:text-red-300 dark:hover:bg-red-900/50 font-medium rounded-lg transition-all duration-200 text-sm flex items-center justify-center gap-1"
 									on:click={(event) => handleDeleteConnection(event, connection)}
 									title="Delete this connection"
 								>

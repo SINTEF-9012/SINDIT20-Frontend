@@ -708,12 +708,12 @@
 		padding: 12px 10px;
 		text-align: center;
 		font-size: 11px;
-		color: #9ca3af;
+		color: #6b7280;
 		font-style: italic;
 	}
 
 	:global(.dark) .no-results {
-		color: #64748b;
+		color: #94a3b8;
 	}
 
 	.stats-container {
