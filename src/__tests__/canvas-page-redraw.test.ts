@@ -11,6 +11,7 @@ import {
 	canvasDataLoadedForWorkspace,
 	kgRefreshLoaded,
 	kgRefreshTrigger,
+	selectedNodes,
 	selectedWorkspace
 } from '$lib/stores';
 
@@ -964,5 +965,55 @@ describe('canvas page pins by double-click (FE-30)', () => {
 
 		expect(nodeDatum('a')).toMatchObject({ ...held, isPinned: false });
 		expect(storedNode('a')).toMatchObject({ fx: null, fy: null });
+	});
+});
+
+describe('canvas page selection highlight (F18.11)', () => {
+	beforeEach(async () => {
+		selectedNodes.set([]);
+		await mountCanvas();
+		await addNodes('a', 'b');
+	});
+
+	afterEach(() => selectedNodes.set([]));
+
+	/** The stroke of a drawn node's shape: colour, width, opacity. */
+	const stroke = (id: string) => {
+		const shape = drawnNode(id).querySelector('.node-circle')!;
+		return ['stroke', 'stroke-width', 'stroke-opacity'].map((a) => shape.getAttribute(a));
+	};
+	const gold = ['#ffd700', '5', '1'];
+	const plain = ['#ffffff', '1.5', '0.6'];
+
+	it('draws a node that stays selected gold when the page is opened again', async () => {
+		selectedNodes.set(['a']);
+		expect(stroke('a')).toEqual(gold);
+		const kept = get(states.nodesState.visualizableNodes);
+		cleanup();
+
+		// In-app navigation: the states and the selection outlive the page
+		({ container } = render(CanvasPageHarness, {
+			props: {
+				onStates: (s: States) => {
+					states = s;
+					s.nodesState.visualizableNodes.set(kept);
+				}
+			}
+		}));
+		await waitFor(() => expect(drawnNodeIds()).toEqual(['a', 'b']));
+
+		expect(get(selectedNodes)).toEqual(['a']);
+		expect(stroke('a')).toEqual(gold);
+		expect(stroke('b')).toEqual(plain);
+	});
+
+	it('draws a node that stays selected gold after a refresh redraws the graph', async () => {
+		selectedNodes.set(['b']);
+		await refreshWith([asset('a'), asset('b')], [relationship('r1', 'a', 'b')]);
+		await waitFor(() => expect(drawnLinkIds()).toEqual(['relationship-r1']));
+
+		expect(get(selectedNodes)).toEqual(['b']);
+		expect(stroke('b')).toEqual(gold);
+		expect(stroke('a')).toEqual(plain);
 	});
 });

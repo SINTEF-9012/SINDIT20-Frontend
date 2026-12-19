@@ -1794,7 +1794,6 @@
 							return '#95a5a6';
 					}
 				})();
-				const strokeWidth = selectedNodesIds.includes(d.id) ? 5 : 1.5;
 				if (d.type === 'AbstractAsset') {
 					const s = 54; // side length
 					d3.select(this)
@@ -1806,32 +1805,26 @@
 						.attr('height', s)
 						.attr('rx', 8)
 						.attr('ry', 8)
-						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
-						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('fill', fill);
 				} else if (d.type === 'PropertyCollection') {
 					d3.select(this)
 						.append('ellipse')
 						.attr('class', 'node-circle')
 						.attr('rx', 38)
 						.attr('ry', 24)
-						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
-						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('fill', fill);
 				} else {
 					const r = d.type === 'SINDITKG' ? 36 : 26;
 					d3.select(this)
 						.append('circle')
 						.attr('class', 'node-circle')
 						.attr('r', r)
-						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
-						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('fill', fill);
 				}
 			});
+			// The stroke shows the selection, also for a node that stays selected (a redraw,
+			// the page opened again)
+			updateNodeSelectionVisuals();
 
 			// Add pin indicator for pinned nodes
 			nodeElements
