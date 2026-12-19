@@ -1794,7 +1794,12 @@
 							return '#95a5a6';
 					}
 				})();
-				const strokeWidth = selectedNodesIds.includes(d.id) ? 5 : 1.5;
+				// A node that stays selected (a redraw, the page opened again) is drawn as
+				// updateNodeSelectionVisuals draws a selected one
+				const selected = selectedNodesIds.includes(d.id);
+				const stroke = selected ? '#ffd700' : '#ffffff';
+				const strokeWidth = selected ? 5 : 1.5;
+				const strokeOpacity = selected ? 1 : 0.6;
 				if (d.type === 'AbstractAsset') {
 					const s = 54; // side length
 					d3.select(this)
@@ -1807,9 +1812,9 @@
 						.attr('rx', 8)
 						.attr('ry', 8)
 						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
+						.attr('stroke', stroke)
 						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('stroke-opacity', strokeOpacity);
 				} else if (d.type === 'PropertyCollection') {
 					d3.select(this)
 						.append('ellipse')
@@ -1817,9 +1822,9 @@
 						.attr('rx', 38)
 						.attr('ry', 24)
 						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
+						.attr('stroke', stroke)
 						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('stroke-opacity', strokeOpacity);
 				} else {
 					const r = d.type === 'SINDITKG' ? 36 : 26;
 					d3.select(this)
@@ -1827,9 +1832,9 @@
 						.attr('class', 'node-circle')
 						.attr('r', r)
 						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
+						.attr('stroke', stroke)
 						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('stroke-opacity', strokeOpacity);
 				}
 			});
 
