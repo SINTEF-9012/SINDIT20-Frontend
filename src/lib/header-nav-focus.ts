@@ -9,9 +9,9 @@ export const WIDE_HEADER_QUERY = '(min-width: 1280px)';
  * the layout's `max-[499px]:` classes, so the script and the styles switch at the same width. */
 export const MENU_HEADER_QUERY = '(max-width: 499px)';
 
-/** Moves the focus from a link of one header nav to the same link in the other. */
-export function keepHeaderNavFocus(doc: Document) {
-	const active = doc.activeElement;
+/** Moves the focus from a link of one header nav to the same link in the other. `active`: the
+ * element that had the focus, if the browser already blurred it as it hid it (F19.3). */
+export function keepHeaderNavFocus(doc: Document, active: Element | null = doc.activeElement) {
 	const from = active?.closest('nav[data-header-nav]');
 	if (!from || !active || active.tagName !== 'A') return;
 	const href = active.getAttribute('href');

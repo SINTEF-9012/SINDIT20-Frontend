@@ -226,7 +226,19 @@
 
 	// Crossing the header's breakpoint swaps its two navs; focus in one goes to the other (F14.6)
 	let wideHeader: MediaQueryList | null = null;
-	const onHeaderBreakpoint = () => keepHeaderNavFocus(document);
+	const onHeaderBreakpoint = () => {
+		keepHeaderNavFocus(document, headerFocus());
+		if (document.activeElement !== document.body) headerBlurred = null;
+	};
+	// The header control the browser blurred without a new target: as the window crossed a
+	// breakpoint and hid it, often before the media query's change event (F19.3)
+	let headerBlurred: Element | null = null;
+	/** The element with the focus, or the header control just blurred and hidden. */
+	function headerFocus(): Element | null {
+		const active = document.activeElement;
+		if (active && active !== document.body) return active;
+		return headerBlurred && headerBlurred.getClientRects().length === 0 ? headerBlurred : null;
+	}
 
 	// Below 500 px the header is one row: the narrow navigation's links lie behind the Menu
 	// button, which opens them as a list over the page, below the header (F19.3). Escape, a link,
@@ -254,22 +266,43 @@
 	}
 	// Tab past the last link: the list doesn't stay open over the page the focus went to
 	function onHeaderFocusout(event: FocusEvent) {
+		headerBlurred = event.relatedTarget ? null : (event.target as Element);
 		if (menuOpen && event.relatedTarget && !inMenu(event.relatedTarget)) closeMenu();
 	}
-	// The path as dispatched: the button's icon, the click's target, is replaced as it opens the list
+	// Caught on the way down (capture), as the canvas's nodes and edges stop their clicks; the path
+	// as dispatched, as the button's icon, the click's target, is replaced as it opens the list
 	function onWindowClick(event: MouseEvent) {
+		// A click elsewhere took the focus away, not a breakpoint
+		headerBlurred = null;
 		if (menuOpen && !event.composedPath().some((node) => node === menuButton || node === menuNav()))
 			closeMenu();
 	}
-	// The window crosses 500 px: the list closes; a link that had the focus and is hidden now
-	// hands it to the Menu button
+	// The window crosses 500 px: the list closes. A header link that had the focus (of either nav:
+	// from a wide window the `xl` handler finds its narrow copy hidden) hands it to the Menu button;
+	// the Menu button, hidden now, to the first link of the nav shown
 	function onMenuBreakpoint() {
-		const hadFocus = !!menuNav()?.contains(document.activeElement);
-		closeMenu(!!menuHeader?.matches && hadFocus);
+		const active = headerFocus();
+		const fromLink = !!active?.closest('nav[data-header-nav]');
+		const fromMenu = !!menuButton && active === menuButton;
+		menuOpen = false;
+		if (menuHeader?.matches) {
+			if (fromLink) menuButton?.focus();
+		} else if (fromMenu) {
+			const navs = Array.from(document.querySelectorAll('nav[data-header-nav]'));
+			const shown = wideHeader?.matches ? navs.find((nav) => nav.id !== MENU_ID) : menuNav();
+			shown?.querySelector<HTMLElement>('a[href]')?.focus();
+		}
+		if (document.activeElement !== document.body) headerBlurred = null;
+	}
+	// Focused on opening, also where a click doesn't focus a button (Safari), so Escape reaches the
+	// header and not the page
+	function toggleMenu() {
+		menuOpen = !menuOpen;
+		if (menuOpen) menuButton?.focus();
 	}
 	$: narrowNavClass = `flex w-full px-1 sm:px-6 xl:hidden bg-white dark:bg-slate-900 ${
 		menuOpen
-			? 'max-[499px]:absolute max-[499px]:top-full max-[499px]:inset-x-0 max-[499px]:flex-col max-[499px]:flex-nowrap max-[499px]:px-3 max-[499px]:py-2 max-[499px]:border-b max-[499px]:border-gray-200 max-[499px]:dark:border-slate-800 max-[499px]:shadow-lg'
+			? 'max-[499px]:absolute max-[499px]:top-full max-[499px]:inset-x-0 max-[499px]:flex-col max-[499px]:flex-nowrap max-[499px]:max-h-[calc(100vh-3.5rem)] max-[499px]:supports-[height:100dvh]:max-h-[calc(100dvh-3.5rem)] max-[499px]:overflow-y-auto max-[499px]:px-3 max-[499px]:py-2 max-[499px]:border-b max-[499px]:border-gray-200 max-[499px]:dark:border-slate-800 max-[499px]:shadow-lg'
 			: 'max-[499px]:hidden'
 	}`;
 
@@ -425,7 +458,7 @@
 	}
 </script>
 
-<svelte:window on:click={onWindowClick} />
+<svelte:window on:click|capture={onWindowClick} />
 
 <!-- Toaster for messages-->
 <Toaster />
@@ -440,10 +473,11 @@
 	class="h-screen supports-[height:100dvh]:h-dvh flex flex-col bg-white dark:bg-slate-900 overflow-hidden"
 >
 	<!-- Header -->
-	<!-- Escape and clicks reach the header from the Menu button and the links, which take the focus (F19.3) -->
+	<!-- Escape and clicks reach the header from the Menu button and the links, which take the focus.
+	     Below 500 px it lies over the footer, so the open list does too (F19.3) -->
 	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<header
-		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap xl:flex-nowrap items-center justify-between pt-3 max-[499px]:py-2 xl:pt-0 xl:h-20"
+		class="sticky top-0 z-50 max-[499px]:z-[60] bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap xl:flex-nowrap items-center justify-between pt-3 max-[499px]:py-2 xl:pt-0 xl:h-20"
 		on:keydown={onHeaderKeydown}
 		on:click={onHeaderClick}
 		on:focusout={onHeaderFocusout}
@@ -510,7 +544,7 @@
 				aria-label="Menu"
 				aria-expanded={menuOpen}
 				aria-controls={MENU_ID}
-				on:click={() => (menuOpen = !menuOpen)}
+				on:click={toggleMenu}
 			>
 				{#if menuOpen}
 					<XIcon class="w-5 h-5" />

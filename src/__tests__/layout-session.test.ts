@@ -377,6 +377,15 @@ describe('compact header and footer on phones (F19.3)', () => {
 		expect(classes(list())).toEqual(
 			expect.arrayContaining([`${COMPACT}absolute`, `${COMPACT}top-full`, `${COMPACT}flex-col`])
 		);
+		// No taller than the window below the header, scrolling its own links; over the footer
+		expect(classes(list())).toEqual(
+			expect.arrayContaining([
+				`${COMPACT}supports-[height:100dvh]:max-h-[calc(100dvh-3.5rem)]`,
+				`${COMPACT}overflow-y-auto`
+			])
+		);
+		expect(classes(container.querySelector('header'))).toContain(`${COMPACT}z-[60]`);
+		expect(classes(container.querySelector('footer'))).toContain('z-50');
 		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Account', 'Menu', ...PAGES]);
 		await fireEvent.click(menu());
 		expect(menu().getAttribute('aria-expanded')).toBe('false');
@@ -390,6 +399,36 @@ describe('compact header and footer on phones (F19.3)', () => {
 		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Sign in', 'Menu']);
 		await fireEvent.click(menu());
 		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Sign in', 'Menu', 'About']);
+	});
+
+	it('takes the focus as it opens, so Escape closes it where a click focuses no button', async () => {
+		await openSignedIn();
+		const pageKeys = vi.fn();
+		window.addEventListener('keydown', pageKeys);
+		(container.ownerDocument.activeElement as HTMLElement | null)?.blur();
+		await fireEvent.click(menu());
+		expect(focused()).toBe(menu());
+		await fireEvent.keyDown(focused()!, { key: 'Escape' });
+		window.removeEventListener('keydown', pageKeys);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+		expect(focused()).toBe(menu());
+		expect(pageKeys).not.toHaveBeenCalled();
+	});
+
+	it('closes for a click on the page that stops on its way up (a canvas node)', async () => {
+		await openSignedIn();
+		const node = container.ownerDocument.createElement('div');
+		const selected = vi.fn();
+		node.addEventListener('click', (e) => {
+			e.stopPropagation();
+			selected();
+		});
+		container.querySelector('main')!.appendChild(node);
+		await fireEvent.click(menu());
+		await fireEvent.click(node);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+		// The page's own action still happens
+		expect(selected).toHaveBeenCalledOnce();
 	});
 
 	it('stays open for a click on the icon, which is replaced as the list opens', async () => {
@@ -433,41 +472,104 @@ describe('compact header and footer on phones (F19.3)', () => {
 		expect(menu().getAttribute('aria-expanded')).toBe('true');
 	});
 
-	it('closes when the window crosses 500 px, handing the focus of a hidden link to the button', async () => {
-		const listeners: (() => void)[] = [];
+	describe('when the window crosses 500 px', () => {
+		// The layout's listeners on its two media queries; jsdom has no media queries
 		let compact = false;
-		const matchMedia = window.matchMedia;
-		const spy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
-			const mql = matchMedia(query);
-			if (query !== MENU_HEADER_QUERY) return mql;
-			return {
-				...mql,
-				get matches() {
-					return compact;
-				},
-				addEventListener: (_type: string, listener: () => void) => listeners.push(listener),
-				removeEventListener: () => {}
-			} as unknown as MediaQueryList;
+		let wide = false;
+		const listeners: Record<string, (() => void)[]> = {};
+		let spy: { mockRestore: () => void } | null = null;
+		beforeEach(() => {
+			compact = false;
+			wide = false;
+			listeners[MENU_HEADER_QUERY] = [];
+			listeners[WIDE_HEADER_QUERY] = [];
+			const matchMedia = window.matchMedia;
+			spy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
+				const mql = matchMedia(query);
+				if (!(query in listeners)) return mql;
+				return {
+					...mql,
+					get matches() {
+						return query === MENU_HEADER_QUERY ? compact : wide;
+					},
+					addEventListener: (_type: string, listener: () => void) =>
+						listeners[query].push(listener),
+					removeEventListener: () => {}
+				} as unknown as MediaQueryList;
+			});
 		});
-		try {
-			await openSignedIn();
-			// Wider: the list is the narrow row, a link of it has the focus; narrower, it is hidden
-			link('/about').focus();
-			compact = true;
-			listeners.forEach((listener) => listener());
+		afterEach(() => spy?.mockRestore());
+		/** The window resized: the `xl` listener first if it crosses 1280 px, as created. */
+		async function resize(to: { compact: boolean; wide: boolean }) {
+			const crossed = [
+				...(to.wide !== wide ? listeners[WIDE_HEADER_QUERY] : []),
+				...(to.compact !== compact ? listeners[MENU_HEADER_QUERY] : [])
+			];
+			({ compact, wide } = to);
+			crossed.forEach((listener) => listener());
 			await tick();
+		}
+		const wideLink = (href: string) =>
+			container
+				.querySelector('nav[data-header-nav]:not([id])')!
+				.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!;
+
+		it('hands the focus of a link of the row, now hidden, to the Menu button', async () => {
+			await openSignedIn();
+			link('/about').focus();
+			await resize({ compact: true, wide: false });
 			expect(focused()).toBe(menu());
-			// Open below 500 px, then wider: closed, the focus stays on the link now in the row
+		});
+
+		it('does so from a wide window too (straight from 1400 to 360 px)', async () => {
+			wide = true;
+			await openSignedIn();
+			wideLink('/vault').focus();
+			await resize({ compact: true, wide: false });
+			expect(focused()).toBe(menu());
+		});
+
+		it('does so when the browser blurred the hidden link before the change event', async () => {
+			wide = true;
+			await openSignedIn();
+			wideLink('/vault').focus();
+			wideLink('/vault').blur();
+			expect(focused()).toBe(container.ownerDocument.body);
+			await resize({ compact: true, wide: false });
+			expect(focused()).toBe(menu());
+		});
+
+		it('leaves the focus alone when a click took it away from the header', async () => {
+			await openSignedIn();
+			link('/vault').focus();
+			link('/vault').blur();
+			await fireEvent.click(container.querySelector('main')!);
+			await resize({ compact: true, wide: false });
+			expect(focused()).toBe(container.ownerDocument.body);
+		});
+
+		it('closes the list; a focused link keeps the focus in the row now shown', async () => {
+			compact = true;
+			await openSignedIn();
 			await fireEvent.click(menu());
 			link('/vault').focus();
-			compact = false;
-			listeners.forEach((listener) => listener());
-			await tick();
+			await resize({ compact: false, wide: false });
 			expect(menu().getAttribute('aria-expanded')).toBe('false');
 			expect(focused()).toBe(link('/vault'));
-		} finally {
-			spy.mockRestore();
-		}
+		});
+
+		it('hands the focus of the Menu button, now hidden, to the first link shown', async () => {
+			compact = true;
+			await openSignedIn();
+			menu().focus();
+			await resize({ compact: false, wide: false });
+			expect(focused()).toBe(link('/workspaces'));
+
+			await resize({ compact: true, wide: false });
+			menu().focus();
+			await resize({ compact: false, wide: true });
+			expect(focused()).toBe(wideLink('/workspaces'));
+		});
 	});
 
 	it('keeps the footer on one row, with the backend status as a word and its whole text read out', async () => {
