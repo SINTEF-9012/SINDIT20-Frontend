@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
@@ -508,7 +509,7 @@ describe('sign-in failures (X-03)', () => {
 		user.focus(); // Enter in the username field submits and keeps the focus there
 		refuse();
 		await waitFor(() => expect(shown()).toContain('Invalid username or password'));
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		await tick(); // the failure's focus step runs after the error is shown
 		expect(doc.activeElement).toBe(user);
 	});
 
@@ -521,6 +522,12 @@ describe('sign-in failures (X-03)', () => {
 		refuse();
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(doc.activeElement).toBe(button('Sign in'));
+		// The failure has been handled: the dialog opened again shows its error, and the focus
+		// goes to its first field as on any opening, not to the password field
+		await fireEvent.click(button('Sign in')!);
+		expect(shown()).toContain('Invalid username or password');
+		await tick();
+		expect(doc.activeElement).toBe(doc.querySelector('#sign-in-username'));
 	});
 
 	it('still shows the Keycloak hint for a refused password', async () => {
