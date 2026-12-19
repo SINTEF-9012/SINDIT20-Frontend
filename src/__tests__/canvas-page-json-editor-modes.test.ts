@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
-import { get } from 'svelte/store';
+import { get, type Writable } from 'svelte/store';
 import {
 	backendNodesData,
 	canvasDataLoadedForWorkspace,
@@ -37,6 +37,8 @@ const asset = (id: string) => ({
 });
 
 let container: HTMLElement;
+// The loaded nodes the root layout's states hold, which outlive the page
+let keptNodes: unknown[] = [];
 const inspector = () => container.querySelector('.json-editor .jse-contents')!;
 // the gutter numbers of the table rows with a highlighted cell
 const highlightedRows = () =>
@@ -73,9 +75,34 @@ const showMode = async (mode: 'tree' | 'table') => {
 async function openCanvas(ids = ['ws/a', 'ws/b', 'ws/c']) {
 	backend.getAllNodes.mockResolvedValue(ids.map(asset));
 	selectedWorkspace.set('ws');
-	({ container } = render(CanvasPageHarness, { props: { onStates: () => {} } }));
+	({ container } = render(CanvasPageHarness, {
+		props: {
+			onStates: (s: States) => {
+				nodesState = s.nodesState;
+			}
+		}
+	}));
 	await waitFor(() => expect(get(canvasDataLoadedForWorkspace)).toBe('ws'));
 	await waitFor(() => expect(get(backendNodesData)).toHaveLength(ids.length));
+	await waitFor(() => expect(container.querySelector('.json-editor .jse-tree-mode')).toBeTruthy());
+}
+
+type States = { nodesState: { visualizableNodes: Writable<unknown[]> } };
+let nodesState: States['nodesState'];
+
+// Leave the canvas and come back by in-app navigation: the stores still hold the graph, so the
+// page opens without loading it again
+async function reopenCanvas() {
+	keptNodes = get(nodesState.visualizableNodes);
+	cleanup();
+	({ container } = render(CanvasPageHarness, {
+		props: {
+			onStates: (s: States) => {
+				nodesState = s.nodesState;
+				s.nodesState.visualizableNodes.set(keptNodes);
+			}
+		}
+	}));
 	await waitFor(() => expect(container.querySelector('.json-editor .jse-tree-mode')).toBeTruthy());
 }
 
@@ -200,6 +227,36 @@ describe('canvas Data Inspector after a switch from table to tree, real editor (
 		expect(expanded()).toEqual(['']);
 		await showMode('table');
 		await showMode('tree');
+		await waitFor(() => expect(expanded()).toEqual(['']));
+	});
+});
+
+describe('canvas Data Inspector when the canvas is opened again (F18.6)', () => {
+	it('shows only the top level, as on a full load', async () => {
+		await openCanvas();
+		expect(expanded()).toEqual(['']);
+		await reopenCanvas();
+		await waitFor(() => expect(expanded()).toEqual(['']));
+		expect(backend.getAllNodes).toHaveBeenCalledTimes(1);
+	});
+
+	it('opens only the path to the selected node', async () => {
+		await openCanvas();
+		selectedNodes.set([`${BASE}ws/b`]);
+		await waitFor(() => expect(expanded()).toEqual(['', '/1']));
+		await reopenCanvas();
+		await waitFor(() => expect(expanded()).toEqual(['', '/1']));
+		expect(highlighted()).toBeGreaterThan(0);
+	});
+
+	it('shows only the top level when the inspector is closed and opened again', async () => {
+		await openCanvas();
+		await fireEvent.click(container.querySelector<HTMLElement>('[title="Hide Inspector"]')!);
+		await waitFor(() => expect(container.querySelector('.json-editor')).toBeNull());
+		await fireEvent.click(container.querySelector<HTMLElement>('[title="Show Inspector"]')!);
+		await waitFor(() =>
+			expect(container.querySelector('.json-editor .jse-tree-mode')).toBeTruthy()
+		);
 		await waitFor(() => expect(expanded()).toEqual(['']));
 	});
 });
