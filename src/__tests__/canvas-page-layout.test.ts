@@ -401,17 +401,42 @@ describe('canvas force layout fills the middle as well as the edges (F18.8)', ()
 		])
 	);
 
-	it('spreads 52 nodes evenly: few on the frame, a fair share in the middle, no overlaps', async () => {
-		await openCanvas(FIFTY, undefined, {}, names);
-		await settled();
-		await sleep(1500); // a fit-to-view zoom once it settled
+	// Fixed starting points scattered over the drawing area, so a failure can be replayed
+	let seed = 1;
+	const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+	const scattered = () => {
+		seed = 1;
+		return Object.fromEntries(
+			FIFTY.map((id) => [id, { x: 100 + next() * 540, y: 100 + next() * 477 }])
+		);
+	};
 
+	/** Evenly spread, a quarter of the area holds about a quarter of the nodes (13). */
+	function expectEvenSpread() {
 		const nodes = rendered();
-		// Evenly spread, a quarter of the area holds about a quarter of the nodes (13)
 		expect(onFrame(nodes)).toBeLessThanOrEqual(8);
 		expect(inMiddle(nodes)).toBeGreaterThanOrEqual(10);
 		expect(overlappingBoxes(boxes())).toEqual([]);
+	}
+
+	it('spreads 52 nodes evenly: few on the frame, a fair share in the middle, no overlaps', async () => {
+		await openCanvas(FIFTY, undefined, scattered(), names);
+		await settled();
+		await sleep(1500); // a fit-to-view zoom once it settled
+
+		expectEvenSpread();
 		expect(outsideView()).toBe(0);
+	}, 30000);
+
+	it('spreads them evenly in a drawing area that narrows while the layout runs', async () => {
+		await openCanvas(FIFTY, undefined, scattered(), names);
+		AREA.width = 400; // e.g. a panel opens beside the canvas
+		try {
+			await settled();
+			expectEvenSpread();
+		} finally {
+			AREA.width = 740;
+		}
 	}, 30000);
 });
 
