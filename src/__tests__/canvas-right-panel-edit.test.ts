@@ -671,3 +671,43 @@ describe('live values in the open panel (F8.2)', () => {
 		expect(payload).not.toHaveProperty('propertyValueTimestamp');
 	});
 });
+
+describe("Edit Node's actions (F19.1)", () => {
+	// At 360 × 800 the form is taller than the panel; actions at the end of its scrolling body
+	// were below the visible part of it
+	const actions = () =>
+		Array.from(container.querySelectorAll('button')).filter((b) =>
+			['Cancel', 'Delete', 'Save Changes'].includes(b.textContent?.trim() ?? '')
+		);
+
+	it('lie in a footer of the panel, outside its scrolling body', async () => {
+		await edit('ws/pump');
+
+		expect(actions()).toHaveLength(3);
+		for (const button of actions()) {
+			expect(button.closest('.panel-body')).toBeNull();
+			expect(button.closest('.panel-footer')?.parentElement).toBe(
+				container.querySelector('.right-panel')
+			);
+		}
+	});
+
+	it('lie in the footer for a relationship too', async () => {
+		rightPanelState.set({
+			type: 'relationship',
+			mode: 'update',
+			data: {
+				id: 'rel-1',
+				nodeType: 'ConsistOfRelationship',
+				relationshipType: 'consistsOf',
+				relationshipValue: 7,
+				relationshipSource: { uri: uri('ws/pump') },
+				relationshipTarget: { uri: uri('ws/speed') }
+			}
+		} as never);
+		await waitFor(() => expect(field('rp-rel-desc')).not.toBeNull());
+
+		expect(actions()).toHaveLength(3);
+		for (const button of actions()) expect(button.closest('.panel-footer')).not.toBeNull();
+	});
+});

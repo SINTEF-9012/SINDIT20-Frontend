@@ -3211,7 +3211,24 @@
 
 	.main-columns.overlay-right :global(.right-panel) {
 		width: min(340px, 100%);
+	}
+
+	/* Lying over the canvas, Edit Node makes no stacking layer of its own, so its parts can lie
+	   at different heights: its form over the inspector and under the expanded tools (whose
+	   Collapse Tools button stays in reach), its actions over the tools too (F19.1) */
+	.main-columns.overlay-right :global(.right-panel > *) {
+		position: relative;
 		z-index: 35;
+		box-shadow: -8px 0 8px -8px rgba(0, 0, 0, 0.3);
+	}
+
+	.main-columns.overlay-right :global(.right-panel > .panel-body) {
+		flex: 1 1 auto;
+		background: inherit;
+	}
+
+	.main-columns.overlay-right :global(.right-panel > .panel-footer) {
+		z-index: 45;
 	}
 
 	.json-editor-scroll.overlay {
