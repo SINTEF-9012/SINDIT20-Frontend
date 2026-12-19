@@ -283,9 +283,8 @@ function view() {
 	return (x: number, y: number) => ({ x: tx + k * x, y: ty + k * y });
 }
 
-/** Nodes whose box is not wholly in the drawing area at the view's zoom. */
-function outsideView() {
-	const at = view();
+/** Nodes whose box is not wholly in the drawing area at the view's zoom (or at `at`). */
+function outsideView(at = view()) {
 	return boxes().filter((b) => {
 		const a = at(b.x - b.w / 2, b.y - b.h / 2);
 		const z = at(b.x + b.w / 2, b.y + b.h / 2);
@@ -464,13 +463,31 @@ describe('fit-to-view keeps every label in view (F18.10)', () => {
 	}, 30000);
 
 	it('fits the view again once the layout settles if a box is outside the first fit', async () => {
-		await openCanvas(SIX, undefined, {}, wide);
+		const starts = Object.fromEntries(SIX.map((id, i) => [id, { x: 200 + i * 70, y: 300 }]));
+		await openCanvas(SIX, undefined, starts, wide);
 		await sleep(1700); // the first fit has zoomed (300 ms, then a 1.2 s zoom)
+		const firstFit = view();
 		AREA.width = 400; // e.g. a panel opens beside the canvas: the first fit's view is too wide
 		try {
-			expect(outsideView()).toBeGreaterThan(0);
 			await settled();
 			await sleep(1500); // a fit-to-view zoom once it settled
+
+			// The settled boxes: outside the first fit's view, all inside the view now
+			expect(outsideView(firstFit)).toBeGreaterThan(0);
+			expect(outsideView()).toBe(0);
+		} finally {
+			AREA.width = 740;
+		}
+	}, 30000);
+
+	it('zooms out below 30 % when the nodes need it', async () => {
+		// Pinned in a row 1500 wide: a 240 px canvas shows them at about 15 %
+		const pins = Object.fromEntries(SIX.map((id, i) => [id, { fx: i * 300, fy: 300 }]));
+		localStorage.setItem(pinsKey('alice', 'ws'), JSON.stringify({ version: 1, pins }));
+		AREA.width = 240;
+		try {
+			await openCanvas(SIX, 'alice');
+			await sleep(1700); // the fit (300 ms, then a 1.2 s zoom)
 
 			expect(outsideView()).toBe(0);
 		} finally {

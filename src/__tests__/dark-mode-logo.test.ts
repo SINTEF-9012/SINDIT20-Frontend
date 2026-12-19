@@ -167,8 +167,8 @@ describe('the measured logo colours (F18.10)', () => {
 		expect(colours).toEqual([grey]);
 	});
 
-	it('include every real value of a frequent group, also rare ones', () => {
-		const pixels = image([...Array(995).fill([112, 112, 112]), ...Array(5).fill([119, 119, 119])]);
+	it('include every real value of a frequent group, also one too rare on its own', () => {
+		const pixels = image([...Array(999).fill([112, 112, 112]), grey]);
 		const colours = frequentColours(pixels, 0.005).flatMap((g) => g.colours);
 		expect(colours).toContainEqual(grey);
 	});

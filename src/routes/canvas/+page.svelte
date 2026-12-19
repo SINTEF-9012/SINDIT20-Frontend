@@ -2444,8 +2444,9 @@
 				const scaleY = containerHeight / graphHeight;
 				let scale = Math.min(scaleX, scaleY);
 
-				// Limit scale to reasonable values, but ensure we can see all nodes
-				scale = Math.min(Math.max(scale, 0.3), 1.5);
+				// At most 150 %; as far out as the zoom goes (10 %) to show every node and label on a
+				// narrow canvas, where the old 30 % floor left some outside (F18.10)
+				scale = Math.min(Math.max(scale, 0.1), 1.5);
 
 				// Calculate center points
 				const centerX = (minX + maxX) / 2;
