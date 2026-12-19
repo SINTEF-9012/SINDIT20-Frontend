@@ -384,7 +384,11 @@
 <Modal components={modalRegistry} />
 
 <!-- App Layout with Modern Design -->
-<div class="h-screen flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
+<!-- The visible height (dvh) where the browser knows it, so the footer below the page stays in view
+     when a phone's browser shows its address bar (F18.13) -->
+<div
+	class="h-screen supports-[height:100dvh]:h-dvh flex flex-col bg-white dark:bg-slate-900 overflow-hidden"
+>
 	<!-- Header -->
 	<header
 		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap xl:flex-nowrap items-center justify-between pt-3 xl:pt-0 xl:h-20"

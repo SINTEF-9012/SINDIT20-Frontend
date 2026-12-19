@@ -303,6 +303,10 @@ describe('header and footer in narrow windows (F18.13)', () => {
 		expect(classes(footer)).toEqual(expect.arrayContaining(['flex-wrap', 'flex-shrink-0']));
 		// The page no longer leaves room for a footer over it
 		expect(classes(main).filter((c) => c.startsWith('pb-'))).toEqual([]);
+		// The column is the visible height where the browser knows it, so the footer stays in view
+		expect(classes(main.parentElement)).toEqual(
+			expect.arrayContaining(['h-screen', 'supports-[height:100dvh]:h-dvh'])
+		);
 	});
 
 	it('cuts a long workspace name short in the footer, with the whole name as its tooltip', async () => {

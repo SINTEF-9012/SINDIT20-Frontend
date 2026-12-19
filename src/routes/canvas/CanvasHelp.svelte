@@ -115,7 +115,9 @@
 				&times;
 			</button>
 		</div>
-		<div class="help-content">
+		<!-- In a low canvas it scrolls; focusable, so the keyboard can scroll it too (F18.13) -->
+		<!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+		<div class="help-content" role="group" aria-label="Canvas help instructions" tabindex="0">
 			{#each HELP as item}
 				<div class="help-item">
 					<span class="help-key">{item.key}</span>
@@ -196,6 +198,11 @@
 		gap: 8px;
 		min-height: 0;
 		overflow-y: auto;
+	}
+
+	.help-content:focus-visible {
+		outline: 2px solid #93c5fd;
+		outline-offset: 2px;
 	}
 
 	.help-item {
