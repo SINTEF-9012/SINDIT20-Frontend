@@ -2530,6 +2530,8 @@
 	});
 </script>
 
+<svelte:head><title>Knowledge Graph – SINDIT</title></svelte:head>
+
 <svelte:window on:keydown={handleKeyDown} />
 
 <div class="canvas-page">
