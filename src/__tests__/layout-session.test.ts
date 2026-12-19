@@ -17,6 +17,7 @@ import { checkBackendRunningStatus } from '$lib/utils';
 import { env } from '$env/dynamic/public';
 import type { SessionStates } from '$lib/session-state';
 import { WorkspaceSwitchRunningError } from '$lib/errors';
+import { WIDE_HEADER_QUERY } from '$lib/header-nav-focus';
 import type { AbstractAsset, DataspaceManagement, Relationship } from '$lib/types';
 import { storedProfile } from './harness/stored-profile';
 
@@ -177,12 +178,12 @@ describe('navigation (FE-44)', () => {
 
 describe('keyboard order of the header (F14.6)', () => {
 	// jsdom applies no stylesheet, so the header's Tailwind display classes are resolved here:
-	// below `sm` (640 px) the unprefixed ones, from `sm` on an `sm:` display class over them.
-	const SM_DISPLAY = /^sm:(hidden|flex|inline-flex|block|inline-block|grid|inline)$/;
+	// below `xl` (1280 px, F18.13) the unprefixed ones, from `xl` on an `xl:` display class over them.
+	const XL_DISPLAY = /^xl:(hidden|flex|inline-flex|block|inline-block|grid|inline)$/;
 	function hiddenAt(el: Element, wide: boolean) {
 		const classes = Array.from(el.classList);
-		const smDisplay = wide ? classes.find((c) => SM_DISPLAY.test(c)) : undefined;
-		return smDisplay ? smDisplay === 'sm:hidden' : classes.includes('hidden');
+		const xlDisplay = wide ? classes.find((c) => XL_DISPLAY.test(c)) : undefined;
+		return xlDisplay ? xlDisplay === 'xl:hidden' : classes.includes('hidden');
 	}
 	/** The header's focusable controls that are shown, in Tab order (the DOM's). */
 	function tabOrder(wide: boolean) {
@@ -229,12 +230,12 @@ describe('keyboard order of the header (F14.6)', () => {
 	});
 
 	it('keeps the focus on the same link when the window crosses the breakpoint', async () => {
-		// The layout's listener on the `sm` media query; jsdom has no media queries
+		// The layout's listener on the `xl` media query; jsdom has no media queries
 		const listeners: (() => void)[] = [];
 		const matchMedia = window.matchMedia;
 		matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
 			const list = matchMedia(query);
-			if (query !== '(min-width: 640px)') return list;
+			if (query !== '(min-width: 1280px)') return list;
 			return {
 				...list,
 				addEventListener: (_type: string, listener: () => void) => listeners.push(listener),
@@ -259,6 +260,61 @@ describe('keyboard order of the header (F14.6)', () => {
 		button('Account')!.focus();
 		crossBreakpoint();
 		expect(focused()).toBe(button('Account'));
+	});
+});
+
+describe('header and footer in narrow windows (F18.13)', () => {
+	// jsdom lays nothing out; the classes that decide it are checked, the widths in a browser
+	const classes = (el: Element | null) => Array.from(el?.classList ?? []);
+
+	it('shows the one-row header only from the width of WIDE_HEADER_QUERY, where it fits', async () => {
+		await openSignedIn();
+		const header = container.querySelector('header')!;
+		const [wideNav, narrowNav] = Array.from(header.querySelectorAll('nav[data-header-nav]'));
+		expect(WIDE_HEADER_QUERY).toBe('(min-width: 1280px)');
+		expect(classes(wideNav)).toEqual(expect.arrayContaining(['hidden', 'xl:flex']));
+		expect(classes(narrowNav)).toEqual(expect.arrayContaining(['flex', 'xl:hidden']));
+		expect(classes(header)).toEqual(expect.arrayContaining(['flex-wrap', 'xl:flex-nowrap']));
+		// No display class at another breakpoint would show both copies, or neither
+		const otherBreakpoints = [header, wideNav, narrowNav].flatMap((el) =>
+			classes(el).filter((c) => /^(sm|md|lg|2xl):(hidden|flex|flex-nowrap)$/.test(c))
+		);
+		expect(otherBreakpoints).toEqual([]);
+	});
+
+	it('wraps the narrow navigation onto more rows instead of scrolling it sideways', async () => {
+		await openSignedIn();
+		const [wideNav, narrowNav] = Array.from(container.querySelectorAll('nav[data-header-nav]'));
+		expect(classes(narrowNav)).toContain('flex-wrap');
+		expect(classes(narrowNav)).not.toContain('overflow-x-auto');
+		expect(narrowNav.querySelectorAll('a[href]')).toHaveLength(6);
+		// The wide copy keeps its row and its links' height
+		expect(classes(wideNav)).not.toContain('flex-wrap');
+		expect(classes(wideNav.querySelector('a'))).toContain('py-4');
+	});
+
+	it('lays the footer below the page, not fixed over it, with wrapping items', async () => {
+		await openSignedIn();
+		const footer = container.querySelector('footer')!;
+		const main = container.querySelector('main')!;
+		expect(main.contains(footer)).toBe(false);
+		expect(main.nextElementSibling).toBe(footer);
+		expect(classes(footer)).not.toContain('fixed');
+		expect(classes(footer)).toEqual(expect.arrayContaining(['flex-wrap', 'flex-shrink-0']));
+		// The page no longer leaves room for a footer over it
+		expect(classes(main).filter((c) => c.startsWith('pb-'))).toEqual([]);
+	});
+
+	it('cuts a long workspace name short in the footer, with the whole name as its tooltip', async () => {
+		await openSignedIn();
+		const name = 'A'.repeat(120);
+		selectedWorkspace.set(name);
+		await tick();
+		const button = Array.from(container.querySelectorAll('footer button')).find(
+			(b) => b.textContent?.trim() === name
+		);
+		expect(button?.getAttribute('title')).toBe(name);
+		expect(classes(button ?? null)).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
 	});
 });
 

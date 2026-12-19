@@ -137,6 +137,8 @@
 		flex-direction: column-reverse;
 		align-items: flex-end;
 		gap: 8px;
+		/* In a low canvas the help scrolls instead of leaving it at the top (F18.13) */
+		max-height: calc(100% - 40px);
 		/* The strip beside the "?" button stays part of the graph */
 		pointer-events: none;
 	}
@@ -152,6 +154,9 @@
 		border-radius: 8px;
 		box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
 		max-width: 320px;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
 	}
 
 	.graph-help-overlay[hidden] {
@@ -189,6 +194,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
+		min-height: 0;
+		overflow-y: auto;
 	}
 
 	.help-item {
@@ -215,6 +222,7 @@
 	}
 
 	.help-toggle {
+		flex-shrink: 0;
 		width: 28px;
 		height: 28px;
 		border-radius: 9999px;

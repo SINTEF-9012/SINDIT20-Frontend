@@ -387,7 +387,7 @@
 <div class="h-screen flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
 	<!-- Header -->
 	<header
-		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap sm:flex-nowrap items-center justify-between pt-3 sm:pt-0 sm:h-20"
+		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap xl:flex-nowrap items-center justify-between pt-3 xl:pt-0 xl:h-20"
 	>
 		<!-- Left: Logo. In dark mode inverted and turned back to its hues: light blue and teal (F18.2) -->
 		<a
@@ -401,8 +401,9 @@
 				class="max-h-8 w-auto block dark:invert dark:hue-rotate-180"
 			/>
 		</a>
-		<!-- Center: Navigation Tabs (wide screens) -->
-		<HeaderNav authenticated={$isAuthenticated} class="hidden sm:flex" />
+		<!-- Center: Navigation Tabs (wide screens: from 1280 px the logo, the links and the controls
+		     fit on one row, F18.13) -->
+		<HeaderNav authenticated={$isAuthenticated} class="hidden xl:flex" />
 		<!-- Right: LightSwitch, and the Avatar or the Sign in button -->
 		<div class="flex items-center gap-2 sm:gap-4 flex-shrink-0 px-3 sm:px-8">
 			<div
@@ -444,13 +445,14 @@
 			{/if}
 		</div>
 		<!-- Narrow screens: the navigation on its own row, after the controls in the DOM as on
-		     screen, so Tab follows what is seen; CSS order would move it only visually (F14.6) -->
-		<HeaderNav authenticated={$isAuthenticated} class="flex w-full sm:hidden" />
+		     screen, so Tab follows what is seen; CSS order would move it only visually (F14.6).
+		     Its links wrap onto more rows where they don't fit on one (F18.13) -->
+		<HeaderNav authenticated={$isAuthenticated} wrap class="flex w-full px-1 sm:px-6 xl:hidden" />
 	</header>
 
 	<!-- Page Content -->
 	<!-- Main Content Area -->
-	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[72px]">
+	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto">
 		{#if holdPage}
 			<!-- Nothing: the start page comes (F11.5) -->
 		{:else if signInFirst}
@@ -458,57 +460,59 @@
 		{:else}
 			<slot />
 		{/if}
-
-		<!-- Footer with workspace and backend status -->
-		<footer
-			class="fixed bottom-0 w-full flex items-center justify-between px-8 py-4 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 z-50"
-		>
-			<div class="flex items-center gap-4">
-				{#if $selectedWorkspace}
-					<div
-						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800"
-					>
-						<BriefcaseIcon class="w-4 h-4" />
-						<button
-							on:click={() => goto('/canvas')}
-							class="font-medium hover:underline transition-all duration-200"
-						>
-							{$selectedWorkspace}
-						</button>
-					</div>
-				{/if}
-			</div>
-			<div
-				class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-800/40 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
-			>
-				<span class="font-medium">v{APP_VERSION}</span>
-			</div>
-			<div class="flex items-center gap-4">
-				{#if $isBackendRunning}
-					<div
-						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800"
-					>
-						<div class="w-2.5 h-2.5 bg-green-500 rounded-full"></div>
-						<span class="font-medium">Backend Healthy</span>
-					</div>
-				{:else if $backendHealth === 'not-ready'}
-					<div
-						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
-					>
-						<div class="w-2.5 h-2.5 bg-amber-500 rounded-full"></div>
-						<span class="font-medium">Backend not ready: database unavailable</span>
-					</div>
-				{:else}
-					<div
-						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800"
-					>
-						<div class="w-2.5 h-2.5 bg-red-500 rounded-full"></div>
-						<span class="font-medium">Backend offline</span>
-					</div>
-				{/if}
-			</div>
-		</footer>
 	</main>
+
+	<!-- Footer with workspace and backend status. Below the page, not over it, so the page keeps
+	     the room above it however tall the footer gets; its items wrap in narrow windows (F18.13) -->
+	<footer
+		class="flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-8 py-2 sm:py-4 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 z-50"
+	>
+		<div class="flex items-center gap-4 min-w-0 max-w-full">
+			{#if $selectedWorkspace}
+				<div
+					class="flex items-center gap-3 min-w-0 max-w-full text-sm px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800"
+				>
+					<BriefcaseIcon class="w-4 h-4 flex-shrink-0" />
+					<button
+						on:click={() => goto('/canvas')}
+						class="font-medium hover:underline transition-all duration-200 truncate min-w-0"
+						title={$selectedWorkspace}
+					>
+						{$selectedWorkspace}
+					</button>
+				</div>
+			{/if}
+		</div>
+		<div
+			class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-800/40 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
+		>
+			<span class="font-medium">v{APP_VERSION}</span>
+		</div>
+		<div class="flex items-center gap-4">
+			{#if $isBackendRunning}
+				<div
+					class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800"
+				>
+					<div class="w-2.5 h-2.5 flex-shrink-0 bg-green-500 rounded-full"></div>
+					<span class="font-medium">Backend Healthy</span>
+				</div>
+			{:else if $backendHealth === 'not-ready'}
+				<div
+					class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+				>
+					<div class="w-2.5 h-2.5 flex-shrink-0 bg-amber-500 rounded-full"></div>
+					<span class="font-medium">Backend not ready: database unavailable</span>
+				</div>
+			{:else}
+				<div
+					class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800"
+				>
+					<div class="w-2.5 h-2.5 flex-shrink-0 bg-red-500 rounded-full"></div>
+					<span class="font-medium">Backend offline</span>
+				</div>
+			{/if}
+		</div>
+	</footer>
 </div>
 
 <!-- Sign-in Modal -->
