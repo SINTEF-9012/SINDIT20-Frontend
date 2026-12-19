@@ -5,6 +5,7 @@ import {
 	renderTooltip,
 	nodeTooltipContent,
 	linkTooltipContent,
+	tooltipPosition,
 	type TooltipNode
 } from '$lib/utils/canvas-tooltip';
 
@@ -252,5 +253,19 @@ describe('canvas page', () => {
 		expect(source).toMatch(
 			/renderTooltip\(\s*sel\.node\(\) as HTMLDivElement,\s*nodeTooltipContent\(withStoredData\(d\)\)/
 		);
+	});
+});
+
+describe('tooltipPosition (F18.4)', () => {
+	it('goes right of and below the pointer where it fits', () => {
+		expect(tooltipPosition(100, 100, 200, 80, 740, 677)).toEqual({ left: 110, top: 110 });
+	});
+
+	it('goes left of the pointer near the right edge and above it near the bottom', () => {
+		expect(tooltipPosition(700, 650, 200, 80, 740, 677)).toEqual({ left: 490, top: 560 });
+	});
+
+	it('never goes past the left or top edge', () => {
+		expect(tooltipPosition(150, 50, 280, 200, 300, 220)).toEqual({ left: 0, top: 0 });
 	});
 });

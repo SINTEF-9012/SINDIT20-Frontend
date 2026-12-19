@@ -98,6 +98,12 @@ beforeAll(() => {
 	});
 	Object.defineProperty(SVGSVGElement.prototype, 'width', svgLength);
 	Object.defineProperty(SVGSVGElement.prototype, 'height', svgLength);
+	Object.defineProperty(SVGElement.prototype, 'getBBox', {
+		value(this: SVGElement) {
+			return { x: 0, y: 0, width: textWidth(this), height: 14 };
+		},
+		configurable: true
+	});
 });
 
 afterAll(() => {
@@ -105,6 +111,7 @@ afterAll(() => {
 	delete (Element.prototype as { clientHeight?: unknown }).clientHeight;
 	delete (SVGSVGElement.prototype as { width?: unknown }).width;
 	delete (SVGSVGElement.prototype as { height?: unknown }).height;
+	delete (SVGElement.prototype as { getBBox?: unknown }).getBBox;
 });
 
 beforeEach(() => {
@@ -240,17 +247,45 @@ describe('canvas force layout spreads the nodes (F8.1)', () => {
 // F18.4: with about 50 nodes the layout held every node in the drawing area, too small for
 // them (a 54 px square and its label, which is wider), so nodes and labels overlapped.
 
-/** Where each node is drawn and the box around its shape and label (12 px bold: ≤ 7.5 px a character). */
+// jsdom measures no text: labels get the widths of a 12 px bold font, a wide "W" included
+const GLYPH = (c: string) => (c === 'W' ? 12 : 7);
+const textWidth = (el: Element) =>
+	Math.max(
+		0,
+		...Array.from(el.querySelectorAll('tspan'), (t) =>
+			Array.from(t.textContent ?? '').reduce((w, c) => w + GLYPH(c), 0)
+		)
+	);
+
+/** Where each node is drawn and the box around its shape and label (as measured). */
 const boxes = () =>
 	Array.from(container.querySelectorAll('svg.d3-force-graph g.node')).map((el, i) => {
-		const lines = Array.from(el.querySelectorAll('.node-label tspan'), (t) => t.textContent ?? '');
-		const longest = Math.max(...lines.map((l) => l.length));
+		const label = el.querySelector('.node-label')!;
 		return {
 			...rendered()[i],
-			w: Math.max(ASSET_SIZE, longest * 7.5),
-			h: Math.max(ASSET_SIZE, lines.length * 14)
+			w: Math.max(ASSET_SIZE, textWidth(label)),
+			h: Math.max(ASSET_SIZE, label.querySelectorAll('tspan').length * 14)
 		};
 	});
+
+/** The view's zoom: where a point of the graph is drawn in the drawing area. */
+function view() {
+	const t = container.querySelector('g.graph-container')?.getAttribute('transform') ?? '';
+	const tr = /translate\(([-\d.e]+),\s*([-\d.e]+)\)/.exec(t);
+	const k = Number(/scale\(([-\d.e]+)\)/.exec(t)?.[1] ?? 1);
+	const [tx, ty] = tr ? [Number(tr[1]), Number(tr[2])] : [0, 0];
+	return (x: number, y: number) => ({ x: tx + k * x, y: ty + k * y });
+}
+
+/** Nodes whose box is not wholly in the drawing area at the view's zoom. */
+function outsideView() {
+	const at = view();
+	return boxes().filter((b) => {
+		const a = at(b.x - b.w / 2, b.y - b.h / 2);
+		const z = at(b.x + b.w / 2, b.y + b.h / 2);
+		return a.x < 0 || a.y < 0 || z.x > AREA.width || z.y > AREA.height;
+	}).length;
+}
 
 function overlappingBoxes(nodes: { x: number; y: number; w: number; h: number }[]) {
 	const pairs: [number, number][] = [];
@@ -282,10 +317,25 @@ describe('canvas force layout spreads larger graphs (F18.4)', () => {
 	const FIFTY = Array.from({ length: 52 }, (_, i) => `n${String(i).padStart(2, '0')}`);
 	const fillNames = Object.fromEntries(FIFTY.map((id) => [id, `D1 Fill ${id.slice(1)}`]));
 
-	it('lays out 52 nodes without overlapping boxes once it settles', async () => {
-		await openCanvas(FIFTY, undefined, {}, fillNames);
+	it('lays out 52 nodes without overlapping boxes once it settles, all in view', async () => {
+		// Every node starts near the middle: the first fit, before they spread, zooms in on them
+		const middle = Object.fromEntries(
+			FIFTY.map((id, i) => [id, { x: 370 + (i % 8) * 4, y: 338 + Math.floor(i / 8) * 4 }])
+		);
+		await openCanvas(FIFTY, undefined, middle, fillNames);
+		await settled();
+		await sleep(1500); // a fit-to-view zoom once it settled
+
+		expect(overlappingBoxes(boxes())).toEqual([]);
+		expect(outsideView()).toBe(0);
+	}, 30000);
+
+	it('keeps wide labels apart by their measured width', async () => {
+		const wide = Object.fromEntries(FIFTY.map((id) => [id, `WWWWWWWWW${id.slice(1)}`]));
+		await openCanvas(FIFTY, undefined, {}, wide);
 		await settled();
 
+		expect(textWidth(container.querySelector('.node-label')!)).toBeGreaterThan(110);
 		expect(overlappingBoxes(boxes())).toEqual([]);
 	}, 30000);
 

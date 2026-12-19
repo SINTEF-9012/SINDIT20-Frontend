@@ -267,3 +267,22 @@ export function renderTooltip(container: HTMLElement, content: TooltipContent): 
 
 	container.replaceChildren(root);
 }
+
+/**
+ * Where a tooltip of `width` × `height` goes for a pointer at (`x`, `y`) in an area of
+ * `areaWidth` × `areaHeight` (the canvas, which clips it): right of and below the pointer, or
+ * left of or above it where it would not fit, never past the area's left or top edge (F18.4).
+ */
+export function tooltipPosition(
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	areaWidth: number,
+	areaHeight: number,
+	gap = 10
+) {
+	const place = (at: number, size: number, area: number) =>
+		at + gap + size <= area ? at + gap : Math.max(0, at - gap - size);
+	return { left: place(x, width, areaWidth), top: place(y, height, areaHeight) };
+}

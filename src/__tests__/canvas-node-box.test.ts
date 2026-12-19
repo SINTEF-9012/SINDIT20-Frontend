@@ -30,6 +30,21 @@ describe('nodeLabelLines', () => {
 		expect(lines.every((l) => l.length <= LABEL_MAX_CHARS)).toBe(true);
 	});
 
+	it('never cuts a character in two (emoji, flags, accents)', () => {
+		expect(nodeLabelLines('Pump station 1234567890😀😀 x')).toEqual([
+			'Pump station',
+			'1234567890😀…'
+		]);
+		expect(nodeLabelLines('🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴')).toEqual([
+			'🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴🇳🇴',
+			'🇳🇴'
+		]);
+		expect(nodeLabelLines('Pump station abcdefghije\u0301 x')).toEqual([
+			'Pump station',
+			'abcdefghije\u0301…'
+		]);
+	});
+
 	it('ignores extra spaces', () => {
 		expect(nodeLabelLines('  Pump   A ')).toEqual(['Pump A']);
 	});
@@ -43,6 +58,14 @@ describe('nodeBox and collisionRadius', () => {
 
 	it('widens to the label', () => {
 		expect(nodeBox('AbstractAsset', ['Pump station']).halfWidth).toBe(45);
+	});
+
+	it('takes the drawn label width where it was measured', () => {
+		expect(nodeBox('AbstractAsset', ['WWWWWWWWWWWW'], 140).halfWidth).toBe(70);
+		expect(nodeBox('AbstractAsset', ['Pump station'], 0).halfWidth).toBe(45);
+		expect(collisionRadius('AbstractAsset', ['WWWWWWWWWWWW'], 140)).toBeGreaterThan(
+			collisionRadius('AbstractAsset', ['WWWWWWWWWWWW'])
+		);
 	});
 
 	it('keeps two boxes apart: the radius is at least the half-diagonal', () => {

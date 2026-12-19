@@ -58,7 +58,12 @@
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
 	import CanvasHelp from './CanvasHelp.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
-	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
+	import {
+		renderTooltip,
+		nodeTooltipContent,
+		linkTooltipContent,
+		tooltipPosition
+	} from '$lib/utils/canvas-tooltip';
 	import {
 		createRedrawScheduler,
 		drawableLinks,
@@ -81,6 +86,7 @@
 		collisionRadius,
 		LABEL_LINE_HEIGHT,
 		layoutArea,
+		nodeBox,
 		nodeLabelLines
 	} from '$lib/utils/canvas-node-box';
 	import { getAuthState, storedProfileUsername } from '$lib/components/states/auth.svelte';
@@ -99,6 +105,7 @@
 		description?: string; // For tooltips
 		nodeType: string; // Original node type (PropertyCollection, AbstractAsset, etc.)
 		originalNode: VisualizableNode; // Store full original node data for tooltips
+		labelWidth?: number; // the drawn label's width (0: not measurable), for its collision radius
 	}
 
 	interface D3Link extends d3.SimulationLinkDatum<D3Node> {
@@ -434,8 +441,8 @@
 
 	// Function to fit graph to view - declared here so it's accessible to button click handlers
 	let fitGraphToView = () => {};
-	// Fit the view again when the force layout settles, if it outgrew the drawing area (F18.4):
-	// the fit 300 ms after a load or a new set of nodes comes before the nodes have spread
+	// Fit the view again when the force layout settles, if a node is outside it (F18.4): the fit
+	// 300 ms after a load or a new set of nodes comes before the nodes have spread
 	let fitWhenSettled = false;
 
 	// Function to release all pinned nodes - declared here to be accessible to button click handlers
@@ -1073,6 +1080,20 @@
 		});
 	}
 
+	// The drawn label's width; 0 where the browser can't measure it (canvas-node-box estimates it)
+	function labelWidth(textEl: SVGTextElement): number {
+		try {
+			return textEl.getBBox().width;
+		} catch {
+			return 0;
+		}
+	}
+
+	// The box around the node's shape and label (F18.4)
+	function nodeCollisionRadius(d: D3Node) {
+		return collisionRadius(d.type, nodeLabelLines(d.name || 'Unnamed'), d.labelWidth);
+	}
+
 	// Initialize D3 force simulation
 	function initializeD3ForceGraph() {
 		// Define stability tracking variables
@@ -1170,6 +1191,20 @@
 			.style('max-width', '280px')
 			.style('transition', 'opacity 0.2s ease');
 
+		// Next to the pointer, inside the canvas, which clips it (F18.4)
+		function placeTooltip(x: number, y: number) {
+			const el = tooltip.node() as HTMLDivElement;
+			const { left, top } = tooltipPosition(
+				x,
+				y,
+				el.offsetWidth,
+				el.offsetHeight,
+				svgContainer.clientWidth,
+				svgContainer.clientHeight
+			);
+			tooltip.style('left', `${left}px`).style('top', `${top}px`);
+		}
+
 		// Create container group with zoom behavior
 		const g = svg.append('g').attr('class', 'graph-container');
 
@@ -1255,7 +1290,7 @@
 				d3
 					.forceCollide<D3Node>()
 					// The box around the node's shape and label (F18.4)
-					.radius((d) => collisionRadius(d.type, nodeLabelLines(d.name || 'Unnamed')))
+					.radius((d) => nodeCollisionRadius(d))
 					.strength(0.9) // Increased strength for better collision avoidance
 					.iterations(4)
 			) // More iterations for better collision detection
@@ -1464,14 +1499,13 @@
 						// Show tooltip with link information
 						tooltipNode = null;
 						tooltip
-							.style('left', `${x + 10}px`)
-							.style('top', `${y + 10}px`)
 							.call((sel) =>
 								renderTooltip(
 									sel.node() as HTMLDivElement,
 									linkTooltipContent(d.label, source?.name, target?.name, relData)
 								)
 							)
+							.call(() => placeTooltip(x, y))
 							.transition()
 							.duration(200)
 							.style('opacity', 0.95);
@@ -1596,11 +1630,10 @@
 						// Show tooltip with node information
 						tooltipNode = d;
 						tooltip
-							.style('left', `${event.offsetX + 10}px`)
-							.style('top', `${event.offsetY + 10}px`)
 							.call((sel) =>
 								renderTooltip(sel.node() as HTMLDivElement, nodeTooltipContent(withStoredData(d)))
 							)
+							.call(() => placeTooltip(event.offsetX, event.offsetY))
 							.transition()
 							.duration(200)
 							.style('opacity', 0.95);
@@ -1764,14 +1797,13 @@
 				.attr('class', 'node-label')
 				.each(function (d: D3Node) {
 					wrapNodeLabel(this as SVGTextElement, d.name || 'Unnamed');
+					d.labelWidth = labelWidth(this as SVGTextElement);
 				});
 			// .attr('filter', 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))');
 
 			// Update simulation with new nodes and links
 			simulation.nodes(nodes);
-			layoutMinArea = layoutArea(
-				nodes.map((d) => collisionRadius(d.type, nodeLabelLines(d.name || 'Unnamed')))
-			);
+			layoutMinArea = layoutArea(nodes.map(nodeCollisionRadius));
 
 			// Configure the link force with the current links
 			simulation.force<d3.ForceLink<D3Node, D3Link>>('link')?.links(links);
@@ -1865,7 +1897,7 @@
 							for (const node of nodes) {
 								nodesState.updateNodePosition(node.id, { x: node.x!, y: node.y! });
 							}
-							fitIfLayoutGrew();
+							fitIfOutOfView();
 
 							return; // Skip further updates
 						} else {
@@ -2281,21 +2313,26 @@
 						nodesState.updateNodePosition(node.id, { x: node.x, y: node.y });
 					}
 				}
-				fitIfLayoutGrew();
+				fitIfOutOfView();
 			}
 		}, 8000); // 8 seconds max simulation time
 
-		// Once the force layout settles: fit the view again if one was asked for and the layout's
-		// bounds grew past the drawing area (F18.4)
-		function fitIfLayoutGrew() {
-			if (!fitWhenSettled) return;
+		// Once the force layout settles: fit the view again if one was asked for and a node's box
+		// is outside the drawing area at the current zoom (F18.4)
+		function fitIfOutOfView() {
+			if (!fitWhenSettled || canvasDestroyed) return;
 			fitWhenSettled = false;
 			if ((drawnLayout ?? layoutType) !== 'force') return;
 			const width = svg.node()?.clientWidth || 1000;
 			const height = svg.node()?.clientHeight || 800;
-			const grown = canvasLayoutBounds(width, height, 0, layoutMinArea);
-			const plain = canvasLayoutBounds(width, height, 0);
-			if (grown.maxX > plain.maxX) fitGraphToView();
+			const t = d3.zoomTransform(svg.node()!);
+			const outside = nodes.some((d) => {
+				const box = nodeBox(d.type, nodeLabelLines(d.name || 'Unnamed'), d.labelWidth);
+				const [left, top] = t.apply([(d.x ?? 0) - box.halfWidth, (d.y ?? 0) - box.halfHeight]);
+				const [right, bottom] = t.apply([(d.x ?? 0) + box.halfWidth, (d.y ?? 0) + box.halfHeight]);
+				return left < 0 || top < 0 || right > width || bottom > height;
+			});
+			if (outside) fitGraphToView();
 		}
 
 		// Function to fit all nodes in view - assign to the outer variable
@@ -2405,6 +2442,7 @@
 											nodesState.updateNodePosition(node.id, { x: node.x, y: node.y });
 										}
 									}
+									fitIfOutOfView();
 								}
 							}, 1200); // Shorter timeout - visual fit is more important than perfect physics
 						} else {
@@ -2826,6 +2864,8 @@
 	:global(.graph-tooltip) {
 		font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
 		line-height: 1.4;
+		/* a long name or URI without spaces wraps instead of running out of the tooltip */
+		overflow-wrap: anywhere;
 	}
 
 	:global(.tooltip-title) {
