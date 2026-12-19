@@ -4,9 +4,26 @@
 // MIN_CANVAS_WIDTH beside it.
 
 export const TOOLBOX_WIDTH = 280;
+export const TOOLBOX_COLLAPSED_WIDTH = 60;
 export const INSPECTOR_WIDTH = 380;
 /** The narrowest canvas a panel may leave by default; at 1000 px with both panels it has 340 px. */
 export const MIN_CANVAS_WIDTH = 320;
+
+/** The room the canvas keeps beside panels the user opens, and the least a right-hand panel gets. */
+export const CANVAS_KEEPS = 200;
+export const MIN_PANEL_WIDTH = 240;
+
+/**
+ * Whether the right-hand panels (the inspector, Edit Node) lie over the canvas instead of beside
+ * it: below the width the expanded tools need, and wherever, beside a canvas of CANVAS_KEEPS, the
+ * `open` right-hand panels would each get less than MIN_PANEL_WIDTH (owner decisions on !118).
+ * `toolsWidth`: what the tools take beside the canvas (280, 60 collapsed, 0 hidden).
+ */
+export function rightPanelsOverlay(width: number, toolsWidth: number, open: number): boolean {
+	if (!(width > 0) || open === 0) return false;
+	if (!panelsThatFit(width).toolbox) return true;
+	return (width - toolsWidth - CANVAS_KEEPS) / open < MIN_PANEL_WIDTH;
+}
 
 /** Which panels fit beside the canvas in a window `width` wide (0: not measured, all fit). */
 export function panelsThatFit(width: number): { toolbox: boolean; inspector: boolean } {

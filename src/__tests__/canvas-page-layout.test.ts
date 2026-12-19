@@ -16,7 +16,7 @@ import {
 	LAYOUT_FILL
 } from '$lib/utils/canvas-layout-bounds';
 import { pinsKey, startPinsSignIn } from '$lib/utils/canvas-pins';
-import { panelsThatFit } from '$lib/utils/canvas-panels';
+import { panelsThatFit, rightPanelsOverlay } from '$lib/utils/canvas-panels';
 import type { AuthState } from '$lib/components/states/auth.svelte';
 import { storedProfile } from './harness/stored-profile';
 
@@ -555,13 +555,13 @@ describe('the canvas page in narrow windows (F18.12)', () => {
 		(button('Expand Sidebar') as HTMLButtonElement).click();
 		await waitFor(() => expect(inspector()).not.toBeNull());
 
-		expect(container.querySelector('.main-columns')!.classList).toContain('narrow');
+		expect(container.querySelector('.main-columns')!.classList).toContain('overlay-right');
 		expect(inspector()!.classList).toContain('overlay');
 		expect(container.querySelector('.toolbox-sidebar-container')!.classList).toContain('overlay');
 
 		windowWidth(1400);
 		await waitFor(() =>
-			expect(container.querySelector('.main-columns')!.classList).not.toContain('narrow')
+			expect(container.querySelector('.main-columns')!.classList).not.toContain('overlay-right')
 		);
 		expect(inspector()!.classList).not.toContain('overlay');
 		expect(container.querySelector('.toolbox-sidebar-container')!.classList).not.toContain(
@@ -634,6 +634,29 @@ describe('the canvas page in narrow windows (F18.12)', () => {
 
 		expect(container.querySelector('g.graph-container')!.getAttribute('transform')).toBe(zoomed);
 	}, 30000);
+});
+
+describe('rightPanelsOverlay', () => {
+	it('lays the inspector and Edit Node over the canvas below 600 px', () => {
+		expect(rightPanelsOverlay(599, 60, 1)).toBe(true);
+		expect(rightPanelsOverlay(360, 60, 2)).toBe(true);
+	});
+
+	it('from 600 px, where beside a 200 px canvas they would get less than 240 px each', () => {
+		// 600 px, tools expanded: 120 px for the panels
+		expect(rightPanelsOverlay(600, 280, 1)).toBe(true);
+		// 768 px, tools expanded: 288 px, one panel fits beside, two do not
+		expect(rightPanelsOverlay(768, 280, 1)).toBe(false);
+		expect(rightPanelsOverlay(768, 280, 2)).toBe(true);
+		expect(rightPanelsOverlay(768, 60, 2)).toBe(false); // tools collapsed: 254 px each
+		expect(rightPanelsOverlay(1000, 280, 2)).toBe(false);
+		expect(rightPanelsOverlay(1400, 280, 2)).toBe(false);
+	});
+
+	it('has nothing to lay over without an open panel or a measured window', () => {
+		expect(rightPanelsOverlay(360, 60, 0)).toBe(false);
+		expect(rightPanelsOverlay(0, 280, 2)).toBe(false);
+	});
 });
 
 describe('panelsThatFit', () => {

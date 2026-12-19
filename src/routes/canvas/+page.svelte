@@ -56,7 +56,12 @@
 		workspaceSwitching
 	} from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
-	import { panelsThatFit } from '$lib/utils/canvas-panels';
+	import {
+		panelsThatFit,
+		rightPanelsOverlay,
+		TOOLBOX_COLLAPSED_WIDTH,
+		TOOLBOX_WIDTH
+	} from '$lib/utils/canvas-panels';
 	import CanvasHelp from './CanvasHelp.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
 	import {
@@ -1057,6 +1062,12 @@
 	// Below the width the expanded tools need, the panels lie over the canvas, which keeps its
 	// size; each closes with its own button (F18.12, owner decision on !118)
 	$: narrow = !panelsFit.toolbox;
+	// The inspector and Edit Node also lie over it where, beside it, they would get too little room
+	$: overlayRight = rightPanelsOverlay(
+		windowWidth,
+		!showToolbox ? 0 : isToolboxCollapsed ? TOOLBOX_COLLAPSED_WIDTH : TOOLBOX_WIDTH,
+		Number(showJSONEditor) + Number($rightPanelState.type !== null)
+	);
 
 	function toggleToolbox() {
 		showToolbox = !showToolbox;
@@ -2649,7 +2660,10 @@
 		{/if}
 
 		<!-- Main Content Area -->
-		<div class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full" class:narrow>
+		<div
+			class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full"
+			class:overlay-right={overlayRight}
+		>
 			<!-- Canvas Area -->
 			<div class="canvas-scroll flex-1 h-full min-h-0 overflow-hidden max-h-full flex flex-col">
 				<!-- Canvas Controls -->
@@ -2875,7 +2889,7 @@
 			{#if showJSONEditor}
 				<div
 					class="json-editor-scroll flex-shrink-0 h-full min-h-0 overflow-y-auto max-h-full flex flex-col"
-					class:overlay={narrow}
+					class:overlay={overlayRight}
 				>
 					<div class="json-editor-container {darkMode} h-full min-h-0 flex flex-col">
 						<div class="json-editor-header">
@@ -3178,13 +3192,14 @@
 	}
 
 	/* The node editor beside the canvas shrinks where the canvas would get less than 200 px;
-	   below 600 px it and the inspector lie over the canvas, at most its width (F18.12) */
+	   below 600 px, or where beside it they would get less than 240 px each, it and the
+	   inspector lie over the canvas, at most its width (F18.12, rightPanelsOverlay) */
 	.main-columns :global(.right-panel) {
 		flex-shrink: 1;
 		min-width: 0;
 	}
 
-	.main-columns.narrow :global(.right-panel),
+	.main-columns.overlay-right :global(.right-panel),
 	.json-editor-scroll.overlay {
 		position: absolute;
 		top: 0;
@@ -3194,7 +3209,7 @@
 		box-shadow: -4px 0 12px rgba(0, 0, 0, 0.15);
 	}
 
-	.main-columns.narrow :global(.right-panel) {
+	.main-columns.overlay-right :global(.right-panel) {
 		width: min(340px, 100%);
 		z-index: 35;
 	}
