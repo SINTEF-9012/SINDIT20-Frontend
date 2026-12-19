@@ -21,7 +21,7 @@
 		selectedWorkspace
 	} from '$lib/stores';
 	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
 		setAuthState,
@@ -289,6 +289,8 @@
 	let signInPassword = '';
 	let signInError = '';
 	let signInLoading = false;
+	// The dialog's password field: a failed sign-in puts the focus back there (F18.7)
+	let signInPasswordField: HTMLInputElement | null = null;
 	// Why the sign-in dialog opened by itself, shown in it until a sign-in succeeds
 	const SIGN_IN_AFTER_UPDATE =
 		'SINDIT was updated, so this browser needs a new sign-in. Please sign in again.';
@@ -335,6 +337,13 @@
 				}
 
 				signInError = errorMessage;
+				// The disabled submit button lost the focus to the page: back into the dialog, so
+				// Escape and Tab work and the password can be typed again. A field that kept the
+				// focus keeps it; a dialog closed meanwhile takes none (F18.7)
+				tick().then(() => {
+					const dialog = signInPasswordField?.closest('[role="dialog"]');
+					if (dialog && !dialog.contains(document.activeElement)) signInPasswordField?.focus();
+				});
 			}
 		});
 	}
@@ -549,6 +558,7 @@
 					type="password"
 					placeholder="Password"
 					bind:value={signInPassword}
+					bind:this={signInPasswordField}
 					required
 					autocomplete="current-password"
 				/>

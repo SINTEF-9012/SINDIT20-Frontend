@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
@@ -452,6 +453,82 @@ describe('sign-in failures (X-03)', () => {
 			expect(shown()).not.toMatch(/Invalid username or password/);
 		});
 	}
+
+	const dialog = () => container.ownerDocument.querySelector<HTMLElement>('[role="dialog"]');
+
+	/** Fills the dialog in and submits it; the proxy answers the login when the test says. */
+	async function signInPending() {
+		let answerLogin: (response: Response) => void = () => {};
+		fetchMock.mockImplementation((url: string | URL) =>
+			String(url).includes('endpoint=login')
+				? new Promise<Response>((resolve) => (answerLogin = resolve))
+				: Promise.resolve(proxy(String(url)))
+		);
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		await fireEvent.click(button('Sign in')!);
+		const doc = container.ownerDocument;
+		const password = doc.querySelector<HTMLInputElement>('#sign-in-password')!;
+		await fireEvent.input(doc.querySelector<HTMLInputElement>('#sign-in-username')!, {
+			target: { value: 'user-a' }
+		});
+		await fireEvent.input(password, { target: { value: 'not-a-real-password' } });
+		const submit = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+		submit.focus();
+		await fireEvent.submit(password.form!);
+		await waitFor(() => expect(submit.disabled).toBe(true));
+		return {
+			doc,
+			password,
+			submit,
+			refuse: () => answerLogin(jsonResponse({ error: 'Invalid username or password' }, 401))
+		};
+	}
+
+	it('puts the focus back in the dialog after a refused password (F18.7)', async () => {
+		const { doc, password, submit, refuse } = await signInPending();
+		// A browser moves the focus of a button that gets disabled to the page; jsdom keeps it on
+		// the button (and can't blur a disabled one), so move it to the page by way of the dialog
+		expect(doc.activeElement).toBe(submit);
+		dialog()!.focus();
+		dialog()!.blur();
+		expect(doc.activeElement).toBe(doc.body);
+
+		refuse();
+		await waitFor(() => expect(shown()).toContain('Invalid username or password'));
+		await waitFor(() => expect(doc.activeElement).toBe(password));
+		await fireEvent.keyDown(password, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+	});
+
+	it('leaves the focus in a field that kept it after a refused password (F18.7)', async () => {
+		const { doc, refuse } = await signInPending();
+		const user = doc.querySelector<HTMLInputElement>('#sign-in-username')!;
+		user.focus(); // Enter in the username field submits and keeps the focus there
+		refuse();
+		await waitFor(() => expect(shown()).toContain('Invalid username or password'));
+		await tick(); // the failure's focus step runs after the error is shown
+		expect(doc.activeElement).toBe(user);
+	});
+
+	it('leaves the focus alone when the dialog was closed before the sign-in failed (F18.7)', async () => {
+		const { doc, password, refuse } = await signInPending();
+		await fireEvent.keyDown(password, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc.activeElement).toBe(button('Sign in'));
+
+		refuse();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(doc.activeElement).toBe(button('Sign in'));
+		// The failure has been handled: the dialog opened again shows its error, and the focus
+		// goes to its first field as on any opening, not to the password field
+		await fireEvent.click(button('Sign in')!);
+		expect(shown()).toContain('Invalid username or password');
+		await tick();
+		expect(doc.activeElement).toBe(doc.querySelector('#sign-in-username'));
+	});
 
 	it('still shows the Keycloak hint for a refused password', async () => {
 		publicEnv.PUBLIC_USE_KEYCLOAK = 'true';
