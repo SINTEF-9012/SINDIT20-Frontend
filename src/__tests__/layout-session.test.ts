@@ -17,7 +17,7 @@ import { checkBackendRunningStatus } from '$lib/utils';
 import { env } from '$env/dynamic/public';
 import type { SessionStates } from '$lib/session-state';
 import { WorkspaceSwitchRunningError } from '$lib/errors';
-import { WIDE_HEADER_QUERY } from '$lib/header-nav-focus';
+import { MENU_HEADER_QUERY, WIDE_HEADER_QUERY } from '$lib/header-nav-focus';
 import type { AbstractAsset, DataspaceManagement, Relationship } from '$lib/types';
 import { storedProfile } from './harness/stored-profile';
 
@@ -319,6 +319,177 @@ describe('header and footer in narrow windows (F18.13)', () => {
 		);
 		expect(button?.getAttribute('title')).toBe(name);
 		expect(classes(button ?? null)).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
+	});
+});
+
+describe('compact header and footer on phones (F19.3)', () => {
+	// jsdom applies no stylesheet: below 500 px the `max-[499px]:` classes apply over the others
+	const COMPACT = 'max-[499px]:';
+	const classes = (el: Element | null) => Array.from(el?.classList ?? []);
+	function hiddenCompact(el: Element) {
+		const c = classes(el);
+		const display = c.find(
+			(x) => x.startsWith(COMPACT) && /:(hidden|flex|inline-flex|inline|block)$/.test(x)
+		);
+		return display ? display === `${COMPACT}hidden` : c.includes('hidden');
+	}
+	/** The header's focusable controls shown below 500 px, in Tab order (the DOM's). */
+	function compactTabOrder() {
+		const header = container.querySelector('header')!;
+		return Array.from(
+			header.querySelectorAll<HTMLElement>('a[href], button, [tabindex]:not([tabindex="-1"])')
+		)
+			.filter((el) => {
+				if (el.tabIndex < 0 || el.hasAttribute('disabled')) return false;
+				for (let e: Element | null = el; e && e !== header; e = e.parentElement)
+					if (hiddenCompact(e)) return false;
+				return true;
+			})
+			.map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim());
+	}
+	const menu = () => button('Menu')!;
+	const list = () => container.ownerDocument.getElementById(menu().getAttribute('aria-controls')!)!;
+	const link = (href: string) => list().querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!;
+	const focused = () => container.ownerDocument.activeElement;
+	const PAGES = ['Workspaces', 'Connections', 'Knowledge Graph', 'Dataspaces', 'Vault', 'About'];
+
+	it('puts the links behind a Menu button below 500 px, and only there', async () => {
+		await openSignedIn();
+		expect(MENU_HEADER_QUERY).toBe('(max-width: 499px)');
+		// The only width the header and footer switch at below `xl`, the one of the query
+		const widths = Array.from(container.querySelectorAll('header, header *, footer, footer *'))
+			.flatMap((el) => classes(el))
+			.map((c) => c.match(/^max-\[(\d+)px\]:/)?.[1])
+			.filter(Boolean);
+		expect(new Set(widths)).toEqual(new Set(['499']));
+		expect(classes(menu())).toEqual(expect.arrayContaining(['hidden', `${COMPACT}inline-flex`]));
+		expect(list().matches('nav[data-header-nav]')).toBe(true);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+		expect(hiddenCompact(list())).toBe(true);
+		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Account', 'Menu']);
+	});
+
+	it('opens the links as a list below the header, after the Menu button in the Tab order', async () => {
+		await openSignedIn();
+		await fireEvent.click(menu());
+		expect(menu().getAttribute('aria-expanded')).toBe('true');
+		expect(hiddenCompact(list())).toBe(false);
+		expect(classes(list())).toEqual(
+			expect.arrayContaining([`${COMPACT}absolute`, `${COMPACT}top-full`, `${COMPACT}flex-col`])
+		);
+		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Account', 'Menu', ...PAGES]);
+		await fireEvent.click(menu());
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+	});
+
+	it('shows the sign-in button and About signed out', async () => {
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Sign in', 'Menu']);
+		await fireEvent.click(menu());
+		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Sign in', 'Menu', 'About']);
+	});
+
+	it('stays open for a click on the icon, which is replaced as the list opens', async () => {
+		await openSignedIn();
+		await fireEvent.click(menu().querySelector('svg')!);
+		expect(menu().getAttribute('aria-expanded')).toBe('true');
+	});
+
+	it('closes with Escape, gives the focus back to the button, and nothing else closes', async () => {
+		await openSignedIn();
+		const pageKeys = vi.fn();
+		window.addEventListener('keydown', pageKeys);
+		await fireEvent.click(menu());
+		link('/vault').focus();
+		await fireEvent.keyDown(link('/vault'), { key: 'Escape' });
+		window.removeEventListener('keydown', pageKeys);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+		expect(focused()).toBe(menu());
+		expect(pageKeys).not.toHaveBeenCalled();
+	});
+
+	it('closes for a link, a click outside it and the focus leaving it', async () => {
+		await openSignedIn();
+		await fireEvent.click(menu());
+		await fireEvent.click(link('/connections'));
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+
+		await fireEvent.click(menu());
+		await fireEvent.click(container.querySelector('main')!);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+
+		await fireEvent.click(menu());
+		await fireEvent.focusOut(link('/about'), {
+			relatedTarget: container.querySelector('main a, main button, footer button')
+		});
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+
+		// Moving between its links keeps it open
+		await fireEvent.click(menu());
+		await fireEvent.focusOut(link('/vault'), { relatedTarget: link('/about') });
+		expect(menu().getAttribute('aria-expanded')).toBe('true');
+	});
+
+	it('closes when the window crosses 500 px, handing the focus of a hidden link to the button', async () => {
+		const listeners: (() => void)[] = [];
+		let compact = false;
+		const matchMedia = window.matchMedia;
+		const spy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
+			const mql = matchMedia(query);
+			if (query !== MENU_HEADER_QUERY) return mql;
+			return {
+				...mql,
+				get matches() {
+					return compact;
+				},
+				addEventListener: (_type: string, listener: () => void) => listeners.push(listener),
+				removeEventListener: () => {}
+			} as unknown as MediaQueryList;
+		});
+		try {
+			await openSignedIn();
+			// Wider: the list is the narrow row, a link of it has the focus; narrower, it is hidden
+			link('/about').focus();
+			compact = true;
+			listeners.forEach((listener) => listener());
+			await tick();
+			expect(focused()).toBe(menu());
+			// Open below 500 px, then wider: closed, the focus stays on the link now in the row
+			await fireEvent.click(menu());
+			link('/vault').focus();
+			compact = false;
+			listeners.forEach((listener) => listener());
+			await tick();
+			expect(menu().getAttribute('aria-expanded')).toBe('false');
+			expect(focused()).toBe(link('/vault'));
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it('keeps the footer on one row, with the backend status as a word and its whole text read out', async () => {
+		readiness = () => new Response(null, { status: 503 });
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		const footer = container.querySelector('footer')!;
+		expect(classes(footer)).toEqual(expect.arrayContaining(['flex-wrap', `${COMPACT}flex-nowrap`]));
+		await waitFor(() => expect(footer.textContent).toContain('Not ready'));
+		const full = Array.from(footer.querySelectorAll('span')).find(
+			(s) => s.textContent?.trim() === 'Backend not ready: database unavailable'
+		)!;
+		const short = Array.from(footer.querySelectorAll('span')).find(
+			(s) => s.textContent?.trim() === 'Not ready'
+		)!;
+		expect(classes(full)).toContain(`${COMPACT}sr-only`);
+		expect(classes(short)).toEqual(expect.arrayContaining(['hidden', `${COMPACT}inline`]));
+		expect(short.getAttribute('aria-hidden')).toBe('true');
+		expect(full.parentElement?.getAttribute('title')).toBe(
+			'Backend not ready: database unavailable'
+		);
 	});
 });
 

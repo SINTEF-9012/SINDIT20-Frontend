@@ -16,6 +16,8 @@
 	export let authenticated: boolean;
 	/** The narrow copy: its links wrap onto more rows, each row lower (F18.13). */
 	export let wrap = false;
+	/** The narrow copy's id: below 500 px the Menu button shows and hides it (F19.3). */
+	export let id: string | undefined = undefined;
 	let className = '';
 	export { className as class };
 
@@ -25,6 +27,7 @@
 </script>
 
 <nav
+	{id}
 	data-header-nav
 	class="{className} {wrap
 		? 'flex-wrap pb-1'

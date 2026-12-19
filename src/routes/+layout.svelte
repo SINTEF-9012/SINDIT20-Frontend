@@ -40,9 +40,9 @@
 	import { loadPage, reloadPage } from '$lib/reload-page';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { get } from 'svelte/store';
-	import { BriefcaseIcon, LogInIcon } from 'svelte-feather-icons';
+	import { BriefcaseIcon, LogInIcon, MenuIcon, XIcon } from 'svelte-feather-icons';
 	import HeaderNav from '$lib/components/header-nav.svelte';
-	import { WIDE_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
+	import { WIDE_HEADER_QUERY, MENU_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
 	import { env } from '$env/dynamic/public';
 	import { browser } from '$app/environment';
 	import SignInHint from '$lib/components/sign-in-hint.svelte';
@@ -228,6 +228,51 @@
 	let wideHeader: MediaQueryList | null = null;
 	const onHeaderBreakpoint = () => keepHeaderNavFocus(document);
 
+	// Below 500 px the header is one row: the narrow navigation's links lie behind the Menu
+	// button, which opens them as a list over the page, below the header (F19.3). Escape, a link,
+	// a click or the focus elsewhere closes the list; Escape gives the focus back to the button.
+	const MENU_ID = 'header-menu';
+	let menuOpen = false;
+	let menuButton: HTMLButtonElement | null = null;
+	let menuHeader: MediaQueryList | null = null;
+	const menuNav = () => document.getElementById(MENU_ID);
+	const inMenu = (target: EventTarget | null) =>
+		target instanceof Node && (!!menuButton?.contains(target) || !!menuNav()?.contains(target));
+	function closeMenu(returnFocus = false) {
+		menuOpen = false;
+		if (returnFocus) menuButton?.focus();
+	}
+	function onHeaderKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || !menuOpen) return;
+		closeMenu(inMenu(document.activeElement));
+		// Only the list closes, not a side panel of the page too
+		event.stopPropagation();
+	}
+	function onHeaderClick(event: MouseEvent) {
+		const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+		if (menuOpen && link && menuNav()?.contains(link)) closeMenu();
+	}
+	// Tab past the last link: the list doesn't stay open over the page the focus went to
+	function onHeaderFocusout(event: FocusEvent) {
+		if (menuOpen && event.relatedTarget && !inMenu(event.relatedTarget)) closeMenu();
+	}
+	// The path as dispatched: the button's icon, the click's target, is replaced as it opens the list
+	function onWindowClick(event: MouseEvent) {
+		if (menuOpen && !event.composedPath().some((node) => node === menuButton || node === menuNav()))
+			closeMenu();
+	}
+	// The window crosses 500 px: the list closes; a link that had the focus and is hidden now
+	// hands it to the Menu button
+	function onMenuBreakpoint() {
+		const hadFocus = !!menuNav()?.contains(document.activeElement);
+		closeMenu(!!menuHeader?.matches && hadFocus);
+	}
+	$: narrowNavClass = `flex w-full px-1 sm:px-6 xl:hidden bg-white dark:bg-slate-900 ${
+		menuOpen
+			? 'max-[499px]:absolute max-[499px]:top-full max-[499px]:inset-x-0 max-[499px]:flex-col max-[499px]:flex-nowrap max-[499px]:px-3 max-[499px]:py-2 max-[499px]:border-b max-[499px]:border-gray-200 max-[499px]:dark:border-slate-800 max-[499px]:shadow-lg'
+			: 'max-[499px]:hidden'
+	}`;
+
 	onMount(async () => {
 		// Check backend health initially
 		checkBackendRunningStatus();
@@ -242,6 +287,8 @@
 		window.addEventListener('pageshow', onPageShow);
 		wideHeader = window.matchMedia(WIDE_HEADER_QUERY);
 		wideHeader.addEventListener('change', onHeaderBreakpoint);
+		menuHeader = window.matchMedia(MENU_HEADER_QUERY);
+		menuHeader.addEventListener('change', onMenuBreakpoint);
 
 		// The profile stored before this version counted as signed out (F11.5, owner decision
 		// 2026-12-14): the start page with the sign-in dialog, saying why
@@ -271,6 +318,7 @@
 			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
 			window.removeEventListener('pageshow', onPageShow);
 			wideHeader?.removeEventListener('change', onHeaderBreakpoint);
+			menuHeader?.removeEventListener('change', onMenuBreakpoint);
 		}
 		stopWatchingOtherTabs();
 		toastState.destroy();
@@ -377,6 +425,8 @@
 	}
 </script>
 
+<svelte:window on:click={onWindowClick} />
+
 <!-- Toaster for messages-->
 <Toaster />
 
@@ -390,13 +440,18 @@
 	class="h-screen supports-[height:100dvh]:h-dvh flex flex-col bg-white dark:bg-slate-900 overflow-hidden"
 >
 	<!-- Header -->
+	<!-- Escape and clicks reach the header from the Menu button and the links, which take the focus (F19.3) -->
+	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<header
-		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap xl:flex-nowrap items-center justify-between pt-3 xl:pt-0 xl:h-20"
+		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap xl:flex-nowrap items-center justify-between pt-3 max-[499px]:py-2 xl:pt-0 xl:h-20"
+		on:keydown={onHeaderKeydown}
+		on:click={onHeaderClick}
+		on:focusout={onHeaderFocusout}
 	>
 		<!-- Left: Logo. In dark mode inverted and turned back to its hues: light blue and teal (F18.2) -->
 		<a
 			href="/"
-			class="flex items-center gap-2 flex-shrink-0 min-w-0 px-3 sm:px-8"
+			class="flex items-center gap-2 flex-shrink-0 min-w-0 px-3 max-[499px]:pr-0 sm:px-8"
 			aria-label="Sindit Home"
 		>
 			<img
@@ -408,10 +463,11 @@
 		<!-- Center: Navigation Tabs (wide screens: from 1280 px the logo, the links and the controls
 		     fit on one row, F18.13) -->
 		<HeaderNav authenticated={$isAuthenticated} class="hidden xl:flex" />
-		<!-- Right: LightSwitch, and the Avatar or the Sign in button -->
-		<div class="flex items-center gap-2 sm:gap-4 flex-shrink-0 px-3 sm:px-8">
+		<!-- Right: LightSwitch, and the Avatar or the Sign in button; closer together below 500 px, where
+		     they share the row with the Menu button (F19.3) -->
+		<div class="flex items-center gap-2 sm:gap-4 flex-shrink-0 px-3 max-[499px]:pl-0 sm:px-8">
 			<div
-				class="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors duration-200"
+				class="p-2 max-[499px]:p-1 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors duration-200"
 			>
 				<LightSwitch class="text-gray-500 dark:text-gray-400" />
 			</div>
@@ -439,7 +495,7 @@
 			{:else}
 				<!-- Visible text, not an avatar: a new user doesn't guess that the "U" opens the sign-in (F14.5) -->
 				<button
-					class="flex items-center gap-2 py-2 px-3 rounded-md text-sm font-medium whitespace-nowrap border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-300 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
+					class="flex items-center gap-2 py-2 px-3 max-[499px]:px-2 rounded-md text-sm font-medium whitespace-nowrap border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-300 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
 					aria-label="Sign in"
 					on:click={(e) => openSignIn(e.currentTarget)}
 				>
@@ -447,11 +503,27 @@
 					Sign in
 				</button>
 			{/if}
+			<!-- Below 500 px: the page links, after the controls as on screen (F19.3) -->
+			<button
+				bind:this={menuButton}
+				class="hidden max-[499px]:inline-flex items-center justify-center p-2 rounded-md border border-gray-200 dark:border-slate-700 text-gray-600 dark:text-gray-400 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
+				aria-label="Menu"
+				aria-expanded={menuOpen}
+				aria-controls={MENU_ID}
+				on:click={() => (menuOpen = !menuOpen)}
+			>
+				{#if menuOpen}
+					<XIcon class="w-5 h-5" />
+				{:else}
+					<MenuIcon class="w-5 h-5" />
+				{/if}
+			</button>
 		</div>
 		<!-- Narrow screens: the navigation on its own row, after the controls in the DOM as on
 		     screen, so Tab follows what is seen; CSS order would move it only visually (F14.6).
-		     Its links wrap onto more rows where they don't fit on one (F18.13) -->
-		<HeaderNav authenticated={$isAuthenticated} wrap class="flex w-full px-1 sm:px-6 xl:hidden" />
+		     Its links wrap onto more rows where they don't fit on one (F18.13). Below 500 px the Menu
+		     button shows them as a list over the page (F19.3) -->
+		<HeaderNav authenticated={$isAuthenticated} wrap id={MENU_ID} class={narrowNavClass} />
 	</header>
 
 	<!-- Page Content -->
@@ -467,14 +539,16 @@
 	</main>
 
 	<!-- Footer with workspace and backend status. Below the page, not over it, so the page keeps
-	     the room above it however tall the footer gets; its items wrap in narrow windows (F18.13) -->
+	     the room above it however tall the footer gets; its items wrap in narrow windows (F18.13).
+	     Below 500 px one row of smaller items: the workspace name is cut shorter and the backend
+	     status is a word, its whole text read out and in its tooltip (F19.3) -->
 	<footer
-		class="flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-8 py-2 sm:py-4 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 z-50"
+		class="flex-shrink-0 flex flex-wrap max-[499px]:flex-nowrap items-center justify-between gap-2 px-3 sm:px-8 py-2 max-[499px]:py-1.5 sm:py-4 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 z-50"
 	>
 		<div class="flex items-center gap-4 min-w-0 max-w-full">
 			{#if $selectedWorkspace}
 				<div
-					class="flex items-center gap-3 min-w-0 max-w-full text-sm px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800"
+					class="flex items-center gap-3 max-[499px]:gap-2 min-w-0 max-w-full text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800"
 				>
 					<BriefcaseIcon class="w-4 h-4 flex-shrink-0" />
 					<button
@@ -488,31 +562,39 @@
 			{/if}
 		</div>
 		<div
-			class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-800/40 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
+			class="flex-shrink-0 flex items-center gap-3 text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-gray-50 dark:bg-gray-800/40 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
 		>
 			<span class="font-medium">v{APP_VERSION}</span>
 		</div>
-		<div class="flex items-center gap-4">
+		<div class="flex-shrink-0 flex items-center gap-4">
 			{#if $isBackendRunning}
 				<div
-					class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800"
+					class="flex items-center gap-3 max-[499px]:gap-2 text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800"
+					title="Backend Healthy"
 				>
 					<div class="w-2.5 h-2.5 flex-shrink-0 bg-green-500 rounded-full"></div>
-					<span class="font-medium">Backend Healthy</span>
+					<span class="font-medium max-[499px]:sr-only">Backend Healthy</span>
+					<span class="font-medium hidden max-[499px]:inline" aria-hidden="true">Healthy</span>
 				</div>
 			{:else if $backendHealth === 'not-ready'}
 				<div
-					class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+					class="flex items-center gap-3 max-[499px]:gap-2 text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+					title="Backend not ready: database unavailable"
 				>
 					<div class="w-2.5 h-2.5 flex-shrink-0 bg-amber-500 rounded-full"></div>
-					<span class="font-medium">Backend not ready: database unavailable</span>
+					<span class="font-medium max-[499px]:sr-only"
+						>Backend not ready: database unavailable</span
+					>
+					<span class="font-medium hidden max-[499px]:inline" aria-hidden="true">Not ready</span>
 				</div>
 			{:else}
 				<div
-					class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800"
+					class="flex items-center gap-3 max-[499px]:gap-2 text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800"
+					title="Backend offline"
 				>
 					<div class="w-2.5 h-2.5 flex-shrink-0 bg-red-500 rounded-full"></div>
-					<span class="font-medium">Backend offline</span>
+					<span class="font-medium max-[499px]:sr-only">Backend offline</span>
+					<span class="font-medium hidden max-[499px]:inline" aria-hidden="true">Offline</span>
 				</div>
 			{/if}
 		</div>
