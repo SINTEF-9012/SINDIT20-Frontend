@@ -362,13 +362,17 @@
 	<header
 		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap sm:flex-nowrap items-center justify-between pt-3 sm:pt-0 sm:h-20"
 	>
-		<!-- Left: Logo -->
+		<!-- Left: Logo. In dark mode inverted and turned back to its hues: light blue and teal (F18.2) -->
 		<a
 			href="/"
 			class="flex items-center gap-2 flex-shrink-0 min-w-0 px-3 sm:px-8"
 			aria-label="Sindit Home"
 		>
-			<img src="/logo/sindit_logo_bg_removed.png" alt="Sindit Logo" class="max-h-8 w-auto block" />
+			<img
+				src="/logo/sindit_logo_bg_removed.png"
+				alt="Sindit Logo"
+				class="max-h-8 w-auto block dark:invert dark:hue-rotate-180"
+			/>
 		</a>
 		<!-- Center: Navigation Tabs (wide screens) -->
 		<HeaderNav authenticated={$isAuthenticated} class="hidden sm:flex" />
