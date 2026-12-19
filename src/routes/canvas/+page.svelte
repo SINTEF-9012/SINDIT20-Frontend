@@ -81,7 +81,11 @@
 		withStoredPins,
 		writeStoredPins
 	} from '$lib/utils/canvas-pins';
-	import { canvasLayoutBounds, centringStrengths } from '$lib/utils/canvas-layout-bounds';
+	import {
+		canvasLayoutBounds,
+		centringStrengths,
+		fitBounds
+	} from '$lib/utils/canvas-layout-bounds';
 	import {
 		collisionRadius,
 		LABEL_LINE_HEIGHT,
@@ -2371,6 +2375,11 @@
 			}
 		}, 8000); // 8 seconds max simulation time
 
+		// Half the width and height of the box around a node's shape and label (F18.4)
+		function boxOf(d: D3Node) {
+			return nodeBox(d.type, nodeLabelLines(d.name || 'Unnamed'), d.labelWidth);
+		}
+
 		// Once the force layout settles: fit the view again if one was asked for and a node's box
 		// is outside the drawing area at the current zoom (F18.4)
 		function fitIfOutOfView() {
@@ -2381,7 +2390,7 @@
 			const height = svg.node()?.clientHeight || 800;
 			const t = d3.zoomTransform(svg.node()!);
 			const outside = nodes.some((d) => {
-				const box = nodeBox(d.type, nodeLabelLines(d.name || 'Unnamed'), d.labelWidth);
+				const box = boxOf(d);
 				const [left, top] = t.apply([(d.x ?? 0) - box.halfWidth, (d.y ?? 0) - box.halfHeight]);
 				const [right, bottom] = t.apply([(d.x ?? 0) + box.halfWidth, (d.y ?? 0) + box.halfHeight]);
 				return left < 0 || top < 0 || right > width || bottom > height;
@@ -2412,27 +2421,13 @@
 					return;
 				}
 
-				// Calculate bounds - need to transform node positions to get actual coordinates
-				let minX = Infinity,
-					maxX = -Infinity,
-					minY = Infinity,
-					maxY = -Infinity;
-				nodeElements.each(function (d: D3Node) {
-					const x = d.x || 0;
-					const y = d.y || 0;
-
-					minX = Math.min(minX, x);
-					maxX = Math.max(maxX, x);
-					minY = Math.min(minY, y);
-					maxY = Math.max(maxY, y);
-				});
-
-				// Add generous padding for better visibility
-				const padding = Math.min(containerWidth, containerHeight) * 0.15; // 15% of smaller dimension
-				minX -= padding;
-				maxX += padding;
-				minY -= padding;
-				maxY += padding;
+				// The nodes' centres with generous padding (15% of the smaller side), and their boxes
+				// (shape and label), which can be wider than that on a narrow canvas (F18.10)
+				const padding = Math.min(containerWidth, containerHeight) * 0.15;
+				const { minX, maxX, minY, maxY } = fitBounds(
+					nodeElements.data().map((d) => ({ x: d.x || 0, y: d.y || 0, ...boxOf(d) })),
+					padding
+				)!;
 
 				// Calculate the scale to fit all nodes
 				const graphWidth = maxX - minX;

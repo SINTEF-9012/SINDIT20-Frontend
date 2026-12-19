@@ -54,3 +54,29 @@ export function centringStrengths(
 		y: Math.max(base.y, (2 * totalCharge) / (b * (a + b)))
 	};
 }
+
+// Fit-to-view shows every node's centre with a padding around it (15 % of the drawing area's
+// smaller side). A label is drawn across its node and can be wider than that padding on a
+// narrow canvas, so the fit also takes every node's box (shape and label) with FIT_MARGIN
+// around it (F18.10).
+
+/** Room kept between a node's box and the view's edge after a fit, in graph units. */
+export const FIT_MARGIN = 8;
+
+/** The graph area to fit in view: each centre ± `padding` and each box + FIT_MARGIN; null without nodes. */
+export function fitBounds(
+	nodes: { x: number; y: number; halfWidth: number; halfHeight: number }[],
+	padding: number
+) {
+	if (nodes.length === 0) return null;
+	let [minX, maxX, minY, maxY] = [Infinity, -Infinity, Infinity, -Infinity];
+	for (const { x, y, halfWidth, halfHeight } of nodes) {
+		const dx = Math.max(padding, halfWidth + FIT_MARGIN);
+		const dy = Math.max(padding, halfHeight + FIT_MARGIN);
+		minX = Math.min(minX, x - dx);
+		maxX = Math.max(maxX, x + dx);
+		minY = Math.min(minY, y - dy);
+		maxY = Math.max(maxY, y + dy);
+	}
+	return { minX, maxX, minY, maxY };
+}
