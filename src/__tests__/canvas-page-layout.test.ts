@@ -8,7 +8,11 @@ import {
 	kgRefreshTrigger,
 	selectedWorkspace
 } from '$lib/stores';
-import { canvasLayoutBounds } from '$lib/utils/canvas-layout-bounds';
+import {
+	canvasLayoutBounds,
+	centringStrengths,
+	LAYOUT_FILL
+} from '$lib/utils/canvas-layout-bounds';
 import { pinsKey, startPinsSignIn } from '$lib/utils/canvas-pins';
 import type { AuthState } from '$lib/components/states/auth.svelte';
 import { storedProfile } from './harness/stored-profile';
@@ -363,6 +367,102 @@ describe('canvas force layout spreads larger graphs (F18.4)', () => {
 			expect(container.querySelector('.graph-tooltip .tooltip-title')?.textContent).toBe(long)
 		);
 	}, 30000);
+});
+
+// F18.8: with 52 nodes F18.4's layout pushed many nodes onto its bounds' frame (they share the
+// outermost x or y) and left the middle sparser.
+
+/** Nodes on the layout's frame: at the outermost x or y of all nodes, as the bounds hold them. */
+function onFrame(nodes: { x: number; y: number }[]) {
+	const xs = nodes.map((d) => d.x);
+	const ys = nodes.map((d) => d.y);
+	const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+	return nodes.filter((d) => d.x - x0 < 0.5 || x1 - d.x < 0.5 || d.y - y0 < 0.5 || y1 - d.y < 0.5)
+		.length;
+}
+
+/** Nodes in the middle quarter of the area the nodes take (half its width, half its height). */
+function inMiddle(nodes: { x: number; y: number }[]) {
+	const xs = nodes.map((d) => d.x);
+	const ys = nodes.map((d) => d.y);
+	const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+	return nodes.filter(
+		(d) =>
+			Math.abs(d.x - (x0 + x1) / 2) < (x1 - x0) / 4 && Math.abs(d.y - (y0 + y1) / 2) < (y1 - y0) / 4
+	).length;
+}
+
+describe('canvas force layout fills the middle as well as the edges (F18.8)', () => {
+	const FIFTY = Array.from({ length: 52 }, (_, i) => `n${String(i).padStart(2, '0')}`);
+	const names = Object.fromEntries(
+		FIFTY.map((id, i) => [
+			id,
+			[`Main circulation pump ${i}`, `urn:samm:sindit.sintef.no:1.0.0#Pump${i}`, `Pump ${i}`][i % 3]
+		])
+	);
+
+	// Fixed starting points scattered over the drawing area, so a failure can be replayed
+	let seed = 1;
+	const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+	const scattered = () => {
+		seed = 1;
+		return Object.fromEntries(
+			FIFTY.map((id) => [id, { x: 100 + next() * 540, y: 100 + next() * 477 }])
+		);
+	};
+
+	/** Evenly spread, a quarter of the area holds about a quarter of the nodes (13). */
+	function expectEvenSpread() {
+		const nodes = rendered();
+		expect(onFrame(nodes)).toBeLessThanOrEqual(8);
+		expect(inMiddle(nodes)).toBeGreaterThanOrEqual(10);
+		expect(overlappingBoxes(boxes())).toEqual([]);
+	}
+
+	it('spreads 52 nodes evenly: few on the frame, a fair share in the middle, no overlaps', async () => {
+		await openCanvas(FIFTY, undefined, scattered(), names);
+		await settled();
+		await sleep(1500); // a fit-to-view zoom once it settled
+
+		expectEvenSpread();
+		expect(outsideView()).toBe(0);
+	}, 30000);
+
+	it('spreads them evenly in a drawing area that narrows while the layout runs', async () => {
+		await openCanvas(FIFTY, undefined, scattered(), names);
+		AREA.width = 400; // e.g. a panel opens beside the canvas
+		try {
+			await settled();
+			expectEvenSpread();
+		} finally {
+			AREA.width = 740;
+		}
+	}, 30000);
+});
+
+describe('centringStrengths', () => {
+	const base = { x: 0.03, y: 0.04 };
+
+	it('keeps the base pull where the nodes would not reach the bounds', () => {
+		expect(centringStrengths(canvasLayoutBounds(1000, 800, 30), 600, base)).toEqual(base);
+	});
+
+	it('pulls a larger graph to an ellipse the size of the bounds, in their proportions', () => {
+		// Bounds of 860 × 660: half-axes 1.1 × 430 and 1.1 × 330
+		const b = canvasLayoutBounds(1000, 800, 30);
+		const [a, c] = [LAYOUT_FILL * 430, LAYOUT_FILL * 330];
+		const k = centringStrengths(b, 52 * 600, base);
+		expect(k.x).toBeCloseTo((2 * 52 * 600) / (a * (a + c)));
+		expect(k.y).toBeCloseTo((2 * 52 * 600) / (c * (a + c)));
+		expect(k.y / k.x).toBeCloseTo(430 / 330);
+	});
+
+	it('pulls a circle of radius r with Q / r²', () => {
+		const k = centringStrengths({ minX: 0, maxX: 1000, minY: 0, maxY: 1000 }, 1e5, base);
+		const r = LAYOUT_FILL * 500;
+		expect(k.x).toBeCloseTo(1e5 / r ** 2);
+		expect(k.y).toBeCloseTo(1e5 / r ** 2);
+	});
 });
 
 describe('canvasLayoutBounds', () => {

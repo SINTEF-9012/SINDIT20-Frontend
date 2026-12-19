@@ -81,7 +81,7 @@
 		withStoredPins,
 		writeStoredPins
 	} from '$lib/utils/canvas-pins';
-	import { canvasLayoutBounds } from '$lib/utils/canvas-layout-bounds';
+	import { canvasLayoutBounds, centringStrengths } from '$lib/utils/canvas-layout-bounds';
 	import {
 		collisionRadius,
 		LABEL_LINE_HEIGHT,
@@ -1112,6 +1112,11 @@
 		}
 	}
 
+	// The centring forces' weakest pull; a larger graph gets a stronger one (F18.8)
+	const BASE_CENTRING = { x: 0.03, y: 0.04 };
+	// An asset's radius in the layout's bounds (the most common node)
+	const ASSET_BOUNDS_RADIUS = 34;
+
 	// The box around the node's shape and label (F18.4)
 	function nodeCollisionRadius(d: D3Node) {
 		return collisionRadius(d.type, nodeLabelLines(d.name || 'Unnamed'), d.labelWidth);
@@ -1253,8 +1258,9 @@
 		svg.call(zoom).on('dblclick.zoom', null); // Disable double-click zoom to allow node interaction
 
 		// Create force simulation with optimized parameters
-		const containerWidth = svg.node()?.clientWidth || 1000;
-		const containerHeight = svg.node()?.clientHeight || 800;
+		// The drawing area the centring forces are centred on and sized for (centreForces, F18.8)
+		let containerWidth = svg.node()?.clientWidth || 1000;
+		let containerHeight = svg.node()?.clientHeight || 800;
 
 		// Create force simulation with stable parameters
 		simulation = d3
@@ -1326,8 +1332,8 @@
 						if (d.type === 'AbstractAsset') return containerWidth / 2 + 10;
 						return containerWidth / 2 - 10;
 					})
-					.strength(0.03)
-			) // Weaker x-positioning force
+					.strength(BASE_CENTRING.x)
+			) // Weaker x-positioning force; updateGraph sizes it to the graph (F18.8)
 			.force(
 				'y',
 				d3
@@ -1337,15 +1343,38 @@
 						if (d.type === 'AbstractAsset') return containerHeight / 2 - 30;
 						return containerHeight / 2 - 20;
 					})
-					.strength(0.04)
-			) // Slightly stronger y-positioning
+					.strength(BASE_CENTRING.y)
+			) // Slightly stronger y-positioning; updateGraph sizes it to the graph (F18.8)
 			// Critical parameters for stability and performance
 			.alphaDecay(0.02) // Faster decay for quicker stabilization
 			.velocityDecay(0.45) // More damping for less jitter and faster stabilization
 			.alpha(0.3) // Lower initial energy to converge faster
 			.alphaMin(0.001) // Lower minimum alpha for better stabilization
 			.alphaTarget(0) // No target energy - allow simulation to come to rest
-			.stop(); // Start paused - we'll start it manually			// Function to update the graph based on changes to nodes and links
+			.stop(); // Start paused - we'll start it manually
+
+		// Centre the forces on the drawing area and pull the nodes towards it just enough that
+		// they fill the layout's bounds evenly instead of crowding on their frame (F18.8): for new
+		// nodes, and when the drawing area changes size while the layout runs (the tick clamps
+		// to the bounds of its current size). Setting a strength re-reads the x and y targets.
+		function centreForces(width: number, height: number) {
+			containerWidth = width;
+			containerHeight = height;
+			const charge = simulation.force<d3.ForceManyBody<D3Node>>('charge')?.strength();
+			const centring = centringStrengths(
+				canvasLayoutBounds(width, height, ASSET_BOUNDS_RADIUS, layoutMinArea),
+				charge ? -d3.sum(nodes, (d, i) => charge(d, i, nodes)) : 0,
+				BASE_CENTRING
+			);
+			simulation.force<d3.ForceX<D3Node>>('x')?.strength(centring.x);
+			simulation.force<d3.ForceY<D3Node>>('y')?.strength(centring.y);
+			simulation
+				.force<d3.ForceCenter<D3Node>>('center')
+				?.x(width / 2 + 20)
+				.y(height / 2 - 20);
+		}
+
+		// Function to update the graph based on changes to nodes and links
 		function updateGraph(
 			keepPositions = false,
 			forceStart?: Map<string, { x: number; y: number }>
@@ -1827,6 +1856,7 @@
 			// Update simulation with new nodes and links
 			simulation.nodes(nodes);
 			layoutMinArea = layoutArea(nodes.map(nodeCollisionRadius));
+			centreForces(svg.node()?.clientWidth || 1000, svg.node()?.clientHeight || 800);
 
 			// Configure the link force with the current links
 			simulation.force<d3.ForceLink<D3Node, D3Link>>('link')?.links(links);
@@ -1939,6 +1969,7 @@
 				// Get actual dimensions from the container
 				const width = svg.node()?.clientWidth || 1000;
 				const height = svg.node()?.clientHeight || 800;
+				if (width !== containerWidth || height !== containerHeight) centreForces(width, height);
 
 				// Calculate node radius based on type for more accurate boundary checking
 				const getNodeRadius = (d: D3Node) => {
