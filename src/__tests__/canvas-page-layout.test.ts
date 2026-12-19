@@ -53,12 +53,16 @@ import CanvasPageHarness from './harness/CanvasPageHarness.svelte';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function asset(id: string, position?: { x: number; y: number }): AbstractAsset {
+function asset(
+	id: string,
+	position?: { x: number; y: number },
+	name = `Asset ${id}`
+): AbstractAsset {
 	return {
 		id,
 		...(position ? { position } : {}),
 		uri: `http://${id}`,
-		nodeName: `Asset ${id}`,
+		nodeName: name,
 		description: '',
 		nodeType: 'AbstractAsset',
 		assetProperties: []
@@ -123,9 +127,10 @@ afterEach(() => {
 async function openCanvas(
 	ids: string[],
 	user?: string,
-	starts: Record<string, { x: number; y: number }> = {}
+	starts: Record<string, { x: number; y: number }> = {},
+	names: Record<string, string> = {}
 ) {
-	backend.getAllNodes.mockResolvedValue(ids.map((id) => asset(id, starts[id])));
+	backend.getAllNodes.mockResolvedValue(ids.map((id) => asset(id, starts[id], names[id])));
 	selectedWorkspace.set('ws');
 	({ container } = render(CanvasPageHarness, {
 		props: {
@@ -232,6 +237,84 @@ describe('canvas force layout spreads the nodes (F8.1)', () => {
 	});
 });
 
+// F18.4: with about 50 nodes the layout held every node in the drawing area, too small for
+// them (a 54 px square and its label, which is wider), so nodes and labels overlapped.
+
+/** Where each node is drawn and the box around its shape and label (12 px bold: ≤ 7.5 px a character). */
+const boxes = () =>
+	Array.from(container.querySelectorAll('svg.d3-force-graph g.node')).map((el, i) => {
+		const lines = Array.from(el.querySelectorAll('.node-label tspan'), (t) => t.textContent ?? '');
+		const longest = Math.max(...lines.map((l) => l.length));
+		return {
+			...rendered()[i],
+			w: Math.max(ASSET_SIZE, longest * 7.5),
+			h: Math.max(ASSET_SIZE, lines.length * 14)
+		};
+	});
+
+function overlappingBoxes(nodes: { x: number; y: number; w: number; h: number }[]) {
+	const pairs: [number, number][] = [];
+	for (let i = 0; i < nodes.length; i++)
+		for (let j = i + 1; j < nodes.length; j++)
+			if (
+				Math.abs(nodes[i].x - nodes[j].x) < (nodes[i].w + nodes[j].w) / 2 &&
+				Math.abs(nodes[i].y - nodes[j].y) < (nodes[i].h + nodes[j].h) / 2
+			)
+				pairs.push([i, j]);
+	return pairs;
+}
+
+/** Waits until no drawn node has moved for 1.5 s (the layout has settled). */
+async function settled(timeout = 15000) {
+	const deadline = Date.now() + timeout;
+	let last = JSON.stringify(rendered());
+	let still = 0;
+	while (still < 5) {
+		if (Date.now() > deadline) throw new Error('the layout did not settle');
+		await sleep(300);
+		const now = JSON.stringify(rendered());
+		still = now === last ? still + 1 : 0;
+		last = now;
+	}
+}
+
+describe('canvas force layout spreads larger graphs (F18.4)', () => {
+	const FIFTY = Array.from({ length: 52 }, (_, i) => `n${String(i).padStart(2, '0')}`);
+	const fillNames = Object.fromEntries(FIFTY.map((id) => [id, `D1 Fill ${id.slice(1)}`]));
+
+	it('lays out 52 nodes without overlapping boxes once it settles', async () => {
+		await openCanvas(FIFTY, undefined, {}, fillNames);
+		await settled();
+
+		expect(overlappingBoxes(boxes())).toEqual([]);
+	}, 30000);
+
+	it('cuts a long label to two lines with an ellipsis and keeps the whole name for the tooltip', async () => {
+		const long = 'Main circulation pump north wing building 7';
+		await openCanvas(['a', 'b'], undefined, {}, { a: long });
+		await settled();
+
+		const label = (id: string) =>
+			Array.from(
+				container
+					.querySelectorAll('svg.d3-force-graph g.node')
+					[drawn().findIndex((d) => d.id === id)].querySelectorAll('.node-label tspan'),
+				(t) => t.textContent
+			);
+		expect(label('a')).toEqual(['Main', 'circulation…']);
+		expect(label('b')).toEqual(['Asset b']);
+
+		// Hovering the settled node shows its whole name in the tooltip
+		const el = container.querySelectorAll('svg.d3-force-graph g.node')[
+			drawn().findIndex((d) => d.id === 'a')
+		];
+		el.dispatchEvent(new MouseEvent('mouseenter'));
+		await waitFor(() =>
+			expect(container.querySelector('.graph-tooltip .tooltip-title')?.textContent).toBe(long)
+		);
+	}, 30000);
+});
+
 describe('canvasLayoutBounds', () => {
 	it('keeps a margin plus the node radius inside the drawing area', () => {
 		expect(canvasLayoutBounds(1000, 800, 30)).toEqual({ minX: 70, maxX: 930, minY: 70, maxY: 730 });
@@ -243,5 +326,15 @@ describe('canvasLayoutBounds', () => {
 		expect(b.maxY - b.minY).toBeGreaterThanOrEqual(400);
 		expect((b.minX + b.maxX) / 2).toBe(100);
 		expect((b.minY + b.maxY) / 2).toBe(50);
+	});
+
+	it('grows around the same centre, in the same proportions, to the area a graph needs', () => {
+		const plain = canvasLayoutBounds(1000, 800, 30);
+		const b = canvasLayoutBounds(1000, 800, 30, 4 * 860 * 660);
+		expect(b.maxX - b.minX).toBeCloseTo(2 * 860);
+		expect(b.maxY - b.minY).toBeCloseTo(2 * 660);
+		expect((b.minX + b.maxX) / 2).toBe(500);
+		expect((b.minY + b.maxY) / 2).toBe(400);
+		expect(canvasLayoutBounds(1000, 800, 30, 860 * 660 - 1)).toEqual(plain);
 	});
 });

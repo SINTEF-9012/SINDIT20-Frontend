@@ -3,19 +3,30 @@
 // room for them: only a margin plus the node's radius. A drawing area too small for that
 // (a narrow window) gets bounds of a minimum size around its centre instead of collapsing an
 // axis to one line; fit-to-view zooms out to show them.
+//
+// A graph that needs more room than that (`minArea`, from canvas-node-box's layoutArea) gets
+// bounds grown around the same centre, in the same proportions, to that area (F18.4): held in
+// the drawing area, ~50 nodes would overlap. Fit-to-view zooms out to show them.
 
 export const LAYOUT_MARGIN = 40;
 export const MIN_LAYOUT_SPAN = 400;
 
-function axis(size: number, radius: number) {
-	const inset = LAYOUT_MARGIN + radius;
-	const span = Math.max(size - 2 * inset, MIN_LAYOUT_SPAN);
-	const centre = size / 2;
-	return { min: centre - span / 2, max: centre + span / 2 };
+function span(size: number, radius: number) {
+	return Math.max(size - 2 * (LAYOUT_MARGIN + radius), MIN_LAYOUT_SPAN);
 }
 
-export function canvasLayoutBounds(width: number, height: number, radius: number) {
-	const x = axis(width, radius);
-	const y = axis(height, radius);
-	return { minX: x.min, maxX: x.max, minY: y.min, maxY: y.max };
+export function canvasLayoutBounds(width: number, height: number, radius: number, minArea = 0) {
+	let sx = span(width, radius);
+	let sy = span(height, radius);
+	if (sx * sy < minArea) {
+		const grow = Math.sqrt(minArea / (sx * sy));
+		sx *= grow;
+		sy *= grow;
+	}
+	return {
+		minX: width / 2 - sx / 2,
+		maxX: width / 2 + sx / 2,
+		minY: height / 2 - sy / 2,
+		maxY: height / 2 + sy / 2
+	};
 }
