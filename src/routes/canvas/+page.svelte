@@ -1054,6 +1054,9 @@
 		panelsFit = fit;
 	}
 	$: fitPanelsToWindow(windowWidth);
+	// Below the width the expanded tools need, the panels lie over the canvas, which keeps its
+	// size; each closes with its own button (F18.12, owner decision on !118)
+	$: narrow = !panelsFit.toolbox;
 
 	function toggleToolbox() {
 		showToolbox = !showToolbox;
@@ -2634,13 +2637,19 @@
 	<div class="canvas-layout h-full w-full flex flex-row min-h-0 max-h-full">
 		<!-- Toolbox Sidebar -->
 		{#if showToolbox}
-			<div class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col">
-				<ToolboxSidebar collapsed={isToolboxCollapsed} />
+			<div
+				class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col"
+				class:overlay={narrow && !isToolboxCollapsed}
+			>
+				<ToolboxSidebar
+					collapsed={isToolboxCollapsed}
+					onCollapse={narrow && !isToolboxCollapsed ? toggleToolboxCollapsed : undefined}
+				/>
 			</div>
 		{/if}
 
 		<!-- Main Content Area -->
-		<div class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full">
+		<div class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full" class:narrow>
 			<!-- Canvas Area -->
 			<div class="canvas-scroll flex-1 h-full min-h-0 overflow-hidden max-h-full flex flex-col">
 				<!-- Canvas Controls -->
@@ -2866,6 +2875,7 @@
 			{#if showJSONEditor}
 				<div
 					class="json-editor-scroll flex-shrink-0 h-full min-h-0 overflow-y-auto max-h-full flex flex-col"
+					class:overlay={narrow}
 				>
 					<div class="json-editor-container {darkMode} h-full min-h-0 flex flex-col">
 						<div class="json-editor-header">
@@ -3134,7 +3144,28 @@
 			opacity 0.3s ease;
 	}
 
+	/* Below 600 px the expanded tools lie over the canvas; their collapsed strip keeps its
+	   place, so the canvas keeps its size (F18.12) */
+	.toolbox-sidebar-container.overlay {
+		position: relative;
+		width: 60px;
+		overflow: visible;
+		z-index: 40;
+	}
+
+	.toolbox-sidebar-container.overlay :global(.toolbox-sidebar) {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 280px;
+		min-width: 0;
+		max-width: calc(100vw - 60px);
+		box-shadow: 4px 0 12px rgba(0, 0, 0, 0.15);
+	}
+
 	.main-columns {
+		position: relative;
 		display: flex;
 		flex-direction: row;
 		flex: 1 1 0%;
@@ -3146,7 +3177,35 @@
 		background: transparent;
 	}
 
+	/* The node editor beside the canvas shrinks where the canvas would get less than 200 px;
+	   below 600 px it and the inspector lie over the canvas, at most its width (F18.12) */
+	.main-columns :global(.right-panel) {
+		flex-shrink: 1;
+		min-width: 0;
+	}
+
+	.main-columns.narrow :global(.right-panel),
+	.json-editor-scroll.overlay {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		max-width: 100%;
+		box-shadow: -4px 0 12px rgba(0, 0, 0, 0.15);
+	}
+
+	.main-columns.narrow :global(.right-panel) {
+		width: min(340px, 100%);
+		z-index: 35;
+	}
+
+	.json-editor-scroll.overlay {
+		width: min(380px, 100%);
+		z-index: 30;
+	}
+
 	.canvas-scroll {
+		min-width: min(200px, 100%);
 		flex: 1 1 0%;
 		height: 100%;
 		min-height: 0;
@@ -3256,9 +3315,10 @@
 
 	.json-editor-scroll {
 		width: 380px;
-		/* opened in a narrow window it leaves the canvas 200 px for its toolbar (F18.12) */
-		min-width: min(300px, calc(100% - 200px));
-		max-width: min(480px, calc(100% - 200px));
+		/* shrinks where the canvas would get less than 200 px (F18.12) */
+		flex-shrink: 1;
+		min-width: 0;
+		max-width: 480px;
 		height: 100%;
 		min-height: 0;
 		max-height: 100vh;

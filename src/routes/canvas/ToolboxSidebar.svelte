@@ -14,6 +14,8 @@
 	import { modalMetadata, selectedNodes, rightPanelState } from '$lib/stores';
 
 	export let collapsed = false;
+	// Lying over the canvas in a narrow window: the tools' own button collapses them (F18.12)
+	export let onCollapse: (() => void) | undefined = undefined;
 
 	const nodesState = getNodesState();
 	const linksState = getLinksState();
@@ -157,6 +159,20 @@
 	{#if !collapsed}
 		<header class="toolbox-header">
 			<h2 class="toolbox-title">Tools</h2>
+			{#if onCollapse}
+				<button class="toolbox-collapse" on:click={onCollapse} title="Collapse Tools">
+					<svg
+						width="16"
+						height="16"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						viewBox="0 0 24 24"
+					>
+						<path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+					</svg>
+				</button>
+			{/if}
 		</header>
 
 		<main class="toolbox-content">
@@ -387,6 +403,23 @@
 		min-height: 64px;
 		display: flex;
 		align-items: center;
+		justify-content: space-between;
+	}
+
+	.toolbox-collapse {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		height: 32px;
+		border: 1px solid #e5e7eb;
+		border-radius: 6px;
+		color: #6b7280;
+	}
+
+	:global(.dark) .toolbox-collapse {
+		border-color: #475569;
+		color: #94a3b8;
 	}
 
 	:global(.dark) .toolbox-header {

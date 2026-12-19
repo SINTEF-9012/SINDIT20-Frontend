@@ -548,6 +548,27 @@ describe('the canvas page in narrow windows (F18.12)', () => {
 		expect(button('Expand Sidebar')).not.toBeNull();
 	});
 
+	it('lays the panels opened in a narrow window over the canvas, beside it in a wide one', async () => {
+		windowWidth(500, false);
+		await openCanvas(IDS);
+		(button('Show Inspector') as HTMLButtonElement).click();
+		(button('Expand Sidebar') as HTMLButtonElement).click();
+		await waitFor(() => expect(inspector()).not.toBeNull());
+
+		expect(container.querySelector('.main-columns')!.classList).toContain('narrow');
+		expect(inspector()!.classList).toContain('overlay');
+		expect(container.querySelector('.toolbox-sidebar-container')!.classList).toContain('overlay');
+
+		windowWidth(1400);
+		await waitFor(() =>
+			expect(container.querySelector('.main-columns')!.classList).not.toContain('narrow')
+		);
+		expect(inspector()!.classList).not.toContain('overlay');
+		expect(container.querySelector('.toolbox-sidebar-container')!.classList).not.toContain(
+			'overlay'
+		);
+	});
+
 	it('closes a panel when the window narrows past its width, not one opened again', async () => {
 		windowWidth(1400, false);
 		await openCanvas(IDS);
