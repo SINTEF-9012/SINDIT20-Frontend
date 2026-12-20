@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
 import { get } from 'svelte/store';
@@ -16,6 +17,7 @@ import { checkBackendRunningStatus } from '$lib/utils';
 import { env } from '$env/dynamic/public';
 import type { SessionStates } from '$lib/session-state';
 import { WorkspaceSwitchRunningError } from '$lib/errors';
+import { MENU_HEADER_QUERY, WIDE_HEADER_QUERY } from '$lib/header-nav-focus';
 import type { AbstractAsset, DataspaceManagement, Relationship } from '$lib/types';
 import { storedProfile } from './harness/stored-profile';
 
@@ -176,12 +178,12 @@ describe('navigation (FE-44)', () => {
 
 describe('keyboard order of the header (F14.6)', () => {
 	// jsdom applies no stylesheet, so the header's Tailwind display classes are resolved here:
-	// below `sm` (640 px) the unprefixed ones, from `sm` on an `sm:` display class over them.
-	const SM_DISPLAY = /^sm:(hidden|flex|inline-flex|block|inline-block|grid|inline)$/;
+	// below `xl` (1280 px, F18.13) the unprefixed ones, from `xl` on an `xl:` display class over them.
+	const XL_DISPLAY = /^xl:(hidden|flex|inline-flex|block|inline-block|grid|inline)$/;
 	function hiddenAt(el: Element, wide: boolean) {
 		const classes = Array.from(el.classList);
-		const smDisplay = wide ? classes.find((c) => SM_DISPLAY.test(c)) : undefined;
-		return smDisplay ? smDisplay === 'sm:hidden' : classes.includes('hidden');
+		const xlDisplay = wide ? classes.find((c) => XL_DISPLAY.test(c)) : undefined;
+		return xlDisplay ? xlDisplay === 'xl:hidden' : classes.includes('hidden');
 	}
 	/** The header's focusable controls that are shown, in Tab order (the DOM's). */
 	function tabOrder(wide: boolean) {
@@ -228,12 +230,12 @@ describe('keyboard order of the header (F14.6)', () => {
 	});
 
 	it('keeps the focus on the same link when the window crosses the breakpoint', async () => {
-		// The layout's listener on the `sm` media query; jsdom has no media queries
+		// The layout's listener on the `xl` media query; jsdom has no media queries
 		const listeners: (() => void)[] = [];
 		const matchMedia = window.matchMedia;
 		matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
 			const list = matchMedia(query);
-			if (query !== '(min-width: 640px)') return list;
+			if (query !== '(min-width: 1280px)') return list;
 			return {
 				...list,
 				addEventListener: (_type: string, listener: () => void) => listeners.push(listener),
@@ -258,6 +260,338 @@ describe('keyboard order of the header (F14.6)', () => {
 		button('Account')!.focus();
 		crossBreakpoint();
 		expect(focused()).toBe(button('Account'));
+	});
+});
+
+describe('header and footer in narrow windows (F18.13)', () => {
+	// jsdom lays nothing out; the classes that decide it are checked, the widths in a browser
+	const classes = (el: Element | null) => Array.from(el?.classList ?? []);
+
+	it('shows the one-row header only from the width of WIDE_HEADER_QUERY, where it fits', async () => {
+		await openSignedIn();
+		const header = container.querySelector('header')!;
+		const [wideNav, narrowNav] = Array.from(header.querySelectorAll('nav[data-header-nav]'));
+		expect(WIDE_HEADER_QUERY).toBe('(min-width: 1280px)');
+		expect(classes(wideNav)).toEqual(expect.arrayContaining(['hidden', 'xl:flex']));
+		expect(classes(narrowNav)).toEqual(expect.arrayContaining(['flex', 'xl:hidden']));
+		expect(classes(header)).toEqual(expect.arrayContaining(['flex-wrap', 'xl:flex-nowrap']));
+		// No display class at another breakpoint would show both copies, or neither
+		const otherBreakpoints = [header, wideNav, narrowNav].flatMap((el) =>
+			classes(el).filter((c) => /^(sm|md|lg|2xl):(hidden|flex|flex-nowrap)$/.test(c))
+		);
+		expect(otherBreakpoints).toEqual([]);
+	});
+
+	it('wraps the narrow navigation onto more rows instead of scrolling it sideways', async () => {
+		await openSignedIn();
+		const [wideNav, narrowNav] = Array.from(container.querySelectorAll('nav[data-header-nav]'));
+		expect(classes(narrowNav)).toContain('flex-wrap');
+		expect(classes(narrowNav)).not.toContain('overflow-x-auto');
+		expect(narrowNav.querySelectorAll('a[href]')).toHaveLength(6);
+		// The wide copy keeps its row and its links' height
+		expect(classes(wideNav)).not.toContain('flex-wrap');
+		expect(classes(wideNav.querySelector('a'))).toContain('py-4');
+	});
+
+	it('lays the footer below the page, not fixed over it, with wrapping items', async () => {
+		await openSignedIn();
+		const footer = container.querySelector('footer')!;
+		const main = container.querySelector('main')!;
+		expect(main.contains(footer)).toBe(false);
+		expect(main.nextElementSibling).toBe(footer);
+		expect(classes(footer)).not.toContain('fixed');
+		expect(classes(footer)).toEqual(expect.arrayContaining(['flex-wrap', 'flex-shrink-0']));
+		// The page no longer leaves room for a footer over it
+		expect(classes(main).filter((c) => c.startsWith('pb-'))).toEqual([]);
+		// The column is the visible height where the browser knows it, so the footer stays in view
+		expect(classes(main.parentElement)).toEqual(
+			expect.arrayContaining(['h-screen', 'supports-[height:100dvh]:h-dvh'])
+		);
+	});
+
+	it('cuts a long workspace name short in the footer, with the whole name as its tooltip', async () => {
+		await openSignedIn();
+		const name = 'A'.repeat(120);
+		selectedWorkspace.set(name);
+		await tick();
+		const button = Array.from(container.querySelectorAll('footer button')).find(
+			(b) => b.textContent?.trim() === name
+		);
+		expect(button?.getAttribute('title')).toBe(name);
+		expect(classes(button ?? null)).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
+	});
+});
+
+describe('compact header and footer on phones (F19.3)', () => {
+	// jsdom applies no stylesheet: below 500 px the `max-[499px]:` classes apply over the others
+	const COMPACT = 'max-[499px]:';
+	const classes = (el: Element | null) => Array.from(el?.classList ?? []);
+	function hiddenCompact(el: Element) {
+		const c = classes(el);
+		const display = c.find(
+			(x) => x.startsWith(COMPACT) && /:(hidden|flex|inline-flex|inline|block)$/.test(x)
+		);
+		return display ? display === `${COMPACT}hidden` : c.includes('hidden');
+	}
+	/** The header's focusable controls shown below 500 px, in Tab order (the DOM's). */
+	function compactTabOrder() {
+		const header = container.querySelector('header')!;
+		return Array.from(
+			header.querySelectorAll<HTMLElement>('a[href], button, [tabindex]:not([tabindex="-1"])')
+		)
+			.filter((el) => {
+				if (el.tabIndex < 0 || el.hasAttribute('disabled')) return false;
+				for (let e: Element | null = el; e && e !== header; e = e.parentElement)
+					if (hiddenCompact(e)) return false;
+				return true;
+			})
+			.map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim());
+	}
+	const menu = () => button('Menu')!;
+	const list = () => container.ownerDocument.getElementById(menu().getAttribute('aria-controls')!)!;
+	const link = (href: string) => list().querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!;
+	const focused = () => container.ownerDocument.activeElement;
+	const PAGES = ['Workspaces', 'Connections', 'Knowledge Graph', 'Dataspaces', 'Vault', 'About'];
+
+	it('puts the links behind a Menu button below 500 px, and only there', async () => {
+		await openSignedIn();
+		expect(MENU_HEADER_QUERY).toBe('(max-width: 499px)');
+		// The only width the header and footer switch at below `xl`, the one of the query
+		const widths = Array.from(container.querySelectorAll('header, header *, footer, footer *'))
+			.flatMap((el) => classes(el))
+			.map((c) => c.match(/^max-\[(\d+)px\]:/)?.[1])
+			.filter(Boolean);
+		expect(new Set(widths)).toEqual(new Set(['499']));
+		expect(classes(menu())).toEqual(expect.arrayContaining(['hidden', `${COMPACT}inline-flex`]));
+		expect(list().matches('nav[data-header-nav]')).toBe(true);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+		expect(hiddenCompact(list())).toBe(true);
+		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Account', 'Menu']);
+	});
+
+	it('opens the links as a list below the header, after the Menu button in the Tab order', async () => {
+		await openSignedIn();
+		await fireEvent.click(menu());
+		expect(menu().getAttribute('aria-expanded')).toBe('true');
+		expect(hiddenCompact(list())).toBe(false);
+		expect(classes(list())).toEqual(
+			expect.arrayContaining([`${COMPACT}absolute`, `${COMPACT}top-full`, `${COMPACT}flex-col`])
+		);
+		// No taller than the window below the header, scrolling its own links; over the footer
+		expect(classes(list())).toEqual(
+			expect.arrayContaining([
+				`${COMPACT}supports-[height:100dvh]:max-h-[calc(100dvh-3.5rem)]`,
+				`${COMPACT}overflow-y-auto`
+			])
+		);
+		expect(classes(container.querySelector('header'))).toContain(`${COMPACT}z-[60]`);
+		expect(classes(container.querySelector('footer'))).toContain('z-50');
+		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Account', 'Menu', ...PAGES]);
+		await fireEvent.click(menu());
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+	});
+
+	it('shows the sign-in button and About signed out', async () => {
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Sign in', 'Menu']);
+		await fireEvent.click(menu());
+		expect(compactTabOrder()).toEqual(['Sindit Home', 'Light Switch', 'Sign in', 'Menu', 'About']);
+	});
+
+	it('takes the focus as it opens, so Escape closes it where a click focuses no button', async () => {
+		await openSignedIn();
+		const pageKeys = vi.fn();
+		window.addEventListener('keydown', pageKeys);
+		(container.ownerDocument.activeElement as HTMLElement | null)?.blur();
+		await fireEvent.click(menu());
+		expect(focused()).toBe(menu());
+		await fireEvent.keyDown(focused()!, { key: 'Escape' });
+		window.removeEventListener('keydown', pageKeys);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+		expect(focused()).toBe(menu());
+		expect(pageKeys).not.toHaveBeenCalled();
+	});
+
+	it('closes for a click on the page that stops on its way up (a canvas node)', async () => {
+		await openSignedIn();
+		const node = container.ownerDocument.createElement('div');
+		const selected = vi.fn();
+		node.addEventListener('click', (e) => {
+			e.stopPropagation();
+			selected();
+		});
+		container.querySelector('main')!.appendChild(node);
+		await fireEvent.click(menu());
+		await fireEvent.click(node);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+		// The page's own action still happens
+		expect(selected).toHaveBeenCalledOnce();
+	});
+
+	it('stays open for a click on the icon, which is replaced as the list opens', async () => {
+		await openSignedIn();
+		await fireEvent.click(menu().querySelector('svg')!);
+		expect(menu().getAttribute('aria-expanded')).toBe('true');
+	});
+
+	it('closes with Escape, gives the focus back to the button, and nothing else closes', async () => {
+		await openSignedIn();
+		const pageKeys = vi.fn();
+		window.addEventListener('keydown', pageKeys);
+		await fireEvent.click(menu());
+		link('/vault').focus();
+		await fireEvent.keyDown(link('/vault'), { key: 'Escape' });
+		window.removeEventListener('keydown', pageKeys);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+		expect(focused()).toBe(menu());
+		expect(pageKeys).not.toHaveBeenCalled();
+	});
+
+	it('closes for a link, a click outside it and the focus leaving it', async () => {
+		await openSignedIn();
+		await fireEvent.click(menu());
+		await fireEvent.click(link('/connections'));
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+
+		await fireEvent.click(menu());
+		await fireEvent.click(container.querySelector('main')!);
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+
+		await fireEvent.click(menu());
+		await fireEvent.focusOut(link('/about'), {
+			relatedTarget: container.querySelector('main a, main button, footer button')
+		});
+		expect(menu().getAttribute('aria-expanded')).toBe('false');
+
+		// Moving between its links keeps it open
+		await fireEvent.click(menu());
+		await fireEvent.focusOut(link('/vault'), { relatedTarget: link('/about') });
+		expect(menu().getAttribute('aria-expanded')).toBe('true');
+	});
+
+	describe('when the window crosses 500 px', () => {
+		// The layout's listeners on its two media queries; jsdom has no media queries
+		let compact = false;
+		let wide = false;
+		const listeners: Record<string, (() => void)[]> = {};
+		let spy: { mockRestore: () => void } | null = null;
+		beforeEach(() => {
+			compact = false;
+			wide = false;
+			listeners[MENU_HEADER_QUERY] = [];
+			listeners[WIDE_HEADER_QUERY] = [];
+			const matchMedia = window.matchMedia;
+			spy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
+				const mql = matchMedia(query);
+				if (!(query in listeners)) return mql;
+				return {
+					...mql,
+					get matches() {
+						return query === MENU_HEADER_QUERY ? compact : wide;
+					},
+					addEventListener: (_type: string, listener: () => void) =>
+						listeners[query].push(listener),
+					removeEventListener: () => {}
+				} as unknown as MediaQueryList;
+			});
+		});
+		afterEach(() => spy?.mockRestore());
+		/** The window resized: the `xl` listener first if it crosses 1280 px, as created. */
+		async function resize(to: { compact: boolean; wide: boolean }) {
+			const crossed = [
+				...(to.wide !== wide ? listeners[WIDE_HEADER_QUERY] : []),
+				...(to.compact !== compact ? listeners[MENU_HEADER_QUERY] : [])
+			];
+			({ compact, wide } = to);
+			crossed.forEach((listener) => listener());
+			await tick();
+		}
+		const wideLink = (href: string) =>
+			container
+				.querySelector('nav[data-header-nav]:not([id])')!
+				.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!;
+
+		it('hands the focus of a link of the row, now hidden, to the Menu button', async () => {
+			await openSignedIn();
+			link('/about').focus();
+			await resize({ compact: true, wide: false });
+			expect(focused()).toBe(menu());
+		});
+
+		it('does so from a wide window too (straight from 1400 to 360 px)', async () => {
+			wide = true;
+			await openSignedIn();
+			wideLink('/vault').focus();
+			await resize({ compact: true, wide: false });
+			expect(focused()).toBe(menu());
+		});
+
+		it('does so when the browser blurred the hidden link before the change event', async () => {
+			wide = true;
+			await openSignedIn();
+			wideLink('/vault').focus();
+			wideLink('/vault').blur();
+			expect(focused()).toBe(container.ownerDocument.body);
+			await resize({ compact: true, wide: false });
+			expect(focused()).toBe(menu());
+		});
+
+		it('leaves the focus alone when a click took it away from the header', async () => {
+			await openSignedIn();
+			link('/vault').focus();
+			link('/vault').blur();
+			await fireEvent.click(container.querySelector('main')!);
+			await resize({ compact: true, wide: false });
+			expect(focused()).toBe(container.ownerDocument.body);
+		});
+
+		it('closes the list; a focused link keeps the focus in the row now shown', async () => {
+			compact = true;
+			await openSignedIn();
+			await fireEvent.click(menu());
+			link('/vault').focus();
+			await resize({ compact: false, wide: false });
+			expect(menu().getAttribute('aria-expanded')).toBe('false');
+			expect(focused()).toBe(link('/vault'));
+		});
+
+		it('hands the focus of the Menu button, now hidden, to the first link shown', async () => {
+			compact = true;
+			await openSignedIn();
+			menu().focus();
+			await resize({ compact: false, wide: false });
+			expect(focused()).toBe(link('/workspaces'));
+
+			await resize({ compact: true, wide: false });
+			menu().focus();
+			await resize({ compact: false, wide: true });
+			expect(focused()).toBe(wideLink('/workspaces'));
+		});
+	});
+
+	it('keeps the footer on one row, with the backend status as a word and its whole text read out', async () => {
+		readiness = () => new Response(null, { status: 503 });
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		const footer = container.querySelector('footer')!;
+		expect(classes(footer)).toEqual(expect.arrayContaining(['flex-wrap', `${COMPACT}flex-nowrap`]));
+		await waitFor(() => expect(footer.textContent).toContain('Not ready'));
+		const full = Array.from(footer.querySelectorAll('span')).find(
+			(s) => s.textContent?.trim() === 'Backend not ready: database unavailable'
+		)!;
+		const short = Array.from(footer.querySelectorAll('span')).find(
+			(s) => s.textContent?.trim() === 'Not ready'
+		)!;
+		expect(classes(full)).toContain(`${COMPACT}sr-only`);
+		expect(classes(short)).toEqual(expect.arrayContaining(['hidden', `${COMPACT}inline`]));
+		expect(short.getAttribute('aria-hidden')).toBe('true');
+		expect(full.parentElement?.getAttribute('title')).toBe(
+			'Backend not ready: database unavailable'
+		);
 	});
 });
 
@@ -452,6 +786,188 @@ describe('sign-in failures (X-03)', () => {
 			expect(shown()).not.toMatch(/Invalid username or password/);
 		});
 	}
+
+	const dialog = () => container.ownerDocument.querySelector<HTMLElement>('[role="dialog"]');
+
+	/** Fills the dialog in and submits it; the proxy answers the login when the test says. */
+	async function signInPending() {
+		let answerLogin: (response: Response) => void = () => {};
+		fetchMock.mockImplementation((url: string | URL) =>
+			String(url).includes('endpoint=login')
+				? new Promise<Response>((resolve) => (answerLogin = resolve))
+				: Promise.resolve(proxy(String(url)))
+		);
+		({ container } = render(LayoutHarness, {
+			props: { onStates: (s: SessionStates) => (states = s) }
+		}));
+		await waitFor(() => expect(button('Sign in')).not.toBeNull());
+		await fireEvent.click(button('Sign in')!);
+		const doc = container.ownerDocument;
+		const password = doc.querySelector<HTMLInputElement>('#sign-in-password')!;
+		await fireEvent.input(doc.querySelector<HTMLInputElement>('#sign-in-username')!, {
+			target: { value: 'user-a' }
+		});
+		await fireEvent.input(password, { target: { value: 'not-a-real-password' } });
+		const submit = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+		submit.focus();
+		await fireEvent.submit(password.form!);
+		await waitFor(() => expect(submit.disabled).toBe(true));
+		return {
+			doc,
+			password,
+			submit,
+			refuse: () => answerLogin(jsonResponse({ error: 'Invalid username or password' }, 401))
+		};
+	}
+
+	it('puts the focus back in the dialog after a refused password (F18.7)', async () => {
+		const { doc, password, submit, refuse } = await signInPending();
+		// A browser moves the focus of a button that gets disabled to the page; jsdom keeps it on
+		// the button (and can't blur a disabled one), so move it to the page by way of the dialog
+		expect(doc.activeElement).toBe(submit);
+		dialog()!.focus();
+		dialog()!.blur();
+		expect(doc.activeElement).toBe(doc.body);
+
+		refuse();
+		await waitFor(() => expect(shown()).toContain('Invalid username or password'));
+		await waitFor(() => expect(doc.activeElement).toBe(password));
+		await fireEvent.keyDown(password, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+	});
+
+	it('leaves the focus in a field that kept it after a refused password (F18.7)', async () => {
+		const { doc, refuse } = await signInPending();
+		const user = doc.querySelector<HTMLInputElement>('#sign-in-username')!;
+		user.focus(); // Enter in the username field submits and keeps the focus there
+		refuse();
+		await waitFor(() => expect(shown()).toContain('Invalid username or password'));
+		await tick(); // the failure's focus step runs after the error is shown
+		expect(doc.activeElement).toBe(user);
+	});
+
+	it('leaves the focus alone when the dialog was closed before the sign-in failed (F18.7)', async () => {
+		const { doc, password, refuse } = await signInPending();
+		await fireEvent.keyDown(password, { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		expect(doc.activeElement).toBe(button('Sign in'));
+
+		refuse();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(doc.activeElement).toBe(button('Sign in'));
+		// The failure has been handled: the dialog opened again shows its error, and the focus
+		// goes to its first field as on any opening, not to the password field
+		await fireEvent.click(button('Sign in')!);
+		expect(shown()).toContain('Invalid username or password');
+		await tick();
+		expect(doc.activeElement).toBe(doc.querySelector('#sign-in-username'));
+	});
+
+	// The error as a screen reader gets it: the live regions that hold it, and the fields' links
+	const fields = () =>
+		['#sign-in-username', '#sign-in-password'].map(
+			(id) => container.ownerDocument.querySelector<HTMLInputElement>(id)!
+		);
+	const announcing = (text: string) =>
+		Array.from(
+			container.ownerDocument.querySelectorAll('[role="alert"], [role="status"], [aria-live]')
+		).filter((region) => region.textContent?.includes(text));
+	function describedBy(field: HTMLElement) {
+		const ids = field.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+		return ids.map((id) => container.ownerDocument.getElementById(id)?.textContent ?? '').join(' ');
+	}
+
+	it('announces a refused password once and marks both fields with it (F18.9)', async () => {
+		await signInAnswered(401, 'Invalid username or password');
+		await waitFor(() => expect(shown()).toContain('Invalid username or password'));
+
+		const regions = announcing('Invalid username or password');
+		expect(regions).toHaveLength(1);
+		expect(regions[0].getAttribute('role')).toBe('alert');
+		for (const field of fields()) {
+			expect(field.getAttribute('aria-invalid')).toBe('true');
+			expect(describedBy(field)).toContain('Invalid username or password');
+		}
+	});
+
+	it('announces the error again for each failed sign-in (F18.9)', async () => {
+		await signInAnswered(401, 'Invalid username or password');
+		await waitFor(() => expect(announcing('Invalid username or password')).toHaveLength(1));
+		const first = announcing('Invalid username or password')[0];
+
+		// A new attempt clears the error while it runs; its failure inserts a new alert, which a
+		// screen reader announces (an unchanged one would stay silent)
+		await fireEvent.submit(fields()[1].form!);
+		await waitFor(() => {
+			const regions = announcing('Invalid username or password');
+			expect(regions).toHaveLength(1);
+			expect(regions[0]).not.toBe(first);
+		});
+		expect(first.isConnected).toBe(false);
+	});
+
+	it('announces an unavailable sign-in service without marking the fields invalid (F18.9)', async () => {
+		await signInAnswered(503, 'The sign-in service is not available. Please try again later.');
+		await waitFor(() => expect(shown()).toContain('The sign-in service is not available'));
+
+		expect(announcing('The sign-in service is not available')).toHaveLength(1);
+		for (const field of fields()) {
+			expect(field.getAttribute('aria-invalid')).toBeNull();
+			expect(describedBy(field)).toContain('The sign-in service is not available');
+		}
+	});
+
+	it('leaves the fields unmarked before a sign-in fails (F18.9)', async () => {
+		const { refuse } = await signInPending();
+		for (const field of fields()) {
+			expect(field.getAttribute('aria-invalid')).toBeNull();
+			expect(field.getAttribute('aria-describedby')).toBeNull();
+		}
+		expect(dialog()!.querySelector('[role="alert"]')).toBeNull();
+		refuse();
+		await waitFor(() => expect(announcing('Invalid username or password')).toHaveLength(1));
+	});
+
+	/** Closes the dialog with Escape and opens it again from the header. */
+	async function reopen() {
+		await fireEvent.keyDown(fields()[1], { key: 'Escape' });
+		expect(dialog()).toBeNull();
+		await fireEvent.click(button('Sign in')!);
+		await tick();
+	}
+	const errorShown = () => container.ownerDocument.getElementById('sign-in-error');
+
+	it('does not announce a failure again when the dialog is opened again (F18.9)', async () => {
+		const { refuse } = await signInPending();
+		refuse();
+		await waitFor(() => expect(announcing('Invalid username or password')).toHaveLength(1));
+
+		await reopen();
+		expect(errorShown()?.textContent).toContain('Invalid username or password');
+		expect(errorShown()!.getAttribute('role')).toBeNull();
+		expect(announcing('Invalid username or password')).toHaveLength(0);
+		for (const field of fields()) {
+			expect(field.getAttribute('aria-invalid')).toBe('true');
+			expect(describedBy(field)).toContain('Invalid username or password');
+		}
+	});
+
+	it('announces a failure that came while the dialog was closed once it is opened (F18.9)', async () => {
+		const { refuse } = await signInPending();
+		await fireEvent.keyDown(fields()[1], { key: 'Escape' });
+		refuse();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(dialog()).toBeNull();
+
+		await fireEvent.click(button('Sign in')!);
+		await tick();
+		expect(announcing('Invalid username or password')).toHaveLength(1);
+		expect(errorShown()!.getAttribute('role')).toBe('alert');
+
+		await reopen();
+		expect(errorShown()?.textContent).toContain('Invalid username or password');
+		expect(announcing('Invalid username or password')).toHaveLength(0);
+	});
 
 	it('still shows the Keycloak hint for a refused password', async () => {
 		publicEnv.PUBLIC_USE_KEYCLOAK = 'true';

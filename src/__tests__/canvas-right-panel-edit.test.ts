@@ -562,16 +562,16 @@ describe('nodes store after an edit (FE-48)', () => {
 	});
 });
 
-describe('relationship edit value (FE-18)', () => {
-	const rel = (relationshipValue: unknown) => ({
-		id: 'rel-1',
-		nodeType: 'ConsistOfRelationship',
-		relationshipType: 'consistsOf',
-		relationshipValue,
-		relationshipSource: { uri: uri('ws/pump') },
-		relationshipTarget: { uri: uri('ws/speed') }
-	});
+const rel = (relationshipValue: unknown) => ({
+	id: 'rel-1',
+	nodeType: 'ConsistOfRelationship',
+	relationshipType: 'consistsOf',
+	relationshipValue,
+	relationshipSource: { uri: uri('ws/pump') },
+	relationshipTarget: { uri: uri('ws/speed') }
+});
 
+describe('relationship edit value (FE-18)', () => {
 	async function editRelationship(value: unknown, edits: Record<string, string>) {
 		rightPanelState.set({ type: 'relationship', mode: 'update', data: rel(value) });
 		await waitFor(() => expect(field('rp-rel-desc')).not.toBeNull());
@@ -669,5 +669,34 @@ describe('live values in the open panel (F8.2)', () => {
 		const payload = await save();
 		expect(payload).toMatchObject({ uri: 'ws/level', propertyValue: '7' });
 		expect(payload).not.toHaveProperty('propertyValueTimestamp');
+	});
+});
+
+describe("Edit Node's actions (F19.1)", () => {
+	// At 360 × 800 the form is taller than the panel; actions at the end of its scrolling body
+	// were below the visible part of it
+	const actions = () =>
+		Array.from(container.querySelectorAll('button')).filter((b) =>
+			['Cancel', 'Delete', 'Save Changes'].includes(b.textContent?.trim() ?? '')
+		);
+
+	it('lie in a footer of the panel, outside its scrolling body', async () => {
+		await edit('ws/pump');
+
+		expect(actions()).toHaveLength(3);
+		for (const button of actions()) {
+			expect(button.closest('.panel-body')).toBeNull();
+			expect(button.closest('.panel-footer')?.parentElement).toBe(
+				container.querySelector('.right-panel')
+			);
+		}
+	});
+
+	it('lie in the footer for a relationship too', async () => {
+		rightPanelState.set({ type: 'relationship', mode: 'update', data: rel(7) });
+		await waitFor(() => expect(field('rp-rel-desc')).not.toBeNull());
+
+		expect(actions()).toHaveLength(3);
+		for (const button of actions()) expect(button.closest('.panel-footer')).not.toBeNull();
 	});
 });

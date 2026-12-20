@@ -50,6 +50,16 @@ describe('canvas help (F10.5b)', () => {
 		]);
 	});
 
+	// In a low canvas the instructions scroll (F18.13); the keyboard reaches them to scroll them
+	it('lets the keyboard reach the instructions, after the close button', () => {
+		open();
+		const content = screen.getByRole('group', { name: 'Canvas help instructions' });
+		expect(content.tabIndex).toBe(0);
+		expect(content.classList.contains('help-content')).toBe(true);
+		const close = screen.getByRole('button', { name: 'Close help', hidden: true });
+		expect(close.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
 	it('starts open on the first visit, sets the key and closes after about 10 s', async () => {
 		open();
 		await tick();

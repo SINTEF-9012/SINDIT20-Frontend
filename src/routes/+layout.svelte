@@ -21,7 +21,7 @@
 		selectedWorkspace
 	} from '$lib/stores';
 	import { getCurrentWorkspace, checkBackendRunningStatus } from '$lib/utils';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
 		setAuthState,
@@ -40,9 +40,9 @@
 	import { loadPage, reloadPage } from '$lib/reload-page';
 	import { storedPinsSignIn } from '$lib/utils/canvas-pins';
 	import { get } from 'svelte/store';
-	import { BriefcaseIcon, LogInIcon } from 'svelte-feather-icons';
+	import { BriefcaseIcon, LogInIcon, MenuIcon, XIcon } from 'svelte-feather-icons';
 	import HeaderNav from '$lib/components/header-nav.svelte';
-	import { WIDE_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
+	import { WIDE_HEADER_QUERY, MENU_HEADER_QUERY, keepHeaderNavFocus } from '$lib/header-nav-focus';
 	import { env } from '$env/dynamic/public';
 	import { browser } from '$app/environment';
 	import SignInHint from '$lib/components/sign-in-hint.svelte';
@@ -217,6 +217,7 @@
 		signInEmail = '';
 		signInPassword = '';
 		signInError = '';
+		signInRefused = false;
 		signInNotice = '';
 		signInLoading = false;
 		showSignInModal = false;
@@ -225,7 +226,85 @@
 
 	// Crossing the header's breakpoint swaps its two navs; focus in one goes to the other (F14.6)
 	let wideHeader: MediaQueryList | null = null;
-	const onHeaderBreakpoint = () => keepHeaderNavFocus(document);
+	const onHeaderBreakpoint = () => {
+		keepHeaderNavFocus(document, headerFocus());
+		if (document.activeElement !== document.body) headerBlurred = null;
+	};
+	// The header control the browser blurred without a new target: as the window crossed a
+	// breakpoint and hid it, often before the media query's change event (F19.3)
+	let headerBlurred: Element | null = null;
+	/** The element with the focus, or the header control just blurred and hidden. */
+	function headerFocus(): Element | null {
+		const active = document.activeElement;
+		if (active && active !== document.body) return active;
+		return headerBlurred && headerBlurred.getClientRects().length === 0 ? headerBlurred : null;
+	}
+
+	// Below 500 px the header is one row: the narrow navigation's links lie behind the Menu
+	// button, which opens them as a list over the page, below the header (F19.3). Escape, a link,
+	// a click or the focus elsewhere closes the list; Escape gives the focus back to the button.
+	const MENU_ID = 'header-menu';
+	let menuOpen = false;
+	let menuButton: HTMLButtonElement | null = null;
+	let menuHeader: MediaQueryList | null = null;
+	const menuNav = () => document.getElementById(MENU_ID);
+	const inMenu = (target: EventTarget | null) =>
+		target instanceof Node && (!!menuButton?.contains(target) || !!menuNav()?.contains(target));
+	function closeMenu(returnFocus = false) {
+		menuOpen = false;
+		if (returnFocus) menuButton?.focus();
+	}
+	function onHeaderKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || !menuOpen) return;
+		closeMenu(inMenu(document.activeElement));
+		// Only the list closes, not a side panel of the page too
+		event.stopPropagation();
+	}
+	function onHeaderClick(event: MouseEvent) {
+		const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+		if (menuOpen && link && menuNav()?.contains(link)) closeMenu();
+	}
+	// Tab past the last link: the list doesn't stay open over the page the focus went to
+	function onHeaderFocusout(event: FocusEvent) {
+		headerBlurred = event.relatedTarget ? null : (event.target as Element);
+		if (menuOpen && event.relatedTarget && !inMenu(event.relatedTarget)) closeMenu();
+	}
+	// Caught on the way down (capture), as the canvas's nodes and edges stop their clicks; the path
+	// as dispatched, as the button's icon, the click's target, is replaced as it opens the list
+	function onWindowClick(event: MouseEvent) {
+		// A click elsewhere took the focus away, not a breakpoint
+		headerBlurred = null;
+		if (menuOpen && !event.composedPath().some((node) => node === menuButton || node === menuNav()))
+			closeMenu();
+	}
+	// The window crosses 500 px: the list closes. A header link that had the focus (of either nav:
+	// from a wide window the `xl` handler finds its narrow copy hidden) hands it to the Menu button;
+	// the Menu button, hidden now, to the first link of the nav shown
+	function onMenuBreakpoint() {
+		const active = headerFocus();
+		const fromLink = !!active?.closest('nav[data-header-nav]');
+		const fromMenu = !!menuButton && active === menuButton;
+		menuOpen = false;
+		if (menuHeader?.matches) {
+			if (fromLink) menuButton?.focus();
+		} else if (fromMenu) {
+			const navs = Array.from(document.querySelectorAll('nav[data-header-nav]'));
+			const shown = wideHeader?.matches ? navs.find((nav) => nav.id !== MENU_ID) : menuNav();
+			shown?.querySelector<HTMLElement>('a[href]')?.focus();
+		}
+		if (document.activeElement !== document.body) headerBlurred = null;
+	}
+	// Focused on opening, also where a click doesn't focus a button (Safari), so Escape reaches the
+	// header and not the page
+	function toggleMenu() {
+		menuOpen = !menuOpen;
+		if (menuOpen) menuButton?.focus();
+	}
+	$: narrowNavClass = `flex w-full px-1 sm:px-6 xl:hidden bg-white dark:bg-slate-900 ${
+		menuOpen
+			? 'max-[499px]:absolute max-[499px]:top-full max-[499px]:inset-x-0 max-[499px]:flex-col max-[499px]:flex-nowrap max-[499px]:max-h-[calc(100vh-3.5rem)] max-[499px]:supports-[height:100dvh]:max-h-[calc(100dvh-3.5rem)] max-[499px]:overflow-y-auto max-[499px]:px-3 max-[499px]:py-2 max-[499px]:border-b max-[499px]:border-gray-200 max-[499px]:dark:border-slate-800 max-[499px]:shadow-lg'
+			: 'max-[499px]:hidden'
+	}`;
 
 	onMount(async () => {
 		// Check backend health initially
@@ -241,6 +320,8 @@
 		window.addEventListener('pageshow', onPageShow);
 		wideHeader = window.matchMedia(WIDE_HEADER_QUERY);
 		wideHeader.addEventListener('change', onHeaderBreakpoint);
+		menuHeader = window.matchMedia(MENU_HEADER_QUERY);
+		menuHeader.addEventListener('change', onMenuBreakpoint);
 
 		// The profile stored before this version counted as signed out (F11.5, owner decision
 		// 2026-12-14): the start page with the sign-in dialog, saying why
@@ -270,6 +351,7 @@
 			window.removeEventListener('sindit:workspace-refused', handleWorkspaceRefused);
 			window.removeEventListener('pageshow', onPageShow);
 			wideHeader?.removeEventListener('change', onHeaderBreakpoint);
+			menuHeader?.removeEventListener('change', onMenuBreakpoint);
 		}
 		stopWatchingOtherTabs();
 		toastState.destroy();
@@ -288,7 +370,15 @@
 	let signInEmail = '';
 	let signInPassword = '';
 	let signInError = '';
+	// The shown error says the username or password was refused: both fields are marked
+	// invalid (F18.9); other failures (the sign-in service down) are no fault of the fields
+	let signInRefused = false;
+	// Whether the shown error has been announced: it is an alert only the first time the dialog
+	// shows it, so closing and opening the dialog again doesn't announce the same failure (F18.9)
+	let signInErrorAnnounced = false;
 	let signInLoading = false;
+	// The dialog's password field: a failed sign-in puts the focus back there (F18.7)
+	let signInPasswordField: HTMLInputElement | null = null;
 	// Why the sign-in dialog opened by itself, shown in it until a sign-in succeeds
 	const SIGN_IN_AFTER_UPDATE =
 		'SINDIT was updated, so this browser needs a new sign-in. Please sign in again.';
@@ -308,10 +398,19 @@
 
 	// Use $authError, $authLoading, $isAuthenticated for reactivity
 
+	// The error's role is set as it is inserted, never changed while it is shown: an alert the
+	// first time a failure is shown, a plain description of the fields after that (F18.9)
+	function announceOnce(node: HTMLElement) {
+		if (signInErrorAnnounced) return;
+		node.setAttribute('role', 'alert');
+		signInErrorAnnounced = true;
+	}
+
 	function handleSignInSubmit() {
 		// The page is going away for another tab's sign-in: no sign-in of its own (F16.1)
 		if (reloading) return;
 		signInError = '';
+		signInRefused = false;
 		signInLoading = true;
 
 		authState.signIn(signInEmail, signInPassword).then(() => {
@@ -334,7 +433,16 @@
 						'Invalid username or password. If you forgot your password, use the "Manage account" link below.';
 				}
 
+				signInErrorAnnounced = false;
 				signInError = errorMessage;
+				signInRefused = $credentialsRefused;
+				// The disabled submit button lost the focus to the page: back into the dialog, so
+				// Escape and Tab work and the password can be typed again. A field that kept the
+				// focus keeps it; a dialog closed meanwhile takes none (F18.7)
+				tick().then(() => {
+					const dialog = signInPasswordField?.closest('[role="dialog"]');
+					if (dialog && !dialog.contains(document.activeElement)) signInPasswordField?.focus();
+				});
 			}
 		});
 	}
@@ -350,6 +458,8 @@
 	}
 </script>
 
+<svelte:window on:click|capture={onWindowClick} />
+
 <!-- Toaster for messages-->
 <Toaster />
 
@@ -357,25 +467,41 @@
 <Modal components={modalRegistry} />
 
 <!-- App Layout with Modern Design -->
-<div class="h-screen flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
+<!-- The visible height (dvh) where the browser knows it, so the footer below the page stays in view
+     when a phone's browser shows its address bar (F18.13) -->
+<div
+	class="h-screen supports-[height:100dvh]:h-dvh flex flex-col bg-white dark:bg-slate-900 overflow-hidden"
+>
 	<!-- Header -->
+	<!-- Escape and clicks reach the header from the Menu button and the links, which take the focus.
+	     Below 500 px it lies over the footer, so the open list does too (F19.3) -->
+	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<header
-		class="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap sm:flex-nowrap items-center justify-between pt-3 sm:pt-0 sm:h-20"
+		class="sticky top-0 z-50 max-[499px]:z-[60] bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-0 flex flex-wrap xl:flex-nowrap items-center justify-between pt-3 max-[499px]:py-2 xl:pt-0 xl:h-20"
+		on:keydown={onHeaderKeydown}
+		on:click={onHeaderClick}
+		on:focusout={onHeaderFocusout}
 	>
-		<!-- Left: Logo -->
+		<!-- Left: Logo. In dark mode inverted and turned back to its hues: light blue and teal (F18.2) -->
 		<a
 			href="/"
-			class="flex items-center gap-2 flex-shrink-0 min-w-0 px-3 sm:px-8"
+			class="flex items-center gap-2 flex-shrink-0 min-w-0 px-3 max-[499px]:pr-0 sm:px-8"
 			aria-label="Sindit Home"
 		>
-			<img src="/logo/sindit_logo_bg_removed.png" alt="Sindit Logo" class="max-h-8 w-auto block" />
+			<img
+				src="/logo/sindit_logo_bg_removed.png"
+				alt="Sindit Logo"
+				class="max-h-8 w-auto block dark:invert dark:hue-rotate-180"
+			/>
 		</a>
-		<!-- Center: Navigation Tabs (wide screens) -->
-		<HeaderNav authenticated={$isAuthenticated} class="hidden sm:flex" />
-		<!-- Right: LightSwitch, and the Avatar or the Sign in button -->
-		<div class="flex items-center gap-2 sm:gap-4 flex-shrink-0 px-3 sm:px-8">
+		<!-- Center: Navigation Tabs (wide screens: from 1280 px the logo, the links and the controls
+		     fit on one row, F18.13) -->
+		<HeaderNav authenticated={$isAuthenticated} class="hidden xl:flex" />
+		<!-- Right: LightSwitch, and the Avatar or the Sign in button; closer together below 500 px, where
+		     they share the row with the Menu button (F19.3) -->
+		<div class="flex items-center gap-2 sm:gap-4 flex-shrink-0 px-3 max-[499px]:pl-0 sm:px-8">
 			<div
-				class="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors duration-200"
+				class="p-2 max-[499px]:p-1 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors duration-200"
 			>
 				<LightSwitch class="text-gray-500 dark:text-gray-400" />
 			</div>
@@ -403,7 +529,7 @@
 			{:else}
 				<!-- Visible text, not an avatar: a new user doesn't guess that the "U" opens the sign-in (F14.5) -->
 				<button
-					class="flex items-center gap-2 py-2 px-3 rounded-md text-sm font-medium whitespace-nowrap border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-300 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
+					class="flex items-center gap-2 py-2 px-3 max-[499px]:px-2 rounded-md text-sm font-medium whitespace-nowrap border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-300 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
 					aria-label="Sign in"
 					on:click={(e) => openSignIn(e.currentTarget)}
 				>
@@ -411,15 +537,32 @@
 					Sign in
 				</button>
 			{/if}
+			<!-- Below 500 px: the page links, after the controls as on screen (F19.3) -->
+			<button
+				bind:this={menuButton}
+				class="hidden max-[499px]:inline-flex items-center justify-center p-2 rounded-md border border-gray-200 dark:border-slate-700 text-gray-600 dark:text-gray-400 hover:text-black hover:bg-gray-100 dark:hover:text-white dark:hover:bg-slate-800 transition-all duration-200"
+				aria-label="Menu"
+				aria-expanded={menuOpen}
+				aria-controls={MENU_ID}
+				on:click={toggleMenu}
+			>
+				{#if menuOpen}
+					<XIcon class="w-5 h-5" />
+				{:else}
+					<MenuIcon class="w-5 h-5" />
+				{/if}
+			</button>
 		</div>
 		<!-- Narrow screens: the navigation on its own row, after the controls in the DOM as on
-		     screen, so Tab follows what is seen; CSS order would move it only visually (F14.6) -->
-		<HeaderNav authenticated={$isAuthenticated} class="flex w-full sm:hidden" />
+		     screen, so Tab follows what is seen; CSS order would move it only visually (F14.6).
+		     Its links wrap onto more rows where they don't fit on one (F18.13). Below 500 px the Menu
+		     button shows them as a list over the page (F19.3) -->
+		<HeaderNav authenticated={$isAuthenticated} wrap id={MENU_ID} class={narrowNavClass} />
 	</header>
 
 	<!-- Page Content -->
 	<!-- Main Content Area -->
-	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[72px]">
+	<main class="flex-1 min-h-0 flex flex-col overflow-y-auto">
 		{#if holdPage}
 			<!-- Nothing: the start page comes (F11.5) -->
 		{:else if signInFirst}
@@ -427,57 +570,69 @@
 		{:else}
 			<slot />
 		{/if}
-
-		<!-- Footer with workspace and backend status -->
-		<footer
-			class="fixed bottom-0 w-full flex items-center justify-between px-8 py-4 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 z-50"
-		>
-			<div class="flex items-center gap-4">
-				{#if $selectedWorkspace}
-					<div
-						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800"
-					>
-						<BriefcaseIcon class="w-4 h-4" />
-						<button
-							on:click={() => goto('/canvas')}
-							class="font-medium hover:underline transition-all duration-200"
-						>
-							{$selectedWorkspace}
-						</button>
-					</div>
-				{/if}
-			</div>
-			<div
-				class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-800/40 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
-			>
-				<span class="font-medium">v{APP_VERSION}</span>
-			</div>
-			<div class="flex items-center gap-4">
-				{#if $isBackendRunning}
-					<div
-						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800"
-					>
-						<div class="w-2.5 h-2.5 bg-green-500 rounded-full"></div>
-						<span class="font-medium">Backend Healthy</span>
-					</div>
-				{:else if $backendHealth === 'not-ready'}
-					<div
-						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
-					>
-						<div class="w-2.5 h-2.5 bg-amber-500 rounded-full"></div>
-						<span class="font-medium">Backend not ready: database unavailable</span>
-					</div>
-				{:else}
-					<div
-						class="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800"
-					>
-						<div class="w-2.5 h-2.5 bg-red-500 rounded-full"></div>
-						<span class="font-medium">Backend offline</span>
-					</div>
-				{/if}
-			</div>
-		</footer>
 	</main>
+
+	<!-- Footer with workspace and backend status. Below the page, not over it, so the page keeps
+	     the room above it however tall the footer gets; its items wrap in narrow windows (F18.13).
+	     Below 500 px one row of smaller items: the workspace name is cut shorter and the backend
+	     status is a word, its whole text read out and in its tooltip (F19.3) -->
+	<footer
+		class="flex-shrink-0 flex flex-wrap max-[499px]:flex-nowrap items-center justify-between gap-2 px-3 sm:px-8 py-2 max-[499px]:py-1.5 sm:py-4 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 z-50"
+	>
+		<div class="flex items-center gap-4 min-w-0 max-w-full">
+			{#if $selectedWorkspace}
+				<div
+					class="flex items-center gap-3 max-[499px]:gap-2 min-w-0 max-w-full text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800"
+				>
+					<BriefcaseIcon class="w-4 h-4 flex-shrink-0" />
+					<button
+						on:click={() => goto('/canvas')}
+						class="font-medium hover:underline transition-all duration-200 truncate min-w-0"
+						title={$selectedWorkspace}
+					>
+						{$selectedWorkspace}
+					</button>
+				</div>
+			{/if}
+		</div>
+		<div
+			class="flex-shrink-0 flex items-center gap-3 text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-gray-50 dark:bg-gray-800/40 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
+		>
+			<span class="font-medium">v{APP_VERSION}</span>
+		</div>
+		<div class="flex-shrink-0 flex items-center gap-4">
+			{#if $isBackendRunning}
+				<div
+					class="flex items-center gap-3 max-[499px]:gap-2 text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800"
+					title="Backend Healthy"
+				>
+					<div class="w-2.5 h-2.5 flex-shrink-0 bg-green-500 rounded-full"></div>
+					<span class="font-medium max-[499px]:sr-only">Backend Healthy</span>
+					<span class="font-medium hidden max-[499px]:inline" aria-hidden="true">Healthy</span>
+				</div>
+			{:else if $backendHealth === 'not-ready'}
+				<div
+					class="flex items-center gap-3 max-[499px]:gap-2 text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+					title="Backend not ready: database unavailable"
+				>
+					<div class="w-2.5 h-2.5 flex-shrink-0 bg-amber-500 rounded-full"></div>
+					<span class="font-medium max-[499px]:sr-only"
+						>Backend not ready: database unavailable</span
+					>
+					<span class="font-medium hidden max-[499px]:inline" aria-hidden="true">Not ready</span>
+				</div>
+			{:else}
+				<div
+					class="flex items-center gap-3 max-[499px]:gap-2 text-sm px-3 max-[499px]:px-2 py-2 max-[499px]:py-1 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800"
+					title="Backend offline"
+				>
+					<div class="w-2.5 h-2.5 flex-shrink-0 bg-red-500 rounded-full"></div>
+					<span class="font-medium max-[499px]:sr-only">Backend offline</span>
+					<span class="font-medium hidden max-[499px]:inline" aria-hidden="true">Offline</span>
+				</div>
+			{/if}
+		</div>
+	</footer>
 </div>
 
 <!-- Sign-in Modal -->
@@ -533,6 +688,8 @@
 					bind:value={signInEmail}
 					required
 					autocomplete="username"
+					aria-invalid={signInRefused || undefined}
+					aria-describedby={signInError ? 'sign-in-error' : undefined}
 					data-focusindex="0"
 				/>
 				<label for="sign-in-password" class="text-sm font-medium text-blue-900 dark:text-blue-100"
@@ -545,14 +702,24 @@
 					type="password"
 					placeholder="Password"
 					bind:value={signInPassword}
+					bind:this={signInPasswordField}
 					required
 					autocomplete="current-password"
+					aria-invalid={signInRefused || undefined}
+					aria-describedby={signInError ? 'sign-in-error' : undefined}
 				/>
+				<!-- Inserted with its text for each failure, so a screen reader announces it once (F18.9) -->
 				{#if signInError}
-					<div class="text-red-600 dark:text-red-400 text-sm font-medium">{signInError}</div>
+					<div
+						id="sign-in-error"
+						class="text-red-600 dark:text-red-400 text-sm font-medium"
+						use:announceOnce
+					>
+						{signInError}
+					</div>
 				{/if}
 				<button
-					class="btn variant-filled-primary w-full mt-2"
+					class="btn bg-primary-700 text-white w-full mt-2"
 					type="submit"
 					disabled={signInLoading}
 				>
@@ -614,8 +781,9 @@
 				background: #1e293b;
 				border: 1px solid #334155;
 			}
+			/* #475569: Skeleton brightens a focused input by 5 % */
 			.input::placeholder {
-				color: #64748b;
+				color: #475569;
 				opacity: 1;
 			}
 			.dark .input::placeholder {
@@ -684,7 +852,7 @@
 					Manage Account
 				</a>
 			{/if}
-			<button class="btn variant-filled-primary w-full" on:click={handleLogout}>Log Out</button>
+			<button class="btn bg-primary-700 text-white w-full" on:click={handleLogout}>Log Out</button>
 		</div>
 		<style>
 			.animate-fade-in {

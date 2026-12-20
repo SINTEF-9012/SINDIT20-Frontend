@@ -56,9 +56,20 @@
 		workspaceSwitching
 	} from '$lib/session-state';
 	import ToolboxSidebar from './ToolboxSidebar.svelte';
+	import {
+		panelsThatFit,
+		rightPanelsOverlay,
+		TOOLBOX_COLLAPSED_WIDTH,
+		TOOLBOX_WIDTH
+	} from '$lib/utils/canvas-panels';
 	import CanvasHelp from './CanvasHelp.svelte';
 	import LoadError from '$lib/components/load-error.svelte';
-	import { renderTooltip, nodeTooltipContent, linkTooltipContent } from '$lib/utils/canvas-tooltip';
+	import {
+		renderTooltip,
+		nodeTooltipContent,
+		linkTooltipContent,
+		tooltipPosition
+	} from '$lib/utils/canvas-tooltip';
 	import {
 		createRedrawScheduler,
 		drawableLinks,
@@ -76,7 +87,18 @@
 		withStoredPins,
 		writeStoredPins
 	} from '$lib/utils/canvas-pins';
-	import { canvasLayoutBounds } from '$lib/utils/canvas-layout-bounds';
+	import {
+		canvasLayoutBounds,
+		centringStrengths,
+		fitBounds
+	} from '$lib/utils/canvas-layout-bounds';
+	import {
+		collisionRadius,
+		LABEL_LINE_HEIGHT,
+		layoutArea,
+		nodeBox,
+		nodeLabelLines
+	} from '$lib/utils/canvas-node-box';
 	import { getAuthState, storedProfileUsername } from '$lib/components/states/auth.svelte';
 	import * as d3 from 'd3';
 
@@ -93,6 +115,7 @@
 		description?: string; // For tooltips
 		nodeType: string; // Original node type (PropertyCollection, AbstractAsset, etc.)
 		originalNode: VisualizableNode; // Store full original node data for tooltips
+		labelWidth?: number; // the drawn label's width (0: not measurable), for its collision radius
 	}
 
 	interface D3Link extends d3.SimulationLinkDatum<D3Node> {
@@ -168,8 +191,13 @@
 	// The scroll to a selection, which waits a moment for the editor to render it
 	let inspectorScroll: ReturnType<typeof setTimeout> | undefined;
 
+	// The panels that leave the canvas room in this window: in a narrow one the inspector starts
+	// hidden and the tools collapsed (F18.12)
+	let windowWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+	let panelsFit = panelsThatFit(windowWidth);
+
 	// JSON Editor state (must be declared before subscriptions)
-	let showJSONEditor = true;
+	let showJSONEditor = panelsFit.inspector;
 
 	// Subscriptions, released when the page is destroyed (FE-25)
 	// When createLinkMode is set, open the right panel immediately
@@ -428,6 +456,9 @@
 
 	// Function to fit graph to view - declared here so it's accessible to button click handlers
 	let fitGraphToView = () => {};
+	// Fit the view again when the force layout settles, if a node is outside it (F18.4): the fit
+	// 300 ms after a load or a new set of nodes comes before the nodes have spread
+	let fitWhenSettled = false;
 
 	// Function to release all pinned nodes - declared here to be accessible to button click handlers
 	// (its button is commented out in the markup below)
@@ -494,6 +525,7 @@
 				updateGraphFunction(false, fromFixedLayout ? savedForcePositions : undefined);
 				// Fit view after refresh completes
 				setTimeout(() => fitGraphToView(), 300);
+				fitWhenSettled = true;
 			}
 			return;
 		}
@@ -859,7 +891,18 @@
 		// a scroll waiting for the mode shown before would open its path in this one
 		clearTimeout(inspectorScroll);
 		if (mode === Mode.text) return;
-		if (mode === Mode.tree && jsonEditor) {
+		if (mode === Mode.tree) {
+			await showTreeAsOnFirstLoad();
+		} else if (selectedNodesIds.length > 0) {
+			navigateToNodeInEditor(selectedNodesIds, false);
+		}
+	}
+
+	// The tree with the top level only, and the path to the graph's selection open
+	async function showTreeAsOnFirstLoad() {
+		clearTimeout(inspectorScroll);
+		// (the tests' stand-ins for the editor have no collapse)
+		if (typeof jsonEditor?.collapse === 'function') {
 			try {
 				await jsonEditor.collapse([], true);
 				await jsonEditor.expand([]);
@@ -871,6 +914,18 @@
 			// the tree has just been collapsed: no need to collapse each item again
 			navigateToNodeInEditor(selectedNodesIds, false);
 		}
+	}
+
+	// On a full load the inspector mounts empty, so it opens with the top level only. Mounted on
+	// a graph the stores already hold (the canvas opened again in the app, the inspector shown
+	// again), it would expand all of it: show it as a switch to the tree does (F18.6).
+	// Once per editor; the reference goes with the editor, so a closed inspector's is released.
+	let preparedInspector: JSONEditor | null = null;
+	$: if (!jsonEditor) {
+		preparedInspector = null;
+	} else if (jsonEditor !== preparedInspector) {
+		preparedInspector = jsonEditor;
+		void showTreeAsOnFirstLoad();
 	}
 
 	// Function to navigate to selected node in JSON editor
@@ -993,7 +1048,28 @@
 	}
 
 	let showToolbox = true;
-	let isToolboxCollapsed = false;
+	// Edit Node's actions lie over the expanded tools in a narrow window (F19.1)
+	let editActionsHeight = 0;
+	let isToolboxCollapsed = !panelsFit.toolbox;
+
+	// A panel closes when the window narrows past the width it needs; one opened again in the
+	// narrow window stays open (F18.12)
+	function fitPanelsToWindow(width: number) {
+		const fit = panelsThatFit(width);
+		if (panelsFit.inspector && !fit.inspector && showJSONEditor) toggleJSONEditor();
+		if (panelsFit.toolbox && !fit.toolbox) isToolboxCollapsed = true;
+		panelsFit = fit;
+	}
+	$: fitPanelsToWindow(windowWidth);
+	// Below the width the expanded tools need, the panels lie over the canvas, which keeps its
+	// size; each closes with its own button (F18.12, owner decision on !118)
+	$: narrow = !panelsFit.toolbox;
+	// The inspector and Edit Node also lie over it where, beside it, they would get too little room
+	$: overlayRight = rightPanelsOverlay(
+		windowWidth,
+		!showToolbox ? 0 : isToolboxCollapsed ? TOOLBOX_COLLAPSED_WIDTH : TOOLBOX_WIDTH,
+		Number(showJSONEditor) + Number($rightPanelState.type !== null)
+	);
 
 	function toggleToolbox() {
 		showToolbox = !showToolbox;
@@ -1046,35 +1122,12 @@
 		livePoller = createLivePoller(pollLiveValues, LIVE_VALUES_INTERVAL_MS);
 	});
 
-	// Wrap a node label into multiple <tspan> lines so long names are fully visible
+	// Wrap a node label into at most two <tspan> lines, cut with "…" (the tooltip shows it whole)
 	function wrapNodeLabel(textEl: SVGTextElement, name: string) {
-		const maxCharsPerLine = 12;
-		const lineHeight = 14;
+		const lineHeight = LABEL_LINE_HEIGHT;
 		const el = d3.select(textEl);
 		el.selectAll('tspan').remove();
-
-		const words = name.split(/\s+/);
-		const lines: string[] = [];
-		let current = '';
-
-		for (const word of words) {
-			const testLine = current.length === 0 ? word : current + ' ' + word;
-			if (testLine.length <= maxCharsPerLine) {
-				current = testLine;
-			} else {
-				if (current.length > 0) lines.push(current);
-				if (word.length > maxCharsPerLine) {
-					// Hard-break words that exceed the limit on their own
-					for (let i = 0; i < word.length; i += maxCharsPerLine) {
-						lines.push(word.substring(i, i + maxCharsPerLine));
-					}
-					current = '';
-				} else {
-					current = word;
-				}
-			}
-		}
-		if (current.length > 0) lines.push(current);
+		const lines = nodeLabelLines(name);
 
 		const n = lines.length;
 		const firstDy = 5 - ((n - 1) * lineHeight) / 2;
@@ -1084,6 +1137,25 @@
 				.attr('dy', i === 0 ? firstDy : lineHeight)
 				.text(line);
 		});
+	}
+
+	// The drawn label's width; 0 where the browser can't measure it (canvas-node-box estimates it)
+	function labelWidth(textEl: SVGTextElement): number {
+		try {
+			return textEl.getBBox().width;
+		} catch {
+			return 0;
+		}
+	}
+
+	// The centring forces' weakest pull; a larger graph gets a stronger one (F18.8)
+	const BASE_CENTRING = { x: 0.03, y: 0.04 };
+	// An asset's radius in the layout's bounds (the most common node)
+	const ASSET_BOUNDS_RADIUS = 34;
+
+	// The box around the node's shape and label (F18.4)
+	function nodeCollisionRadius(d: D3Node) {
+		return collisionRadius(d.type, nodeLabelLines(d.name || 'Unnamed'), d.labelWidth);
 	}
 
 	// Initialize D3 force simulation
@@ -1098,6 +1170,9 @@
 		const MAX_STABLE_FRAMES = 20; // Reduced frames needed to determine stability
 		const POSITION_CHANGE_THRESHOLD = 1; // Smaller threshold for position changes (in pixels)
 		const UPDATE_THROTTLE = 100; // Minimum ms between store updates
+		// The room the drawn nodes need (canvas-node-box); larger than the drawing area, the
+		// layout's bounds grow and the view is fitted again once the layout settles (F18.4)
+		let layoutMinArea = 0;
 		// Declare nodes and links at function scope so they're accessible to all nested functions
 		let nodes: D3Node[] = [];
 		let links: D3Link[] = [];
@@ -1180,8 +1255,25 @@
 			.style('max-width', '280px')
 			.style('transition', 'opacity 0.2s ease');
 
+		// Next to the pointer, inside the canvas, which clips it (F18.4)
+		function placeTooltip(x: number, y: number) {
+			const el = tooltip.node() as HTMLDivElement;
+			const { left, top } = tooltipPosition(
+				x,
+				y,
+				el.offsetWidth,
+				el.offsetHeight,
+				svgContainer.clientWidth,
+				svgContainer.clientHeight
+			);
+			tooltip.style('left', `${left}px`).style('top', `${top}px`);
+		}
+
 		// Create container group with zoom behavior
 		const g = svg.append('g').attr('class', 'graph-container');
+
+		// Whether the user has zoomed or panned since the last fit-to-view (F18.12)
+		let viewMovedByUser = false;
 
 		// Add zoom behavior
 		const zoom = d3
@@ -1189,6 +1281,7 @@
 			.scaleExtent([0.1, 4]) // Allow zooming between 10% and 400%
 			.on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
 				g.attr('transform', event.transform.toString());
+				if (event.sourceEvent) viewMovedByUser = true;
 
 				// Update zoom level for display
 				zoomLevel = event.transform.k;
@@ -1205,8 +1298,9 @@
 		svg.call(zoom).on('dblclick.zoom', null); // Disable double-click zoom to allow node interaction
 
 		// Create force simulation with optimized parameters
-		const containerWidth = svg.node()?.clientWidth || 1000;
-		const containerHeight = svg.node()?.clientHeight || 800;
+		// The drawing area the centring forces are centred on and sized for (centreForces, F18.8)
+		let containerWidth = svg.node()?.clientWidth || 1000;
+		let containerHeight = svg.node()?.clientHeight || 800;
 
 		// Create force simulation with stable parameters
 		simulation = d3
@@ -1241,10 +1335,11 @@
 				d3
 					.forceManyBody<D3Node>()
 					.strength((d) => {
-						// Adjust repulsion strength based on node type
-						if (d.type === 'SINDITKG') return -4000; // Stronger repulsion for KG nodes
-						if (d.type === 'AbstractAsset') return -3500; // Medium repulsion for Asset nodes
-						return -3000; // Default repulsion for Property nodes
+						// Adjust repulsion strength based on node type; weak enough that the
+						// collision force, not the bounds, decides how close nodes get (F18.4)
+						if (d.type === 'SINDITKG') return -680; // Stronger repulsion for KG nodes
+						if (d.type === 'AbstractAsset') return -600; // Medium repulsion for Asset nodes
+						return -510; // Default repulsion for Property nodes
 					})
 					.distanceMin(180) // Increased minimum distance for less clustering
 					.distanceMax(4000) // Further increased max distance for better spread
@@ -1263,12 +1358,8 @@
 				'collision',
 				d3
 					.forceCollide<D3Node>()
-					.radius((d) => {
-						// Adjust collision radius based on node type
-						if (d.type === 'SINDITKG') return 180; // KG nodes
-						if (d.type === 'AbstractAsset') return 160; // Asset nodes
-						return 140; // Property nodes
-					})
+					// The box around the node's shape and label (F18.4)
+					.radius((d) => nodeCollisionRadius(d))
 					.strength(0.9) // Increased strength for better collision avoidance
 					.iterations(4)
 			) // More iterations for better collision detection
@@ -1281,8 +1372,8 @@
 						if (d.type === 'AbstractAsset') return containerWidth / 2 + 10;
 						return containerWidth / 2 - 10;
 					})
-					.strength(0.03)
-			) // Weaker x-positioning force
+					.strength(BASE_CENTRING.x)
+			) // Weaker x-positioning force; updateGraph sizes it to the graph (F18.8)
 			.force(
 				'y',
 				d3
@@ -1292,15 +1383,38 @@
 						if (d.type === 'AbstractAsset') return containerHeight / 2 - 30;
 						return containerHeight / 2 - 20;
 					})
-					.strength(0.04)
-			) // Slightly stronger y-positioning
+					.strength(BASE_CENTRING.y)
+			) // Slightly stronger y-positioning; updateGraph sizes it to the graph (F18.8)
 			// Critical parameters for stability and performance
 			.alphaDecay(0.02) // Faster decay for quicker stabilization
 			.velocityDecay(0.45) // More damping for less jitter and faster stabilization
 			.alpha(0.3) // Lower initial energy to converge faster
 			.alphaMin(0.001) // Lower minimum alpha for better stabilization
 			.alphaTarget(0) // No target energy - allow simulation to come to rest
-			.stop(); // Start paused - we'll start it manually			// Function to update the graph based on changes to nodes and links
+			.stop(); // Start paused - we'll start it manually
+
+		// Centre the forces on the drawing area and pull the nodes towards it just enough that
+		// they fill the layout's bounds evenly instead of crowding on their frame (F18.8): for new
+		// nodes, and when the drawing area changes size while the layout runs (the tick clamps
+		// to the bounds of its current size). Setting a strength re-reads the x and y targets.
+		function centreForces(width: number, height: number) {
+			containerWidth = width;
+			containerHeight = height;
+			const charge = simulation.force<d3.ForceManyBody<D3Node>>('charge')?.strength();
+			const centring = centringStrengths(
+				canvasLayoutBounds(width, height, ASSET_BOUNDS_RADIUS, layoutMinArea),
+				charge ? -d3.sum(nodes, (d, i) => charge(d, i, nodes)) : 0,
+				BASE_CENTRING
+			);
+			simulation.force<d3.ForceX<D3Node>>('x')?.strength(centring.x);
+			simulation.force<d3.ForceY<D3Node>>('y')?.strength(centring.y);
+			simulation
+				.force<d3.ForceCenter<D3Node>>('center')
+				?.x(width / 2 + 20)
+				.y(height / 2 - 20);
+		}
+
+		// Function to update the graph based on changes to nodes and links
 		function updateGraph(
 			keepPositions = false,
 			forceStart?: Map<string, { x: number; y: number }>
@@ -1477,14 +1591,13 @@
 						// Show tooltip with link information
 						tooltipNode = null;
 						tooltip
-							.style('left', `${x + 10}px`)
-							.style('top', `${y + 10}px`)
 							.call((sel) =>
 								renderTooltip(
 									sel.node() as HTMLDivElement,
 									linkTooltipContent(d.label, source?.name, target?.name, relData)
 								)
 							)
+							.call(() => placeTooltip(x, y))
 							.transition()
 							.duration(200)
 							.style('opacity', 0.95);
@@ -1609,11 +1722,10 @@
 						// Show tooltip with node information
 						tooltipNode = d;
 						tooltip
-							.style('left', `${event.offsetX + 10}px`)
-							.style('top', `${event.offsetY + 10}px`)
 							.call((sel) =>
 								renderTooltip(sel.node() as HTMLDivElement, nodeTooltipContent(withStoredData(d)))
 							)
+							.call(() => placeTooltip(event.offsetX, event.offsetY))
 							.transition()
 							.duration(200)
 							.style('opacity', 0.95);
@@ -1718,7 +1830,6 @@
 							return '#95a5a6';
 					}
 				})();
-				const strokeWidth = selectedNodesIds.includes(d.id) ? 5 : 1.5;
 				if (d.type === 'AbstractAsset') {
 					const s = 54; // side length
 					d3.select(this)
@@ -1730,32 +1841,26 @@
 						.attr('height', s)
 						.attr('rx', 8)
 						.attr('ry', 8)
-						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
-						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('fill', fill);
 				} else if (d.type === 'PropertyCollection') {
 					d3.select(this)
 						.append('ellipse')
 						.attr('class', 'node-circle')
 						.attr('rx', 38)
 						.attr('ry', 24)
-						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
-						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('fill', fill);
 				} else {
 					const r = d.type === 'SINDITKG' ? 36 : 26;
 					d3.select(this)
 						.append('circle')
 						.attr('class', 'node-circle')
 						.attr('r', r)
-						.attr('fill', fill)
-						.attr('stroke', '#ffffff')
-						.attr('stroke-width', strokeWidth)
-						.attr('stroke-opacity', 0.6);
+						.attr('fill', fill);
 				}
 			});
+			// The stroke shows the selection, also for a node that stays selected (a redraw,
+			// the page opened again)
+			updateNodeSelectionVisuals();
 
 			// Add pin indicator for pinned nodes
 			nodeElements
@@ -1777,11 +1882,14 @@
 				.attr('class', 'node-label')
 				.each(function (d: D3Node) {
 					wrapNodeLabel(this as SVGTextElement, d.name || 'Unnamed');
+					d.labelWidth = labelWidth(this as SVGTextElement);
 				});
 			// .attr('filter', 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))');
 
 			// Update simulation with new nodes and links
 			simulation.nodes(nodes);
+			layoutMinArea = layoutArea(nodes.map(nodeCollisionRadius));
+			centreForces(svg.node()?.clientWidth || 1000, svg.node()?.clientHeight || 800);
 
 			// Configure the link force with the current links
 			simulation.force<d3.ForceLink<D3Node, D3Link>>('link')?.links(links);
@@ -1875,6 +1983,7 @@
 							for (const node of nodes) {
 								nodesState.updateNodePosition(node.id, { x: node.x!, y: node.y! });
 							}
+							fitIfOutOfView();
 
 							return; // Skip further updates
 						} else {
@@ -1893,6 +2002,7 @@
 				// Get actual dimensions from the container
 				const width = svg.node()?.clientWidth || 1000;
 				const height = svg.node()?.clientHeight || 800;
+				if (width !== containerWidth || height !== containerHeight) centreForces(width, height);
 
 				// Calculate node radius based on type for more accurate boundary checking
 				const getNodeRadius = (d: D3Node) => {
@@ -1965,7 +2075,7 @@
 
 					// Only bound non-fixed nodes
 					if (d.fx == null || d.fy == null) {
-						const b = canvasLayoutBounds(width, height, nodeRadius);
+						const b = canvasLayoutBounds(width, height, nodeRadius, layoutMinArea);
 						d.x = Math.max(b.minX, Math.min(b.maxX, d.x));
 						d.y = Math.max(b.minY, Math.min(b.maxY, d.y));
 					}
@@ -2290,12 +2400,39 @@
 						nodesState.updateNodePosition(node.id, { x: node.x, y: node.y });
 					}
 				}
+				fitIfOutOfView();
 			}
 		}, 8000); // 8 seconds max simulation time
+
+		// Half the width and height of the box around a node's shape and label (F18.4)
+		function boxOf(d: D3Node) {
+			return nodeBox(d.type, nodeLabelLines(d.name || 'Unnamed'), d.labelWidth);
+		}
+
+		// Once the force layout settles: fit the view again if one was asked for and a node's box
+		// is outside the drawing area at the current zoom (F18.4)
+		function fitIfOutOfView() {
+			if (!fitWhenSettled || canvasDestroyed) return;
+			fitWhenSettled = false;
+			// The view the user zoomed or panned to since the last fit stays (F18.12)
+			if (viewMovedByUser) return;
+			if ((drawnLayout ?? layoutType) !== 'force') return;
+			const width = svg.node()?.clientWidth || 1000;
+			const height = svg.node()?.clientHeight || 800;
+			const t = d3.zoomTransform(svg.node()!);
+			const outside = nodes.some((d) => {
+				const box = boxOf(d);
+				const [left, top] = t.apply([(d.x ?? 0) - box.halfWidth, (d.y ?? 0) - box.halfHeight]);
+				const [right, bottom] = t.apply([(d.x ?? 0) + box.halfWidth, (d.y ?? 0) + box.halfHeight]);
+				return left < 0 || top < 0 || right > width || bottom > height;
+			});
+			if (outside) fitGraphToView();
+		}
 
 		// Function to fit all nodes in view - assign to the outer variable
 		fitGraphToView = () => {
 			if (canvasDestroyed || !svg.node() || !g.node()) return;
+			viewMovedByUser = false;
 
 			const containerWidth = svg.node()?.clientWidth || 1000;
 			const containerHeight = svg.node()?.clientHeight || 800;
@@ -2316,27 +2453,13 @@
 					return;
 				}
 
-				// Calculate bounds - need to transform node positions to get actual coordinates
-				let minX = Infinity,
-					maxX = -Infinity,
-					minY = Infinity,
-					maxY = -Infinity;
-				nodeElements.each(function (d: D3Node) {
-					const x = d.x || 0;
-					const y = d.y || 0;
-
-					minX = Math.min(minX, x);
-					maxX = Math.max(maxX, x);
-					minY = Math.min(minY, y);
-					maxY = Math.max(maxY, y);
-				});
-
-				// Add generous padding for better visibility
-				const padding = Math.min(containerWidth, containerHeight) * 0.15; // 15% of smaller dimension
-				minX -= padding;
-				maxX += padding;
-				minY -= padding;
-				maxY += padding;
+				// The nodes' centres with generous padding (15% of the smaller side), and their boxes
+				// (shape and label), which can be wider than that on a narrow canvas (F18.10)
+				const padding = Math.min(containerWidth, containerHeight) * 0.15;
+				const { minX, maxX, minY, maxY } = fitBounds(
+					nodeElements.data().map((d) => ({ x: d.x || 0, y: d.y || 0, ...boxOf(d) })),
+					padding
+				)!;
 
 				// Calculate the scale to fit all nodes
 				const graphWidth = maxX - minX;
@@ -2353,8 +2476,9 @@
 				const scaleY = containerHeight / graphHeight;
 				let scale = Math.min(scaleX, scaleY);
 
-				// Limit scale to reasonable values, but ensure we can see all nodes
-				scale = Math.min(Math.max(scale, 0.3), 1.5);
+				// At most 150 %; as far out as the zoom goes (10 %) to show every node and label on a
+				// narrow canvas, where the old 30 % floor left some outside (F18.10)
+				scale = Math.min(Math.max(scale, 0.1), 1.5);
 
 				// Calculate center points
 				const centerX = (minX + maxX) / 2;
@@ -2400,6 +2524,7 @@
 											nodesState.updateNodePosition(node.id, { x: node.x, y: node.y });
 										}
 									}
+									fitIfOutOfView();
 								}
 							}, 1200); // Shorter timeout - visual fit is more important than perfect physics
 						} else {
@@ -2411,6 +2536,32 @@
 			}, 50); // Short delay is enough since we already stopped the simulation
 		};
 
+		// Fit the view again when the drawing area changes size (the window, a panel) unless the
+		// user has zoomed or panned since the last fit; while the force layout runs, the fit once
+		// it settles does (F18.12)
+		let drawnSize = { width: svg.node()?.clientWidth || 0, height: svg.node()?.clientHeight || 0 };
+		function fitAfterResize() {
+			if (canvasDestroyed) return;
+			const width = svg.node()?.clientWidth || 0;
+			const height = svg.node()?.clientHeight || 0;
+			if (!width || !height || (width === drawnSize.width && height === drawnSize.height)) return;
+			drawnSize = { width, height };
+			if (viewMovedByUser || nodes.length === 0) return;
+			const forceRunning =
+				(drawnLayout ?? layoutType) === 'force' &&
+				simulationWasRunning(simulation.alpha(), simulation.alphaMin(), isStable);
+			if (forceRunning) fitWhenSettled = true;
+			else fitGraphToView();
+		}
+		resizeObserver?.disconnect();
+		if (typeof ResizeObserver !== 'undefined') {
+			resizeObserver = new ResizeObserver(() => {
+				clearTimeout(resizeFit);
+				resizeFit = setTimeout(fitAfterResize, 150);
+			});
+			resizeObserver.observe(svgContainer);
+		}
+
 		// Assign updateGraph to the module-level variable so it can be called from applyLayout
 		updateGraphFunction = updateGraph;
 
@@ -2421,6 +2572,7 @@
 		} else {
 			// Initial fit view to ensure all nodes are visible
 			setTimeout(fitGraphToView, 300);
+			fitWhenSettled = true;
 		}
 
 		// Redraw when the nodes or links change (see redrawScheduler); positions, pins and,
@@ -2452,12 +2604,15 @@
 					pendingFit = null;
 					fitGraphToView();
 				}, 300);
+				fitWhenSettled = true;
 			}
 		};
 	}
 
 	// Store for cleanup variables
 	let pendingFit: ReturnType<typeof setTimeout> | null = null;
+	let resizeObserver: ResizeObserver | undefined;
+	let resizeFit: ReturnType<typeof setTimeout> | undefined;
 	let simulation: d3.Simulation<D3Node, undefined>;
 
 	onDestroy(() => {
@@ -2469,6 +2624,8 @@
 		unsubscribeSelection();
 		redrawScheduler.dispose();
 		if (pendingFit) clearTimeout(pendingFit);
+		resizeObserver?.disconnect();
+		clearTimeout(resizeFit);
 		clearTimeout(inspectorScroll);
 		if (layoutFallback) clearTimeout(layoutFallback);
 		svgElement?.interrupt(); // stop a fit-to-view zoom in progress
@@ -2485,19 +2642,38 @@
 	});
 </script>
 
-<svelte:window on:keydown={handleKeyDown} />
+<svelte:head><title>Knowledge Graph – SINDIT</title></svelte:head>
+
+<svelte:window on:keydown={handleKeyDown} bind:innerWidth={windowWidth} />
 
 <div class="canvas-page">
 	<div class="canvas-layout h-full w-full flex flex-row min-h-0 max-h-full">
 		<!-- Toolbox Sidebar -->
 		{#if showToolbox}
-			<div class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col">
-				<ToolboxSidebar collapsed={isToolboxCollapsed} />
+			<div
+				class="toolbox-sidebar-container flex-shrink-0 h-full min-h-0 flex flex-col"
+				class:overlay={narrow && !isToolboxCollapsed}
+				style:--edit-actions-height={narrow && !isToolboxCollapsed && editActionsHeight > 0
+					? `${editActionsHeight}px`
+					: undefined}
+			>
+				<ToolboxSidebar
+					collapsed={isToolboxCollapsed}
+					onCollapse={!isToolboxCollapsed && (narrow || overlayRight)
+						? toggleToolboxCollapsed
+						: undefined}
+					onExpand={isToolboxCollapsed && (narrow || overlayRight)
+						? toggleToolboxCollapsed
+						: undefined}
+				/>
 			</div>
 		{/if}
 
 		<!-- Main Content Area -->
-		<div class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full">
+		<div
+			class="main-columns flex-1 h-full min-h-0 flex flex-row gap-0 max-h-full"
+			class:overlay-right={overlayRight}
+		>
 			<!-- Canvas Area -->
 			<div class="canvas-scroll flex-1 h-full min-h-0 overflow-hidden max-h-full flex flex-col">
 				<!-- Canvas Controls -->
@@ -2717,12 +2893,13 @@
 			</div>
 
 			<!-- Right Panel (Create / Update Node or Relationship) -->
-			<RightPanel />
+			<RightPanel bind:actionsHeight={editActionsHeight} />
 
 			<!-- JSON Editor Panel -->
 			{#if showJSONEditor}
 				<div
 					class="json-editor-scroll flex-shrink-0 h-full min-h-0 overflow-y-auto max-h-full flex flex-col"
+					class:overlay={overlayRight}
 				>
 					<div class="json-editor-container {darkMode} h-full min-h-0 flex flex-col">
 						<div class="json-editor-header">
@@ -2819,6 +2996,8 @@
 	:global(.graph-tooltip) {
 		font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
 		line-height: 1.4;
+		/* a long name or URI without spaces wraps instead of running out of the tooltip */
+		overflow-wrap: anywhere;
 	}
 
 	:global(.tooltip-title) {
@@ -2909,7 +3088,7 @@
 	}
 
 	:global(.dark) .layout-label {
-		color: #94a3b8;
+		color: #cbd5e1;
 	}
 
 	.layout-select {
@@ -2989,7 +3168,33 @@
 			opacity 0.3s ease;
 	}
 
+	/* Below 600 px the expanded tools lie over the canvas; their collapsed strip keeps its
+	   place, so the canvas keeps its size (F18.12) */
+	.toolbox-sidebar-container.overlay {
+		position: relative;
+		width: 60px;
+		overflow: visible;
+		z-index: 40;
+	}
+
+	.toolbox-sidebar-container.overlay :global(.toolbox-sidebar) {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 280px;
+		min-width: 0;
+		max-width: calc(100vw - 60px);
+		box-shadow: 4px 0 12px rgba(0, 0, 0, 0.15);
+	}
+
+	/* Edit Node's actions lie over the tools' bottom: their last rows scroll up above them (F19.1) */
+	.toolbox-sidebar-container.overlay :global(.toolbox-content) {
+		padding-bottom: var(--edit-actions-height, 0px);
+	}
+
 	.main-columns {
+		position: relative;
 		display: flex;
 		flex-direction: row;
 		flex: 1 1 0%;
@@ -3001,7 +3206,53 @@
 		background: transparent;
 	}
 
+	/* The node editor beside the canvas shrinks where the canvas would get less than 200 px;
+	   below 600 px, or where beside it they would get less than 240 px each, it and the
+	   inspector lie over the canvas, at most its width (F18.12, rightPanelsOverlay) */
+	.main-columns :global(.right-panel) {
+		flex-shrink: 1;
+		min-width: 0;
+	}
+
+	.main-columns.overlay-right :global(.right-panel),
+	.json-editor-scroll.overlay {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		max-width: 100%;
+		box-shadow: -4px 0 12px rgba(0, 0, 0, 0.15);
+	}
+
+	.main-columns.overlay-right :global(.right-panel) {
+		width: min(340px, 100%);
+	}
+
+	/* Lying over the canvas, Edit Node makes no stacking layer of its own, so its parts can lie
+	   at different heights: its form over the inspector and under the expanded tools (whose
+	   Collapse Tools button stays in reach), its actions over the tools too (F19.1) */
+	.main-columns.overlay-right :global(.right-panel > *) {
+		position: relative;
+		z-index: 35;
+		box-shadow: -8px 0 8px -8px rgba(0, 0, 0, 0.3);
+	}
+
+	.main-columns.overlay-right :global(.right-panel > .panel-body) {
+		flex: 1 1 auto;
+		background: inherit;
+	}
+
+	.main-columns.overlay-right :global(.right-panel > .panel-footer) {
+		z-index: 45;
+	}
+
+	.json-editor-scroll.overlay {
+		width: min(380px, 100%);
+		z-index: 30;
+	}
+
 	.canvas-scroll {
+		min-width: min(200px, 100%);
 		flex: 1 1 0%;
 		height: 100%;
 		min-height: 0;
@@ -3016,6 +3267,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		/* in a narrow canvas the buttons wrap instead of leaving it (F18.12) */
+		flex-wrap: wrap;
+		gap: 8px;
 		padding: 16px;
 		background: #ffffff;
 		border-bottom: 1px solid #e5e7eb;
@@ -3032,6 +3286,7 @@
 	.controls-center,
 	.controls-right {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
 	}
@@ -3070,7 +3325,7 @@
 	.zoom-display {
 		font-size: 12px;
 		font-weight: 500;
-		color: #6b7280;
+		color: #4b5563;
 		padding: 4px 8px;
 		background: #f3f4f6;
 		border-radius: 4px;
@@ -3079,7 +3334,7 @@
 	}
 
 	:global(.dark) .zoom-display {
-		color: #94a3b8;
+		color: #cbd5e1;
 		background: #374151;
 	}
 
@@ -3107,7 +3362,9 @@
 
 	.json-editor-scroll {
 		width: 380px;
-		min-width: 300px;
+		/* shrinks where the canvas would get less than 200 px (F18.12) */
+		flex-shrink: 1;
+		min-width: 0;
 		max-width: 480px;
 		height: 100%;
 		min-height: 0;
@@ -3129,11 +3386,36 @@
 		display: flex;
 		flex-direction: column;
 		background: white;
+		/* svelte-jsoneditor's menu, brackets, tags, gutter and table headers reach 4.5:1 (F18.1) */
+		--jse-theme-color: #2563eb;
+		--jse-theme-color-highlight: #1d4ed8;
+		--jse-delimiter-color: #666666;
+		--jse-tag-background: #e5e5e5;
+		--jse-tag-color: #000000;
+		--jse-panel-color-readonly: #616161;
+		--jse-text-readonly: #616161;
+		/* values also on the selected node's highlight (#e8e8e8) */
+		--jse-value-color-string: #006b00;
+		--jse-value-color-url: #006b00;
+		--jse-value-color-number: #c0311f;
+		--jse-value-color-boolean: #9a4c00;
 	}
 
 	.json-editor-container.jse-theme-dark {
 		background: #1e293b;
 		color: white;
+	}
+
+	/* The dark theme's class on the editor sets its own values; these are lighter (F18.1) */
+	.json-editor.jse-theme-dark {
+		--jse-theme-color-highlight: #1d4ed8;
+		--jse-tag-color: #ffffff;
+		--jse-panel-color-readonly: #b0b0b0;
+		--jse-text-readonly: #b0b0b0;
+		/* on the selected node's highlight (#333333) */
+		--jse-delimiter-color: #a3a3a3;
+		--jse-value-color-boolean: #75b5ea;
+		--jse-value-color-null: #75b5ea;
 	}
 
 	.json-editor-header {
